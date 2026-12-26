@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 4, 2026-12-26. Nothing is built. Numbers marked *target* are proposals until M0 has
+Status: draft 5, 2026-12-26. Nothing is built. Numbers marked *target* are proposals until M0 has
 measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -66,7 +66,15 @@ capstan (player)                               capstan-helper (one per open file
 - **Locked in:** a system-call filter on all threads. Allowed are reading the open file, writing
   frame buffers, the socket to the player, memory that is not executable, waiting, and exiting.
   Opening files, sockets, new processes and everything else kills it. Threads are made before.
-  Also an address-space limit, and death with its parent.
+  Also an address-space limit, and death with its parent. In particular (from Mainsheet's session,
+  whose renderer is confined more strictly):
+  - the file is opened for reading only and without waiting, so that a pipe cannot hang it; other
+    inherited descriptors are closed first;
+  - if memory can still be mapped at all, then only anonymous, and never executable;
+  - a forbidden call kills the whole process, by a signal that tells it from lack of memory; so do
+    calls numbered for another architecture;
+  - the threads wait until the filter is on, and the player checks that it is, for each thread,
+    before it hands over a frame buffer.
 - **Reads, not mappings:** a file cut short while mapped kills the process that reads it.
 - **Frame buffers** are memory files whose size is sealed before the helper gets them, so it cannot
   pull the memory from under the X server. The helper writes pixels at their final size; the player
@@ -171,7 +179,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
      the screen itself, with a camera. Also: can a pixmap lie directly on a shared buffer there, and
      is a child window or a clip in the main one better?
   2. *Confinement:* does a threaded decoder run under the filter, and does each forbidden call
-     kill it?
+     kill it? Must live: a panic, a refused allocation, and each thread's first allocation, panic
+     and end. Tried with glibc and with static musl: glibc's allocator may open a file as it gives
+     memory back, which would kill the helper. Best would be all memory reserved beforehand and no
+     mapping afterwards, if that can be had without `unsafe` of ours and is fast enough.
   3. *Speed:* how many frames a second does AV1 give at 720p, 1080p and 4K, on 1 to 8 threads?
   4. *Sound:* how closely can we know what is being heard, and is the existing Rust client good
      enough?
