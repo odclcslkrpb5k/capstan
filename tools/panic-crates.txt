@@ -4,3 +4,5 @@ capstan bin=capstan
 capstan-confine
 # not listed: capstan-confine-proof which only the tests run
 capstan-talk
+capstan-keeper
+# not listed: capstan-keeper-proof which only the tests run

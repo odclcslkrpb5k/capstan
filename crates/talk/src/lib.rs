@@ -5,9 +5,13 @@
 //! The player believes nothing: what is read here is well formed, and still has to be compared with
 //! what was asked.
 
+mod handover;
+
 use std::fmt;
 
 use capstan_time::Offset;
+
+pub use handover::{hand_over, take_over};
 
 /// The length of every message, in bytes: the longest, a [`Answer::Shown`], and some room.
 pub const LENGTH: usize = 48;

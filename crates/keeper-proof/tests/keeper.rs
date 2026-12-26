@@ -1,0 +1,273 @@
+//! Whatever a helper does, the player hears of it in time and goes on.
+
+#![expect(clippy::unwrap_used, reason = "in a test, a panic is the report")]
+
+use std::fs::{self, File};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::FileExt as _;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+use capstan_keeper::{Broken, Event, Keeper, Setup, Why};
+use capstan_talk::{Buffer, Reason, Size, Which, Wish};
+use capstan_time::Offset;
+use rustix::fs::MemfdFlags;
+
+/// How long the helpers of these tests may be silent.
+const PATIENCE: Duration = Duration::from_millis(400);
+
+/// Longer than anything here may take.
+const LONG: Duration = Duration::from_secs(10);
+
+struct Player {
+    keeper: Option<Keeper>,
+    heard: Receiver<Event>,
+    buffers: [File; 4],
+    folder: PathBuf,
+    case: String,
+}
+
+impl Player {
+    fn new(case: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("capstan-{}-{case}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let film = folder.join(case);
+        fs::write(&film, "film").unwrap();
+        let program = env!("CARGO_BIN_EXE_capstan-keeper-proof").into();
+        let buffers =
+            [0; 4].map(|_| File::from(rustix::fs::memfd_create("b", MemfdFlags::CLOEXEC).unwrap()));
+        let theirs = buffers.each_ref().map(|own| OwnedFd::from(own.try_clone().unwrap()));
+        let (say, heard) = channel();
+        let setup = Setup { program, film, buffers: theirs, patience: PATIENCE };
+        let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or(())).unwrap();
+        Self { keeper: Some(keeper), heard, buffers, folder, case: case.to_owned() }
+    }
+
+    /// One that has heard what the film is.
+    fn with_film(case: &str) -> Self {
+        let own = Self::new(case);
+        assert_eq!(own.hear(), film());
+        own
+    }
+
+    fn hear(&self) -> Event {
+        self.heard.recv_timeout(LONG).unwrap()
+    }
+
+    fn want(&self, number: u64) {
+        self.keeper.as_ref().unwrap().want(wish(number));
+    }
+
+    fn helpers(&self) -> u64 {
+        fs::metadata(self.folder.join(&self.case).with_extension("count")).unwrap().len()
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        drop(self.keeper.take());
+        fs::remove_dir_all(&self.folder).unwrap();
+    }
+}
+
+fn film() -> Event {
+    Event::Film { size: Size::new(100, 50).unwrap(), length: Offset::from_nanos(1_000) }
+}
+
+fn wish(number: u64) -> Wish {
+    let buffer = Buffer::new(u8::try_from(number % 4).unwrap()).unwrap();
+    let (at, size) = (Offset::from_nanos(15), Size::new(8, 4).unwrap());
+    Wish { number, at, which: Which::Exact, buffer, size }
+}
+
+fn shown(number: u64) -> Event {
+    let Wish { buffer, size, .. } = wish(number);
+    Event::Shown {
+        number,
+        buffer,
+        size,
+        from: Offset::from_nanos(10),
+        until: Offset::from_nanos(20),
+    }
+}
+
+#[test]
+fn a_wish_is_answered_in_its_buffer() {
+    let player = Player::with_film("good");
+    for number in 1..=8 {
+        player.want(number);
+        assert_eq!(player.hear(), shown(number));
+        let mut bytes = [0; 8];
+        let buffer = &player.buffers[usize::try_from(number % 4).unwrap()];
+        buffer.read_exact_at(&mut bytes, 0).unwrap();
+        assert_eq!(u64::from_le_bytes(bytes), number);
+    }
+    assert_eq!(player.helpers(), 1);
+}
+
+#[test]
+fn a_wish_made_before_the_film_is_known_is_kept() {
+    let player = Player::new("good");
+    player.want(1);
+    assert_eq!((player.hear(), player.hear()), (film(), shown(1)));
+}
+
+/// However it breaks over a wish, the next helper answers it and the player notices nothing.
+#[test]
+fn a_helper_that_breaks_once_is_replaced_unseen() {
+    for case in ["aborts", "opens_a_file", "ends", "hangs", "half_an_answer", "nonsense"] {
+        let player = Player::with_film(&format!("{case}_once"));
+        player.want(1);
+        assert_eq!(player.hear(), shown(1), "{case}");
+        assert_eq!(player.helpers(), 2, "{case}");
+    }
+}
+
+#[test]
+fn a_wish_that_breaks_every_helper_is_given_up_and_in_the_end_the_film() {
+    for (case, how) in [
+        ("aborts", Broken::Ended),
+        ("opens_a_file", Broken::Ended),
+        ("ends", Broken::Ended),
+        ("hangs", Broken::Hung),
+        ("half_an_answer", Broken::Hung),
+        ("never_reads", Broken::Hung),
+        ("nonsense", Broken::Nonsense),
+        ("a_wish_never_made", Broken::Nonsense),
+        ("another_buffer", Broken::Nonsense),
+        ("another_size", Broken::Nonsense),
+    ] {
+        let player = Player::with_film(case);
+        player.want(1);
+        assert_eq!(player.hear(), Event::None { number: 1, why: Why::Broke(how) }, "{case}");
+        // The next one may have begun by now.
+        assert!((2..=3).contains(&player.helpers()), "{case}");
+        player.want(2);
+        assert_eq!(player.hear(), Event::Over(Why::Broke(how)), "{case}");
+        assert_eq!(player.helpers(), 4, "{case}");
+        // The thread has ended, and nothing more can come.
+        assert_eq!(player.heard.recv_timeout(LONG), Err(RecvTimeoutError::Disconnected), "{case}");
+    }
+}
+
+#[test]
+fn a_helper_that_never_begins_is_the_end() {
+    for (case, how) in [
+        ("ends_first", Broken::Ended),
+        ("hangs_first", Broken::Hung),
+        ("nonsense_first", Broken::Nonsense),
+        ("picture_first", Broken::Nonsense),
+        ("not_locked_in", Broken::NotLockedIn),
+    ] {
+        let player = Player::new(case);
+        assert_eq!(player.hear(), Event::Over(Why::Broke(how)), "{case}");
+        assert_eq!(player.helpers(), 4, "{case}");
+    }
+}
+
+#[test]
+fn a_film_does_not_become_another() {
+    let player = Player::with_film("another_film_later");
+    player.want(1);
+    let why = Why::Broke(Broken::Nonsense);
+    assert_eq!(player.hear(), Event::None { number: 1, why });
+    let player = Player::with_film("film_twice");
+    assert_eq!(player.hear(), Event::Over(why));
+}
+
+#[test]
+fn what_the_helper_says_of_the_film_is_passed_on() {
+    let player = Player::new("no_film");
+    assert_eq!(player.hear(), Event::Over(Why::Said(Reason::NoFilm)));
+    let player = Player::with_film("damaged");
+    for number in 1..=8 {
+        player.want(number);
+        assert_eq!(player.hear(), Event::None { number, why: Why::Said(Reason::Damaged) });
+    }
+    assert_eq!(player.helpers(), 1);
+}
+
+/// 600 ms, which is more than the patience: but it says that it is at work.
+#[test]
+fn a_helper_that_is_busy_is_left_alone() {
+    let player = Player::with_film("slow");
+    player.want(1);
+    assert_eq!(player.hear(), shown(1));
+    assert_eq!(player.helpers(), 1);
+}
+
+#[test]
+fn a_helper_with_nothing_to_do_may_be_silent() {
+    let player = Player::with_film("good");
+    assert_eq!(player.heard.recv_timeout(PATIENCE * 2), Err(RecvTimeoutError::Timeout));
+    player.want(1);
+    assert_eq!(player.hear(), shown(1));
+    assert_eq!(player.helpers(), 1);
+}
+
+/// As a dragged shuttle does it. Only the last has to be answered, and wanting never waits, though
+/// nobody reads.
+#[test]
+fn many_wishes_wait_for_nobody_and_the_last_is_answered() {
+    for (case, answered) in [("good", true), ("never_reads", false)] {
+        let player = Player::with_film(case);
+        let begun = Instant::now();
+        for number in 1..=20_000 {
+            player.want(number);
+        }
+        assert!(begun.elapsed() < Duration::from_secs(1), "{case}: {:?}", begun.elapsed());
+        while answered && player.hear() != shown(20_000) {}
+    }
+}
+
+#[test]
+fn no_program_is_the_end() {
+    let buffers = [0; 4].map(|_| rustix::fs::memfd_create("b", MemfdFlags::CLOEXEC).unwrap());
+    let (say, heard) = channel();
+    let setup =
+        Setup { program: "/none".into(), film: "/none".into(), buffers, patience: PATIENCE };
+    let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or(())).unwrap();
+    assert_eq!(heard.recv_timeout(LONG).unwrap(), Event::Over(Why::NotStarted));
+    // It does nothing, and does not fail.
+    keeper.want(wish(1));
+}
+
+/// Waits until so many helpers run for a film, by what the system says of all processes.
+fn await_running(player: &Player, count: usize) {
+    let film = player.folder.join(&player.case);
+    let running = || {
+        let all = fs::read_dir("/proc").unwrap().filter_map(Result::ok);
+        all.filter(|own| {
+            let line = fs::read(own.path().join("cmdline")).unwrap_or_default();
+            String::from_utf8_lossy(&line).split('\0').nth(1) == film.to_str()
+        })
+        .count()
+    };
+    let begun = Instant::now();
+    while running() != count {
+        assert!(begun.elapsed() < LONG, "{} run", running());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Though it hangs, and the player lives on.
+#[test]
+fn a_helper_that_is_replaced_is_gone() {
+    let player = Player::with_film("hangs_once");
+    player.want(1);
+    assert_eq!((player.hear(), player.helpers()), (shown(1), 2));
+    await_running(&player, 1);
+}
+
+/// The helper and the thread are gone soon after, though the helper hangs.
+#[test]
+fn a_keeper_that_is_dropped_ends_its_helper() {
+    let mut player = Player::with_film("never_reads");
+    await_running(&player, 1);
+    let begun = Instant::now();
+    drop(player.keeper.take());
+    assert!(begun.elapsed() < PATIENCE / 4);
+    assert_eq!(player.heard.recv_timeout(LONG), Err(RecvTimeoutError::Disconnected));
+    await_running(&player, 0);
+}

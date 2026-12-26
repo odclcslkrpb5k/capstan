@@ -9,6 +9,11 @@
 #   for a first thread, and the standard library's own checks of itself. The process ends, and the
 #   player sees that it did. `open_film`: rustix builds the path on its stack or, if long, on the heap.
 # raw_vec::handle_error in is_locked_in: memory ran out for a path of some 20 characters.
+# capstan-keeper: memory running out, and the standard library's own checks as a thread or a process
+#   is started. Nothing the helper says has a part in them. If its thread ended so, the player would
+#   hear that nothing more comes.
+# capstan-talk, the handover: rustix lays out a message of four descriptors, whose size is fixed as it
+#   is built. In the helper it happens before a film is read.
 capstan bin=capstan: capstan::main -> alloc::raw_vec::handle_error (through alloc::fmt::format)
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
@@ -48,3 +53,24 @@ capstan-confine: capstan_confine::settle_glibc -> std::process::abort (through <
 capstan-confine: capstan_confine::settle_glibc -> std::process::abort (through <std::thread::join_handle::JoinHandle>::join)
 capstan-confine: capstan_confine::settle_glibc::{closure#0} -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 capstan-confine: capstan_confine::settle_glibc::{closure#0}::{closure#0} -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn)
+capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn)
+capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> core::panicking::panic_cannot_unwind (through core::mem::drop)
+capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn)
+capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> core::slice::index::slice_index_fail (through core::mem::drop)
+capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> llvm.trap (through <std::thread::builder::Builder>::spawn)
+capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> std::process::abort (through <std::thread::builder::Builder>::spawn)
+capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> std::process::abort (through core::mem::drop)
+capstan-keeper: <capstan_keeper::helper::Helper>::start -> core::option::unwrap_failed (through core::ptr::drop_glue)
+capstan-keeper: <capstan_keeper::helper::Helper>::start -> llvm.trap (through core::ptr::drop_glue)
+capstan-keeper: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop::{closure#0}, core::result::Result<std::process::ExitStatus, core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+capstan-keeper: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop::{closure#0}, core::result::Result<std::process::ExitStatus, core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+capstan-keeper: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop::{closure#0}, core::result::Result<std::process::ExitStatus, core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+capstan-talk: capstan_talk::handover::hand_over -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::new)
+capstan-talk: capstan_talk::handover::hand_over -> core::panicking::panic_const::panic_const_sub_overflow (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::new)
+capstan-talk: capstan_talk::handover::hand_over -> core::slice::index::slice_index_fail (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::new)
+capstan-talk: capstan_talk::handover::take_over -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+capstan-talk: capstan_talk::handover::take_over -> core::panicking::panic (through rustix::net::send_recv::msg::recvmsg)
+capstan-talk: capstan_talk::handover::take_over -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)
+capstan-talk: capstan_talk::handover::take_over -> core::panicking::panic_const::panic_const_sub_overflow (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)
+capstan-talk: capstan_talk::handover::take_over -> core::slice::index::slice_index_fail (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)

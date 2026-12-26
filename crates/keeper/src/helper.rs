@@ -1,0 +1,252 @@
+//! One helper, from its start until it is asked to end or breaks.
+
+use std::io::{self, ErrorKind, Read as _, Write as _};
+use std::os::fd::{AsFd as _, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use capstan_confine::{ENVIRONMENT, is_locked_in};
+use capstan_talk::{Answer, LENGTH, Message, Reason, Wish, hand_over};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+use crate::{Broken, Event, Keeping, Setup, open};
+
+/// Why a helper is no longer served.
+pub(crate) enum End {
+    /// The player wants no more.
+    Asked,
+    /// It says that there is nothing in this film for anybody.
+    Said(Reason),
+    /// It broke.
+    Broke {
+        /// How.
+        how: Broken,
+        /// The wish it was at.
+        over: Option<Wish>,
+        /// Whether it had answered one before.
+        showed: bool,
+    },
+}
+
+/// A running helper. Dropping it kills it.
+pub(crate) struct Helper {
+    child: Option<Child>,
+    talk: UnixStream,
+}
+
+impl Helper {
+    pub(crate) fn start(setup: &Setup) -> io::Result<Self> {
+        let (talk, theirs) = UnixStream::pair()?;
+        let child = Command::new(&setup.program)
+            .arg(&setup.film)
+            .env_clear()
+            .env(ENVIRONMENT.0, ENVIRONMENT.1)
+            .stdin(Stdio::from(OwnedFd::from(theirs)))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // From here on it is killed if anything fails.
+        let own = Self { child: Some(child), talk };
+        // It fails where the helper has ended already. That is found, and counted, as it is listened to.
+        drop(hand_over(&own.talk, setup.buffers.each_ref().map(|buffer| buffer.as_fd())));
+        own.talk.set_nonblocking(true)?;
+        Ok(own)
+    }
+
+    fn is_locked_in(&self) -> bool {
+        self.child.as_ref().is_some_and(|child| is_locked_in(child.id()).unwrap_or(false))
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let Some(mut child) = self.child.take() else { return };
+        // It may have ended already.
+        drop(child.kill());
+        // One that waits for a dead disk ends only when the disk lets it, so nobody here waits. With
+        // no thread to be had, it stays in the list of processes until the player ends.
+        drop(thread::Builder::new().spawn(move || child.wait()));
+    }
+}
+
+/// What a helper has been told and has said so far.
+struct Course {
+    /// The wish it is at, or would be if it read it.
+    wish: Option<Wish>,
+    /// That it still has to be sent.
+    unsent: bool,
+    /// Since when it is silent with something to do.
+    since: Instant,
+    /// Part of a message.
+    part: Vec<u8>,
+    film: bool,
+    showed: bool,
+}
+
+impl<H: FnMut(Event)> Keeping<H> {
+    /// Passes on wishes and answers. A wish that is given is one that another helper broke over.
+    pub(crate) fn serve(&mut self, helper: &Helper, again: Option<Wish>) -> End {
+        let mut course = Course {
+            wish: again,
+            unsent: again.is_some(),
+            since: Instant::now(),
+            part: Vec::new(),
+            film: false,
+            showed: false,
+        };
+        let how = loop {
+            match self.step(helper, &mut course) {
+                Ok(None) => {}
+                Ok(Some(end)) => return end,
+                Err(how) => break how,
+            }
+        };
+        End::Broke { how, over: course.wish, showed: course.showed }
+    }
+
+    fn step(&mut self, helper: &Helper, course: &mut Course) -> Result<Option<End>, Broken> {
+        let mut slot = open(&self.slot);
+        let (new, end) = (slot.wish.take(), slot.end);
+        drop(slot);
+        if end {
+            return Ok(Some(End::Asked));
+        }
+        if new.is_some() {
+            if course.film && course.wish.is_none() {
+                course.since = Instant::now();
+            }
+            (course.wish, course.unsent) = (new, true);
+        }
+        if let (true, true, Some(wish)) = (course.film, course.unsent, course.wish) {
+            course.unsent = !send(&helper.talk, &wish.write())?;
+        }
+        let busy = !course.film || course.wish.is_some();
+        let left = self.setup.patience.saturating_sub(course.since.elapsed());
+        if busy && left.is_zero() {
+            return Err(Broken::Hung);
+        }
+        self.wait(helper, course.film && course.unsent, busy.then_some(left))?;
+        self.listen(helper, course)
+    }
+
+    /// Until something can be read, or sent if that is wanted, or the time is over.
+    fn wait(&self, helper: &Helper, send: bool, most: Option<Duration>) -> Result<(), Broken> {
+        let talk = if send { PollFlags::IN | PollFlags::OUT } else { PollFlags::IN };
+        let mut on = [PollFd::new(&helper.talk, talk), PollFd::new(&self.bell, PollFlags::IN)];
+        let most = most.and_then(|own| Timespec::try_from(own).ok());
+        match poll(&mut on, most.as_ref()) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            // Out of memory, at worst. The next helper may do better.
+            Err(_) => return Err(Broken::Ended),
+        }
+        // However often it was rung.
+        drop((&self.bell).read(&mut [0; 64]));
+        Ok(())
+    }
+
+    /// Reads what has come, a message at most.
+    fn listen(&mut self, helper: &Helper, course: &mut Course) -> Result<Option<End>, Broken> {
+        let mut bytes = [0; LENGTH];
+        let wanted = LENGTH.saturating_sub(course.part.len());
+        let room = bytes.get_mut(..wanted).ok_or(Broken::Nonsense)?;
+        let count = match (&helper.talk).read(room) {
+            Ok(0) => return Err(Broken::Ended),
+            Ok(count) => count,
+            Err(error)
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
+            {
+                return Ok(None);
+            }
+            Err(_) => return Err(Broken::Ended),
+        };
+        course.part.extend(bytes.iter().take(count));
+        let Ok(message) = Message::try_from(course.part.as_slice()) else { return Ok(None) };
+        course.part.clear();
+        let answer = Answer::read(&message).map_err(|_malformed| Broken::Nonsense)?;
+        self.judge(helper, course, answer)
+    }
+
+    /// Believes an answer only as far as it fits what was asked.
+    fn judge(
+        &mut self,
+        helper: &Helper,
+        course: &mut Course,
+        answer: Answer,
+    ) -> Result<Option<End>, Broken> {
+        if !course.film {
+            return self.first(helper, course, answer);
+        }
+        let number = match answer {
+            // It says so once.
+            Answer::Film { .. } => return Err(Broken::Nonsense),
+            Answer::Shown { number, .. }
+            | Answer::Failed { number, .. }
+            | Answer::Busy { number, .. } => number,
+        };
+        let Some(wish) = course.wish.filter(|_| !course.unsent) else {
+            // Late, for a wish that was replaced or has its answer, and of no use to anybody.
+            return Ok(None);
+        };
+        if number > wish.number {
+            return Err(Broken::Nonsense);
+        }
+        if number < wish.number {
+            return Ok(None);
+        }
+        course.since = Instant::now();
+        let event = match answer {
+            Answer::Film { .. } | Answer::Busy { .. } => return Ok(None),
+            Answer::Failed { reason, .. } => Event::None { number, why: crate::Why::Said(reason) },
+            Answer::Shown { buffer, size, from, until, .. } => {
+                if (buffer, size) != (wish.buffer, wish.size) {
+                    return Err(Broken::Nonsense);
+                }
+                Event::Shown { number, buffer, size, from, until }
+            }
+        };
+        (course.wish, course.showed) = (None, true);
+        (self.hear)(event);
+        Ok(None)
+    }
+
+    /// The first answer, which says what the film is, or that it is none.
+    fn first(
+        &mut self,
+        helper: &Helper,
+        course: &mut Course,
+        answer: Answer,
+    ) -> Result<Option<End>, Broken> {
+        if !helper.is_locked_in() {
+            return Err(Broken::NotLockedIn);
+        }
+        let (size, length) = match answer {
+            Answer::Film { size, length } => (size, length),
+            Answer::Failed { number: 0, reason } => return Ok(Some(End::Said(reason))),
+            Answer::Failed { .. } | Answer::Shown { .. } | Answer::Busy { .. } => {
+                return Err(Broken::Nonsense);
+            }
+        };
+        match self.film {
+            None => {
+                self.film = Some(answer);
+                (self.hear)(Event::Film { size, length });
+            }
+            Some(before) if before == answer => {}
+            Some(_) => return Err(Broken::Nonsense),
+        }
+        (course.film, course.since) = (true, Instant::now());
+        Ok(None)
+    }
+}
+
+/// Whether it was sent. It was not where the helper has not read what was sent before.
+fn send(mut talk: &UnixStream, message: &Message) -> Result<bool, Broken> {
+    match talk.write(message) {
+        Ok(LENGTH) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(false),
+        // The system takes so short a message whole or not at all.
+        Ok(_) | Err(_) => Err(Broken::Ended),
+    }
+}

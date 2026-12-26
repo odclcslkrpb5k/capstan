@@ -7,6 +7,7 @@ main=crates/app/src/main.rs
 args=crates/app/src/args.rs
 confine=crates/confine/src/lib.rs
 talk=crates/talk/src/lib.rs
+helper=crates/keeper/src/helper.rs
 filter=crates/confine/src/filter.rs
 
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
@@ -50,3 +51,8 @@ plant_waits_for_a_pipe() { sed -i 's/OFlags::RDONLY | OFlags::NONBLOCK | /OFlags
 plant_buffer_out_of_bounds() { sed -i 's/(number < BUFFERS).then_some/(number <= BUFFERS).then_some/' "$talk"; }
 plant_rest_not_looked_at() { sed -i 's/iter().all(|byte| \*byte == 0)/iter().take(1).all(|byte| *byte == 0)/' "$talk"; }
 plant_picture_for_no_time() { sed -i 's/if until <= from {/if until < from {/' "$talk"; }
+plant_unlocked_believed() { sed -i 's/is_locked_in(child.id()).unwrap_or(false)/is_locked_in(child.id()).is_ok()/' "$helper"; }
+plant_wrong_buffer_believed() { sed -i 's/if (buffer, size) != (wish.buffer, wish.size) {/if size != wish.size {/' "$helper"; }
+plant_hang_unnoticed() { sed -i 's/if busy \&\& left.is_zero() {/if !busy \&\& left.is_zero() {/' "$helper"; }
+plant_wish_forgotten() { sed -i 's/unsent: again.is_some(),/unsent: false,/' "$helper"; }
+plant_helper_left_running() { sed -i 's/drop(child.kill());/drop(child.try_wait());/' "$helper"; }

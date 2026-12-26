@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 capstan-time.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

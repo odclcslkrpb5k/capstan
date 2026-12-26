@@ -1,0 +1,195 @@
+//! The player's side of the helper: starts it, looks whether it is locked in, passes on wishes and
+//! answers, and replaces a helper that ends, hangs or talks nonsense: `docs/plan.md`, section 3.
+//!
+//! All of it happens on a thread of its own. The player's main thread only leaves a wish in a slot,
+//! which never waits for the helper, the file or a full socket.
+
+mod helper;
+
+use std::io::{self, Write as _};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use capstan_talk::{Answer, Buffer, Reason, Size, Wish};
+use capstan_time::Offset;
+
+use helper::{End, Helper};
+
+/// Helpers in a row that may break with no picture in between. After that it is the film, or the
+/// system, and one more helper would not do better.
+const MOST_BROKEN: u32 = 4;
+
+/// Helpers that may break over one wish.
+const TRIES: u32 = 2;
+
+/// What a [`Keeper`] is to run.
+#[derive(Debug)]
+pub struct Setup {
+    /// The helper's program.
+    pub program: PathBuf,
+    /// The film. Only the helper opens it.
+    pub film: PathBuf,
+    /// The frame buffers, in the order of their numbers.
+    pub buffers: [OwnedFd; 4],
+    /// How long a helper that has something to do may be silent.
+    pub patience: Duration,
+}
+
+/// What the player hears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// What the film is: once, before anything else but [`Event::Over`].
+    Film {
+        /// The size of its pictures.
+        size: Size,
+        /// Where it ends.
+        length: Offset,
+    },
+    /// The picture of the last wish is there, in the buffer and the size that were asked for.
+    Shown {
+        /// The number of the wish.
+        number: u64,
+        /// Where it is.
+        buffer: Buffer,
+        /// How large it is.
+        size: Size,
+        /// When it begins to be shown.
+        from: Offset,
+        /// When the next one follows.
+        until: Offset,
+    },
+    /// There is no picture for the last wish. The next one may do better.
+    None {
+        /// The number of the wish.
+        number: u64,
+        /// Why.
+        why: Why,
+    },
+    /// It ends here: nothing more will come.
+    Over(Why),
+}
+
+/// Why there is no picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The helper says so.
+    Said(Reason),
+    /// Every helper that tried broke.
+    Broke(Broken),
+    /// No helper could be started.
+    NotStarted,
+}
+
+/// How a helper broke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Broken {
+    /// It ended.
+    Ended,
+    /// It was silent for too long.
+    Hung,
+    /// It said what it should not have.
+    Nonsense,
+    /// It said something without being locked in, or died as it did. Nothing it said was used.
+    NotLockedIn,
+}
+
+/// The one place for what the player wants. A new wish replaces the one before.
+#[derive(Debug, Default)]
+struct Slot {
+    wish: Option<Wish>,
+    end: bool,
+}
+
+/// Held only to copy what is in it, by either side.
+fn open(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A helper that is kept running for one film, until this is dropped.
+#[derive(Debug)]
+pub struct Keeper {
+    slot: Arc<Mutex<Slot>>,
+    bell: UnixStream,
+}
+
+impl Keeper {
+    /// Starts it. `hear` is called on the thread of this keeper.
+    ///
+    /// # Errors
+    /// Where the system gives no thread or socket. That no helper can be started is an [`Event`].
+    pub fn start(setup: Setup, hear: impl FnMut(Event) + Send + 'static) -> io::Result<Self> {
+        let (bell, heard) = UnixStream::pair()?;
+        bell.set_nonblocking(true)?;
+        heard.set_nonblocking(true)?;
+        let slot = Arc::new(Mutex::new(Slot::default()));
+        let own = Keeping { setup, slot: Arc::clone(&slot), bell: heard, film: None, hear };
+        thread::Builder::new().name("keeper".into()).spawn(move || own.run())?;
+        Ok(Self { slot, bell })
+    }
+
+    /// Wants a picture, instead of any that was wanted before. Its number must be larger than those.
+    pub fn want(&self, wish: Wish) {
+        open(&self.slot).wish = Some(wish);
+        self.ring();
+    }
+
+    fn ring(&self) {
+        // If it is full, it has been rung and not yet heard: that is as good.
+        drop((&self.bell).write(&[1]));
+    }
+}
+
+impl Drop for Keeper {
+    /// Does not wait: a helper that reads from a dead disk ends when the disk lets it.
+    fn drop(&mut self) {
+        open(&self.slot).end = true;
+        self.ring();
+    }
+}
+
+struct Keeping<H> {
+    setup: Setup,
+    slot: Arc<Mutex<Slot>>,
+    bell: UnixStream,
+    /// What the first helper said of the film. Every later one must say the same.
+    film: Option<Answer>,
+    hear: H,
+}
+
+impl<H: FnMut(Event)> Keeping<H> {
+    fn run(mut self) {
+        let mut broken = 0_u32;
+        // The wish that helpers broke over, and how many.
+        let mut tried: Option<(Wish, u32)> = None;
+        loop {
+            let again = tried.map(|(wish, _)| wish);
+            let Ok(helper) = Helper::start(&self.setup) else {
+                return (self.hear)(Event::Over(Why::NotStarted));
+            };
+            let (how, over, showed) = match self.serve(&helper, again) {
+                End::Asked => return,
+                End::Said(reason) => return (self.hear)(Event::Over(Why::Said(reason))),
+                End::Broke { how, over, showed } => (how, over, showed),
+            };
+            // Before anybody hears of it.
+            drop(helper);
+            broken = if showed { 1 } else { broken.saturating_add(1) };
+            if broken >= MOST_BROKEN {
+                return (self.hear)(Event::Over(Why::Broke(how)));
+            }
+            tried = over.and_then(|wish| {
+                let times =
+                    tried.filter(|own| own.0 == wish).map_or(1, |own| own.1.saturating_add(1));
+                if times < TRIES {
+                    return Some((wish, times));
+                }
+                (self.hear)(Event::None { number: wish.number, why: Why::Broke(how) });
+                None
+            });
+        }
+    }
+}

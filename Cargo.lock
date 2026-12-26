@@ -39,11 +39,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "capstan-keeper"
+version = "0.1.0"
+dependencies = [
+ "capstan-confine",
+ "capstan-talk",
+ "capstan-time",
+ "rustix",
+]
+
+[[package]]
+name = "capstan-keeper-proof"
+version = "0.1.0"
+dependencies = [
+ "capstan-confine",
+ "capstan-keeper",
+ "capstan-talk",
+ "capstan-time",
+ "rustix",
+]
+
+[[package]]
 name = "capstan-talk"
 version = "0.1.0"
 dependencies = [
  "capstan-time",
  "proptest",
+ "rustix",
 ]
 
 [[package]]

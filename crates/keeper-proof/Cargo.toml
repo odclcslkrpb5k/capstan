@@ -1,0 +1,18 @@
+[package]
+name = "capstan-keeper-proof"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+capstan-confine.workspace = true
+capstan-keeper.workspace = true
+capstan-talk.workspace = true
+capstan-time.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

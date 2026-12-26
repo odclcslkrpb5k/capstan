@@ -3,6 +3,9 @@
 capstan-confine 0
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 37
+capstan-keeper 0
+capstan-keeper-proof::bin/capstan-keeper-proof 0
+capstan-keeper-proof::keeper 13
 capstan-talk 0
 capstan-talk::messages 7
 capstan-time 0

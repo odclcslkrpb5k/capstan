@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 15, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
+Status: draft 16, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
 proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -92,10 +92,12 @@ capstan (player)                               capstan-helper (one per open file
 - **Messages** (`crates/talk`) all have the same length, so none can lie about its own (Eliminate),
   and are parsed whole or refused (BD-1). The player
   believes nothing the helper says: buffer numbers, sizes, times and text are all checked.
-- **The watchdog.** The helper reports progress. If it dies, stops reporting or talks nonsense, it
-  is killed and a new one starts at the same place. If it fails there again, the player skips on,
-  and after a few failures it says that the file cannot be played. The last picture stays. A helper
-  gone bad can spoil the picture in the surface, and nothing else.
+- **The watchdog** (`crates/keeper`), on a thread of its own. The helper reports progress. If it
+  dies, is silent for too long or talks nonsense, it is killed and a new one gets the same wish. If
+  that breaks too, the wish is given up, and the player skips on. After four broken helpers with no
+  picture in between it says that the film cannot be played. The last picture stays. A helper gone
+  bad can spoil the picture in the surface, and nothing else. `crates/keeper-proof` is a stand-in
+  that misbehaves in each of these ways.
 - **There is no decoding without the helper.** The player has no decoder to fall back on, so a
   helper that does not start is an error on the screen and in the gate, never a silent loss of
   confinement (Eliminate).

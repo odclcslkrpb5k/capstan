@@ -1,0 +1,126 @@
+//! A stand-in for the helper, for the tests of capstan-keeper: the name of the film says how it
+//! misbehaves. A file `NAME.count` beside it counts how many were started for it.
+
+use std::error::Error;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read as _, Write as _};
+use std::os::fd::AsFd as _;
+use std::os::unix::fs::FileExt as _;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Duration;
+use std::{env, process, thread};
+
+use capstan_confine::{Limits, Reach, lock_in, open_film};
+use capstan_talk::{Answer, Buffer, LENGTH, Reason, Size, Wish, take_over};
+use capstan_time::Offset;
+
+type Done = Result<(), Box<dyn Error>>;
+
+/// Enough for this program, and for the small pictures of the tests.
+const LIMITS: Limits = Limits { memory: 1 << 30, buffer: 1 << 20 };
+
+/// Longer than any test waits.
+const FOR_EVER: Duration = Duration::from_secs(60);
+
+fn main() -> Done {
+    let path = PathBuf::from(env::args_os().nth(1).ok_or("no film")?);
+    let case = path.file_name().and_then(|name| name.to_str()).ok_or("no name")?.to_owned();
+    let mut count =
+        OpenOptions::new().create(true).append(true).open(path.with_extension("count"))?;
+    count.write_all(b"x")?;
+    let first = count.metadata()?.len() == 1;
+    // `NAME_once` misbehaves in the first helper alone.
+    let case = match case.strip_suffix("_once") {
+        Some(own) if first => own.to_owned(),
+        Some(_) => "good".to_owned(),
+        None => case,
+    };
+    match case.as_str() {
+        "ends_first" => return Ok(()),
+        "hangs_first" => thread::sleep(FOR_EVER),
+        _ => {}
+    }
+    let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let buffers = take_over(&talk)?.map(File::from);
+    let film = open_film(&path)?;
+    if case != "not_locked_in" {
+        let each = buffers.each_ref().map(|buffer| buffer.as_fd());
+        let reach = Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &each };
+        lock_in(&reach, LIMITS)?;
+    }
+    let width = if case == "another_film_later" && !first { 99 } else { 100 };
+    let size = Size::new(width, 50).ok_or("no size")?;
+    let its = Answer::Film { size, length: Offset::from_nanos(1_000) };
+    match case.as_str() {
+        "no_film" => {
+            say(&mut talk, Answer::Failed { number: 0, reason: Reason::NoFilm })?;
+            thread::sleep(FOR_EVER);
+        }
+        "nonsense_first" => talk.write_all(&[0xff; LENGTH])?,
+        "picture_first" => say(&mut talk, shown(1, 0, size)?)?,
+        _ => say(&mut talk, its)?,
+    }
+    if case == "film_twice" {
+        say(&mut talk, its)?;
+    }
+    if case == "never_reads" {
+        thread::sleep(FOR_EVER);
+    }
+    loop {
+        let mut message = [0; LENGTH];
+        talk.read_exact(&mut message)?;
+        let wish = Wish::read(&message)?;
+        answer(&case, &mut talk, &buffers, &wish)?;
+    }
+}
+
+fn say(talk: &mut UnixStream, answer: Answer) -> io::Result<()> {
+    talk.write_all(&answer.write())
+}
+
+fn shown(number: u64, buffer: u8, size: Size) -> Result<Answer, Box<dyn Error>> {
+    let buffer = Buffer::new(buffer).ok_or("no buffer")?;
+    let (from, until) = (Offset::from_nanos(10), Offset::from_nanos(20));
+    Ok(Answer::Shown { number, buffer, size, from, until })
+}
+
+fn answer(case: &str, talk: &mut UnixStream, buffers: &[File; 4], wish: &Wish) -> Done {
+    let own = shown(wish.number, wish.buffer.number(), wish.size)?;
+    let small = Size::new(1, 1).ok_or("no size")?;
+    match case {
+        "aborts" | "another_film_later" => process::abort(),
+        "opens_a_file" => drop(fs::read("/etc/passwd")),
+        "ends" => process::exit(0),
+        "hangs" => thread::sleep(FOR_EVER),
+        "half_an_answer" => {
+            let half = own.write();
+            talk.write_all(half.split_at(LENGTH / 2).0)?;
+            thread::sleep(FOR_EVER);
+        }
+        "nonsense" => talk.write_all(&[0xff; LENGTH])?,
+        "a_wish_never_made" => {
+            say(talk, shown(wish.number.saturating_add(1), wish.buffer.number(), wish.size)?)?;
+        }
+        "another_buffer" => {
+            say(talk, shown(wish.number, wish.buffer.number() ^ 1, wish.size)?)?;
+        }
+        "another_size" => say(talk, shown(wish.number, wish.buffer.number(), small)?)?,
+        "damaged" => {
+            say(talk, Answer::Failed { number: wish.number, reason: Reason::Damaged })?;
+        }
+        "slow" => {
+            for left in 0..10 {
+                say(talk, Answer::Busy { number: wish.number, left })?;
+                thread::sleep(Duration::from_millis(60));
+            }
+            say(talk, own)?;
+        }
+        _ => {
+            let buffer = buffers.get(usize::from(wish.buffer.number())).ok_or("no buffer")?;
+            buffer.write_all_at(&wish.number.to_le_bytes(), 0)?;
+            say(talk, own)?;
+        }
+    }
+    Ok(())
+}
