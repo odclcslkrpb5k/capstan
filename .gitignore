@@ -1,0 +1,4 @@
+/target/
+/.cache/
+# Agent notes are local durable context, never committed.
+/claude-notes/
