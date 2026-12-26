@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 8, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
+Status: draft 10, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
 proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -67,7 +67,9 @@ capstan (player)                               capstan-helper (one per open file
   locks itself in.
 - **Locked in:** a system-call filter on all threads. Allowed are reading the open file, writing
   frame buffers, the socket to the player, memory that is not executable, waiting, and exiting.
-  Opening files, sockets, new processes and everything else kills it. Threads are made before.
+  Opening files, sockets, new processes and everything else kills it. New threads are allowed, as
+  the decoders make them for each frame. Tried in M0 ([trials](trials.md)): it works with glibc if
+  the helper first runs one thread, and the player limits glibc's memory pools.
   Also an address-space limit, and death with its parent. In particular (from Mainsheet's session,
   whose renderer is confined more strictly):
   - the file is opened for reading only and without waiting, so that a pipe cannot hang it; other
@@ -75,8 +77,8 @@ capstan (player)                               capstan-helper (one per open file
   - if memory can still be mapped at all, then only anonymous, and never executable;
   - a forbidden call kills the whole process, by a signal that tells it from lack of memory; so do
     calls numbered for another architecture;
-  - the threads wait until the filter is on, and the player checks that it is, for each thread,
-    before it hands over a frame buffer.
+  - the filter goes onto all threads at once, before the film's first byte is read, and the player
+    checks that it is on, for each thread, before it hands over a frame buffer.
 - **Reads, not mappings:** a file cut short while mapped kills the process that reads it.
 - **Frame buffers** are memory files whose size is sealed before the helper gets them, so it cannot
   pull the memory from under the X server. The helper writes pixels at their final size; the player
@@ -193,9 +195,12 @@ helper                              GPU helper (only while hardware is in use)
   shown. If they differ, the film is decoded in software.
 - **Software takes over** at any error, and hardware is not tried again for that film. A frame is
   only its data and the frames it names, so our decoder can go on from the last keyframe.
-- **Software comes first where it is fast enough** (assumed): what the hardware does not touch, it
-  cannot break. Hardware is for films that would otherwise drop frames. There is a setting to turn
-  it off altogether.
+- **Three modes, by an option on the command line** (owner, 2026-12-26): `--decode auto`, the
+  default, `gpu` and `cpu`. `cpu` never starts the GPU helper. `gpu` always tries it, and says so on
+  the screen where it cannot be used, or was given up after an error. `auto` starts in software,
+  as what the hardware does not touch it cannot break, and turns to the GPU only where software
+  would drop frames: judged from size, frame rate and depth before the start, from what this
+  machine has been seen to manage, and from frames that are late while playing.
 - **No `unsafe` of ours here either,** if an existing binding will do. `cros-libva` 0.0.13 has a
   safe interface over some 57 uses of `unsafe`, needs libclang to build, and had its last release
   in 2024-12. If it will not do, the choice goes back to the owner.
@@ -211,7 +216,7 @@ and HEVC but not AV1, so this starts once paranoid-codecs has H.264.
 
 | Risk | What we do |
 |---|---|
-| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. A first rough figure from paranoid-codecs, on a busy machine: 30 pictures of 720p AV1 in 0.55 s of one thread. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
+| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. First figures, on a busy machine and to be repeated ([trials](trials.md)): 720p at 24 is in reach, 1080p at 60 and 4K are short by a factor of about 3 to 6, and more than four threads within a frame do not help. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
 | **Formats take long to build.** Most people's files are H.264 with AAC, which do not exist yet | The player is built on AV1, which does. The order in section 9 is agreed |
 | **Presenting through a compositor** may give no exact times | Measured in M0 on the real desktop before pacing is designed |
 | **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche. What is distributed is the owner's decision |
@@ -227,12 +232,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
      no frame times of its own, and may add a refresh, which sound must allow for: checked against
      the screen itself, with a camera. Also: can a pixmap lie directly on a shared buffer there, and
      is a child window or a clip in the main one better?
-  2. *Confinement:* does a threaded decoder run under the filter, and does each forbidden call
-     kill it? Must live: a panic, a refused allocation, and each thread's first allocation, panic
-     and end. Tried with glibc and with static musl: glibc's allocator may open a file as it gives
-     memory back, which would kill the helper. Best would be all memory reserved beforehand and no
-     mapping afterwards, if that can be had without `unsafe` of ours and is fast enough.
+  2. *Confinement:* done 2026-12-26 ([trials](trials.md)). Every forbidden call kills, and a
+     threaded decoder lives, with glibc. Static musl is simpler to confine and half as fast.
   3. *Speed:* how many frames a second does AV1 give at 720p, 1080p and 4K, on 1 to 8 threads?
+     Begun; to be repeated on an idle machine.
   4. *Sound:* how closely can we know what is being heard, and is the existing Rust client good
      enough?
 - **M1, one frame.** `capstan FILE --at TIME` shows the exact frame of an AV1 film in MP4, through
@@ -248,6 +251,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen, choosing tracks, subtitles (wanted, not critical), installing,
   releases.
+- **Stretch goals:** playlists and network streams. A stream brings its own hostile input, so it
+  will need a process of its own that talks to the network and to nothing else.
 - **M6, hardware.** Section 7, beginning with a trial: does the driver work under a filter at all,
   and which calls does it need? It can begin as soon as H.264 exists, before M5 is done.
 
@@ -283,5 +288,5 @@ analysis shows that a decoder always ends.
 3. A blank window, where the first frame is late, is acceptable for a reasonable start (section 5).
 4. Subtitles are wanted, and not critical.
 
-Assumed until the owner says otherwise: no playlists and no network streams; software decoding
-where it is fast enough, hardware where it is not.
+5. Three ways to decode, chosen on the command line: automatic, GPU always, CPU always.
+6. Playlists and network streams are stretch goals.
