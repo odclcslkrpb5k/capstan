@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 3, 2026-12-26. Nothing is built. Numbers marked *target* are proposals until M0 has
+Status: draft 4, 2026-12-26. Nothing is built. Numbers marked *target* are proposals until M0 has
 measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -76,7 +76,8 @@ capstan (player)                               capstan-helper (one per open file
 - **Messages** have a fixed largest size and are parsed whole or refused (BD-1). The player
   believes nothing the helper says: buffer numbers, sizes, times and text are all checked.
 - **The watchdog.** The helper reports progress. If it dies, stops reporting or talks nonsense, it
-  is killed and a new one starts at the same place. If it fails there again, the player skips on,
+  is killed and a new one starts at the same place. A helper gone bad can spoil the picture in the
+  surface, and nothing else. If it fails there again, the player skips on,
   and after a few failures it says that the file cannot be played. The last picture stays.
 - **There is no decoding without the helper.** The player has no decoder to fall back on, so a
   helper that does not start is an error on the screen and in the gate, never a silent loss of
@@ -116,8 +117,9 @@ capstan (player)                               capstan-helper (one per open file
 4. If the frame is not ready 250 ms after launch, the window appears without it, answers keys, and
    says what it waits for. A slow disk or a distant keyframe must not look like a failed launch.
 
-What is not needed for the first frame waits until after it: sound, the rest of the index, fonts
-where possible, settings of the desktop. The command is `capstan FILE --at 1:23:45.678`. An offset
+What is not needed for the first frame waits until after it: sound and the rest of the index. Fonts
+come before it, as the toolkit loads them first: 7.5 ms from exec to the first text on a virtual
+display, some 20 ms more on the very first start. That is left alone unless it proves to matter. The command is `capstan FILE --at 1:23:45.678`. An offset
 beyond the end gives the last frame.
 
 ## 6. Showing and hearing
@@ -130,13 +132,23 @@ beyond the end gives the last frame.
 - **Colours** are converted by the file's own description: matrix, range, depth. HDR is mapped to
   the ordinary range, and labelled so.
 
-Wanted from paranoid-ui, to be agreed with its session before either side builds:
+Wanted from paranoid-ui. Its session finds that all of it fits the toolkit (2026-12-26), and builds
+nothing before the owner agrees:
 
-- a surface for frames the application did not draw: buffers it hands out, one shown by number,
-  and news of when it was shown and is free again;
-- a shuttle that reports pressing, dragging and releasing, and is redrawn without the rest;
-- fullscreen, controls above the surface, and hiding the pointer;
-- keeping the screen awake while playing.
+- **A surface** for frames the application did not draw, for M1. The toolkit makes four sealed
+  buffers, before the connection to X is there, so that the helper can already decode. We show one
+  by number, not before a time; one at most waits, and a newer one replaces it. We hear when it was
+  shown, and when it is free: not before another has replaced it, as the window is repaired from
+  it. Times are those of the monotonic clock, in a type still to be agreed. Without memory shared
+  with the server there is no surface, and we say so.
+- **The shuttle** can be written today as a view of our own, and may become the toolkit's slider.
+  A drag can also be cancelled, without a release: that too settles on the exact frame.
+- **By M5:** fullscreen, which the window manager may refuse or undo; opaque controls laid over the
+  surface; a hidden pointer; the screen kept awake. X11's own way for the last may not reach the
+  desktop's locker, which may want D-Bus: to be tried.
+
+Requests to the X server leave from the interface's thread, so a server that stalls stalls us.
+Nothing here can prevent that.
 
 ## 7. Risks
 
@@ -156,7 +168,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   1. *Display:* what does a 1440p frame cost from sealed buffer to screen, and what does Present
      say under the compositor? Nobody in the family has tried Present yet. Xfce's compositor gives
      no frame times of its own, and may add a refresh, which sound must allow for: checked against
-     the screen itself, with a camera.
+     the screen itself, with a camera. Also: can a pixmap lie directly on a shared buffer there, and
+     is a child window or a clip in the main one better?
   2. *Confinement:* does a threaded decoder run under the filter, and does each forbidden call
      kill it?
   3. *Speed:* how many frames a second does AV1 give at 720p, 1080p and 4K, on 1 to 8 threads?
@@ -201,3 +214,5 @@ from here: servers are other programs, and no analysis shows that a decoder alwa
 2. **The window appears after 250 ms without a picture** if there is none yet (section 5)?
    Assumed: yes, as goal 4 outweighs an empty window. Cartouche never shows one.
 3. **Subtitles** in M5, or sooner? **Playlists and network streams:** assumed never.
+4. **paranoid-ui builds the video surface** once M0 has measured the display, and the rest of
+   section 6 by M5? Its session waits for your word.
