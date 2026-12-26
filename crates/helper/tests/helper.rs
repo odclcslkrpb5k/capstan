@@ -151,6 +151,42 @@ fn a_picture_near_by_says_its_own_time() {
     }
 }
 
+/// Drags through the same places again find what was decoded there, whatever was shown in between.
+#[test]
+fn what_was_decoded_elsewhere_is_still_there() {
+    let folder = Folder::new("held");
+    let player = Player::new(&folder.film("greys", &bytes(GREYS)));
+    player.hear();
+    for (number, wanted) in [(1, 10), (2, 50), (3, 30)] {
+        player.want(number, begins(wanted), Which::Exact, (64, 48));
+        assert_eq!(number_of(&player.picture(number, (64, 48)).0), wanted);
+    }
+    for (number, (wanted, held)) in (4..).zip([(18, 10), (58, 50), (38, 30), (17, 10)]) {
+        player.want(number, begins(wanted), Which::Near, (64, 48));
+        let own = number_of(&player.picture(number, (64, 48)).0);
+        assert!((held..=wanted).contains(&own), "{own} for {wanted}");
+    }
+}
+
+/// Though a later one is decoded: the 12th is, before those around it.
+#[test]
+fn a_picture_near_by_is_never_a_later_one() {
+    let folder = Folder::new("later");
+    let film = folder.film("greys", &bytes(GREYS));
+    for wanted in 2..19 {
+        let player = Player::new(&film);
+        player.hear();
+        // The first wish has all samples read, and only the first decoded.
+        player.want(1, begins(19), Which::Near, (64, 48));
+        assert_eq!(number_of(&player.picture(1, (64, 48)).0), 0);
+        player.want(2, begins(12), Which::Exact, (64, 48));
+        player.picture(2, (64, 48));
+        player.want(3, begins(wanted), Which::Near, (64, 48));
+        let own = number_of(&player.picture(3, (64, 48)).0);
+        assert!(own <= wanted, "{own} for {wanted}");
+    }
+}
+
 #[test]
 fn colours_are_right_at_any_size() {
     let folder = Folder::new("colours");

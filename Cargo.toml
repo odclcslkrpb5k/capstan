@@ -74,6 +74,13 @@ print_stdout = "deny"
 print_stderr = "deny"
 
 # Read only here: cargo ignores a member's profile.
+# A large picture takes a core 12 s in tests without this. Overflow is still checked there.
+[profile.dev.package.paranoid-av1]
+opt-level = 2
+
+[profile.dev.package.capstan-paint]
+opt-level = 2
+
 [profile.release]
 # A wrong number becomes a panic that a boundary can contain (ER-7).
 overflow-checks = true

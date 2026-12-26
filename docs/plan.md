@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 20, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
+Status: draft 21, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
 play yet. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -116,12 +116,14 @@ capstan (player)                               capstan-helper (one per open file
 
 - **One place for the wanted time, not a queue.** A new target replaces the old. A backlog of
   seeks, the usual cause of a lagging shuttle, then cannot exist (Eliminate).
-- **Each target has a number, and each answer carries it.** Late answers are dropped by the
-  player, and the decoder is told to stop within a frame.
+- **Each target has a number, a time and a size, and each answer carries the number.** Only another
+  time or size starts the work over. Late answers are dropped by the player,
+  and the decoder is told to stop within a frame.
 - **The thumb follows the pointer,** drawn by the player from the pointer alone.
-- **While dragging:** the exact frame if it is held or quick; otherwise the nearest keyframe or
-  held frame, and never one that goes against the direction of the drag. The picture before stays
-  until the new one is whole.
+- **While dragging:** the exact frame if it is held or quick; otherwise the last held frame before it,
+  or the nearest keyframe before it. The helper never offers one after the wanted time, and the
+  player does not show one that goes against the direction of the drag (Engineer). The picture before
+  stays until the new one is whole.
 - **A frame near by is never given up for the next one.** The pointer moves more often than frames
   come, so a fast drag would show nothing otherwise. An exact one is given up at once, as it may take
   seconds. These rules are in `crates/app/src/seek.rs`, which knows of no window (Engineer).
@@ -133,9 +135,10 @@ capstan (player)                               capstan-helper (one per open file
   every earlier frame. So a drag mostly shows keyframes and held frames.
 - **What a frame would cost is asked before it is chosen,** from headers alone: how many frames and
   pixels are still to be decoded.
-- **The film's data is read by stretches,** each from a place where decoding can begin. For now one
-  is held, and another takes its place. Several, which share one memory budget, come with the
-  shuttle (M2). A 1080p frame held takes about 6 MB.
+- **The film's data is read by stretches,** each from a place where decoding can begin. Up to 65 are
+  held under one budget: the one in use has 200 million pixels of frames, all others together 50
+  million more (24 frames of 1080p, some 150 MB), and all samples 512 MiB. What was used longest ago
+  goes first. So a drag back over the same places finds them decoded.
 - **Measured** ([trials](trials.md)): a picture near by takes 33 ms at 720p and 67 ms at 1080p,
   the exact one 0.8 and 2.4 s in films whose keyframes are far apart. So while dragging, and at an
   offset, something near has to come first.
@@ -271,7 +274,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   middle of a frame are among its first tests.
 - **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test: a
   recorded drag is replayed, and what reached the screen is judged. Done 2026-12-26: dragging,
-  stepping, jumping by keys. Until held frames serve as near ones, a drag shows keyframes.
+  stepping, jumping by keys, several stretches held.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC; HEVC; Matroska and WebM with

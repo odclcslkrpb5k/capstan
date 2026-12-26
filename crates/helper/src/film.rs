@@ -1,5 +1,6 @@
 //! A film: which picture is shown when, and decoding it.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::num::NonZeroUsize;
 use std::os::unix::fs::FileExt as _;
@@ -11,14 +12,26 @@ use capstan_time::Offset;
 use paranoid_av1::{Error, Picture, Run};
 use paranoid_film::{Kind, Reader, Sample, Shown, Track};
 
-/// Pixels of all decoded frames that are held: 24 of 4K, or 96 of 1080p. Each takes some 3 bytes.
+/// Pixels of the decoded frames that are held of the stretch in use: 24 of 4K, or 96 of 1080p. Each takes
+/// some 3 bytes.
 const PIXELS: u64 = 200_000_000;
+
+/// The same of all other stretches together, on top of that: 6 frames of 4K, or 24 of 1080p.
+const OTHERS: u64 = 50_000_000;
+
+/// The most stretches that are held besides the one in use. More have no room for a frame each, unless
+/// frames are small, and each costs a little to look through.
+const STRETCHES: usize = 64;
+
+/// How many samples before and after the wanted one are looked through for a held frame: some seconds of
+/// film. Each look takes a little work for every frame before it.
+const LOOK: usize = 128;
 
 /// The most work for one picture, in about a nanosecond each: ten minutes on one thread. A wish that
 /// replaces this one ends it sooner.
 const WORK: u64 = 600_000_000_000;
 
-/// The most bytes of samples that are held, all of one stretch.
+/// The most bytes of samples that are held, of all stretches together.
 const HELD: usize = 512 << 20;
 
 /// What is read at once where the index wants less, as it goes through a file from frame to frame.
@@ -82,7 +95,8 @@ pub(crate) struct Film<'a> {
     look: Look,
     length: u64,
     threads: NonZeroUsize,
-    stretch: Option<Stretch>,
+    /// The one used last is at the back.
+    stretches: VecDeque<Stretch>,
 }
 
 impl<'a> Film<'a> {
@@ -114,7 +128,8 @@ impl<'a> Film<'a> {
         let matrix = own.colour.and_then(|own| u8::try_from(own.matrix).ok());
         let look = Look { turn, matrix };
         let (second, shown) = (own.second, (own.starts, own.ends));
-        Ok(Self { file, reader, track, second, shown, size, look, length, threads, stretch: None })
+        let stretches = VecDeque::new();
+        Ok(Self { file, reader, track, second, shown, size, look, length, threads, stretches })
     }
 
     pub(crate) fn size(&self) -> Size {
@@ -197,6 +212,7 @@ impl<'a> Film<'a> {
             Which::Exact => wanted,
             Which::Near => self.near(&stretch, wanted),
         };
+        self.make_room();
         let own = number.saturating_sub(stretch.first);
         let left = stretch.run.needs(own).ok().flatten().map_or(0, |needs| needs.frames);
         let count = std::cell::Cell::new(u32::try_from(left).unwrap_or(u32::MAX));
@@ -209,7 +225,7 @@ impl<'a> Film<'a> {
             data.get(own).map_or(&[][..], Vec::as_slice)
         };
         let made = run.picture(own, give, stop);
-        self.stretch = Some(stretch);
+        self.keep(stretch);
         match made {
             Ok(Some(picture)) => {
                 let sample = self.sample(number).ok_or(Reason::Damaged)?;
@@ -225,23 +241,44 @@ impl<'a> Film<'a> {
     /// The stretch that a sample is in, read as far as that. An error with no reason is a wish that is
     /// wanted no more.
     fn stretch(&mut self, wanted: usize) -> Result<Stretch, Option<Reason>> {
+        let begun = (0..usize::MAX).zip(&self.stretches).filter(|(_, own)| own.first <= wanted);
+        let nearest = begun.max_by_key(|(_, own)| own.first).map(|(at, _)| at);
         // It is taken out, and put back by whoever is done with it.
-        let held = self.stretch.take().filter(|own| own.first <= wanted);
-        if let Some(own) = held {
-            if own.has(wanted) {
-                return Ok(own);
+        let mut own = match nearest.and_then(|at| self.stretches.remove(at)) {
+            Some(own) if own.has(wanted) => return Ok(own),
+            Some(own) => {
+                // Unless another begins between its end and the sample, it goes on.
+                let end = own.end();
+                match self.begin(wanted, end) {
+                    Ok(first) if first < end => own,
+                    first => {
+                        self.keep(own);
+                        self.new_stretch(first?)
+                    }
+                }
             }
-            // Unless another begins between its end and the sample, it goes on.
-            let end = own.end();
-            let first = self.begin(wanted, end)?;
-            let mut own = if first < end { own } else { self.new_stretch(first) };
-            self.go_on(&mut own, wanted)?;
-            return Ok(own);
-        }
-        let first = self.begin(wanted, 0)?;
-        let mut own = self.new_stretch(first);
+            None => self.new_stretch(self.begin(wanted, 0)?),
+        };
         self.go_on(&mut own, wanted)?;
         Ok(own)
+    }
+
+    /// Puts a stretch with the others, as the one that was used last.
+    fn keep(&mut self, own: Stretch) {
+        self.stretches.push_back(own);
+        if self.stretches.len() > STRETCHES {
+            self.stretches.pop_front();
+        }
+    }
+
+    /// Lets the stretches that are not in use have their share of frames and no more. None gets more than
+    /// half of it, so that a long one leaves room for the first frames of others.
+    fn make_room(&mut self) {
+        let mut room = OTHERS;
+        for own in self.stretches.iter_mut().rev() {
+            own.run.let_go(room.min(OTHERS / 2));
+            room = room.saturating_sub(own.run.held());
+        }
     }
 
     fn new_stretch(&self, first: usize) -> Stretch {
@@ -276,15 +313,17 @@ impl<'a> Film<'a> {
         Ok(least.saturating_sub(1))
     }
 
-    /// Reads the samples up to one.
-    fn go_on(&self, stretch: &mut Stretch, wanted: usize) -> Result<(), Option<Reason>> {
+    /// Reads the samples up to one. Where there is no room for them, stretches that were not used for
+    /// longest go.
+    fn go_on(&mut self, stretch: &mut Stretch, wanted: usize) -> Result<(), Option<Reason>> {
         for number in stretch.end()..=wanted {
             let sample = self.sample(number).ok_or(Reason::Damaged)?;
             let mut bytes = Vec::new();
             self.load(&sample, &mut bytes)?;
             stretch.bytes = stretch.bytes.saturating_add(bytes.len());
-            if stretch.bytes > HELD {
-                return Err(Some(Reason::TooMuch));
+            let with = |sum: usize, own: &Stretch| sum.saturating_add(own.bytes);
+            while self.stretches.iter().fold(stretch.bytes, with) > HELD {
+                self.stretches.pop_front().ok_or(Reason::TooMuch)?;
             }
             // What is wrong with one sample may not matter to the one that is wanted. But one that was not
             // counted would give each picture after it another's number.
@@ -298,14 +337,25 @@ impl<'a> Film<'a> {
         Ok(())
     }
 
-    /// While the shuttle is dragged: the sample itself if it is quick, or else where its stretch begins. But
-    /// that one may only be there to decode others.
+    /// While the shuttle is dragged: the sample itself if it is quick, or else the last one before it that is
+    /// decoded, or where its stretch begins. Never a later one: so the pictures of a drag follow each
+    /// other as the times do. Those that are only there to decode others are left out.
     fn near(&self, stretch: &Stretch, wanted: usize) -> usize {
-        let needs = stretch.run.needs(wanted.saturating_sub(stretch.first));
-        let quick = needs.ok().flatten().is_some_and(|needs| needs.frames <= 1);
-        let is_seen = |own: Sample| own.shown >= self.shown.0;
-        let first = Some(stretch.first).filter(|own| self.sample(*own).is_some_and(is_seen));
-        if quick { wanted } else { first.unwrap_or(wanted) }
+        let left = |number: usize| {
+            let needs = stretch.run.needs(number.saturating_sub(stretch.first));
+            needs.ok().flatten().map(|needs| needs.frames)
+        };
+        let Some(latest) = self.sample(wanted).map(|own| own.shown) else { return wanted };
+        if left(wanted).is_some_and(|frames| frames <= 1) {
+            return wanted;
+        }
+        let from = wanted.saturating_sub(LOOK).max(stretch.first);
+        let until = wanted.saturating_add(LOOK).min(stretch.end());
+        let held = (from..until).filter(|own| left(*own) == Some(0));
+        let all = std::iter::once(stretch.first).chain(held);
+        let timed = all.filter_map(|own| Some((self.sample(own)?.shown, own)));
+        let seen = timed.filter(|(shown, _)| (self.shown.0..=latest).contains(shown));
+        seen.max().map_or(wanted, |(_, own)| own)
     }
 
     fn load(&self, sample: &Sample, bytes: &mut Vec<u8>) -> Result<(), Reason> {

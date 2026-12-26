@@ -20,7 +20,7 @@ use paranoid_ui::{
 };
 
 use crate::args::Request;
-use crate::seek::{Seeker, Way};
+use crate::seek::{Asked, Came, Seeker, Way};
 use crate::words;
 
 /// The program that reads films, beside this one.
@@ -82,8 +82,6 @@ struct Player {
     film: Option<Size>,
     /// How much room the window has for pictures, once there is one.
     room: Option<Size>,
-    /// The number of the last wish.
-    number: u64,
     /// The buffer that the helper may be writing to.
     asked: Option<Buffer>,
     /// Those that neither the helper nor the X server has.
@@ -122,7 +120,6 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             seeker: Seeker::new(request.at),
             film: None,
             room: None,
-            number: 0,
             asked: None,
             free: Buffer::ALL.to_vec(),
             waiting: None,
@@ -303,11 +300,10 @@ impl Player {
         let Some(own) = self.asked.or_else(|| self.free.last().copied()) else { return };
         let size = self.room.map_or(film, |room| fitted(film, room));
         let (Some(buffer), Some(size)) = (buffer_of(own), theirs(size)) else { return };
-        let Some((at, which)) = self.seeker.ask() else { return };
+        let Some(Asked { number, at, which, size }) = self.seeker.ask(size) else { return };
         self.free.retain(|free| *free != own);
         self.asked = Some(own);
-        self.number = self.number.saturating_add(1);
-        self.keeper.want(Wish { number: self.number, at, which, buffer, size });
+        self.keeper.want(Wish { number, at, which, buffer, size });
     }
 
     /// Goes to a time.
@@ -326,7 +322,6 @@ impl Player {
         };
         if picture.size != fitted(film, room) {
             self.free.push(picture.buffer);
-            self.seeker.again();
             self.want();
             return Ok(());
         }
@@ -344,15 +339,24 @@ impl Player {
                 self.want();
                 self.set_controls(program)
             }
-            Event::Shown { size, from, until, .. } => {
-                let Some(buffer) = self.asked.take() else { return Ok(()) };
-                self.seeker.came(from, until);
+            Event::Shown { number, size, from, until, .. } => {
+                let came = self.seeker.came(number, from, until);
+                let Some(buffer) = self.asked.take_if(|_| came != Came::Late) else {
+                    return Ok(());
+                };
+                if came == Came::Against {
+                    self.free.push(buffer);
+                    self.want();
+                    return Ok(());
+                }
                 self.say(program, None)?;
                 self.show(program, Showing { buffer, size: ours(size), not_before: None })
             }
-            Event::None { why, .. } => {
+            Event::None { number, why } => {
+                if !self.seeker.failed(number) {
+                    return Ok(());
+                }
                 self.free.extend(self.asked.take());
-                self.seeker.failed();
                 self.want();
                 // If something else is on its way, that may do better.
                 if self.asked.is_some() { Ok(()) } else { self.fail(program, words::why(why)) }
@@ -372,7 +376,6 @@ impl Player {
                 if let Some(picture) = self.waiting.take() {
                     return self.show(program, picture);
                 }
-                self.seeker.again();
                 self.want();
                 Ok(())
             }
