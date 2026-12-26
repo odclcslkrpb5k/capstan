@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# As pre-commit, for the message.
+set -euo pipefail
+
+if command -v agora >/dev/null; then agora guard check --message "$1"; fi

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Where the owner's agora is installed, it refuses a commit that names private projects or machines.
+set -euo pipefail
+
+if command -v agora >/dev/null; then agora guard check; fi
