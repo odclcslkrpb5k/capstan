@@ -1,0 +1,36 @@
+# One planted bug per check, and what must catch it: `name|gate step|reason` (TS-5). A new check in
+# the gate gets a line here and a function in tools/plants.sh.
+ceiling-seconds: 600
+uncounted: Cargo.lock
+quick-step: format > *.rs > rustfmt --check {changed}
+quick-step: format > rustfmt.toml > cargo fmt --all --check
+named-in: tests > *.rs
+
+unreviewed_tool|tool reviews|docs/tool-reviews.md has no "## 0{40}"
+inexact_pin|structure|not an exact pin: proptest
+uninherited_dependency|structure|not inherited from the workspace: proptest
+short_git_commit|structure|a git dependency with no full commit
+forgotten_crate|structure|panic-crates.txt: list capstan-time, or say why not
+member_without_lints|workspace lints|crates/app/Cargo.toml: has no "\[lints\] workspace = true"
+hidden_character|hidden characters|crates/app/src/main.rs:[0-9]+: a literal U\+202E
+unexplained_constant|constants|MOST_FIELDS has no comment
+secret|secrets|AKIA
+unquoted_variable|shell scripts|SC2086
+script_not_executable|shell scripts|tools/deny: not committed executable
+stale_plant|plants still apply|unformatted +the plant changed nothing
+unformatted|format|^Diff in .*/time/src/lib.rs
+unwrap|clippy|used `unwrap\(\)` on
+unsafe_block|clippy|usage of an `unsafe` block
+unchecked_sum|clippy|arithmetic operation that can potentially result in unexpected side-effects
+manifest_warning|clippy|unused manifest key: package.planted
+refused_licence|dependencies|license is not explicitly allowed
+dev_dependencies_unseen|dependencies|< proptest@
+debug_only|release build|planted: not in release
+new_panic|panic sites|new: +capstan-time: capstan_time::nanos_of
+limit_off_by_one|tests|a_field_after_a_colon_is_two_digits_below_sixty
+sign_accepted|tests|what_is_not_a_time_is_refused
+fraction_misplaced|tests|a_time_is_read_as_people_write_it
+second_time_wins|tests|anything_else_is_refused_with_its_reason
+endless_loop|tests|TIMEOUT .*what_is_shown_is_read_as_the_same_time
+wrong_status|tests|a_bad_command_line_ends_the_program_with_a_reason
+lost_test|test floor|capstan-time::offset has 7 tests and a floor of 8

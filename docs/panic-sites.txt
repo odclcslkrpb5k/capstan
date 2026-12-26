@@ -1,0 +1,6 @@
+# Every way a release build of the crates in tools/panic-crates.txt can end the program, reviewed
+# (AD-2). Why each kind is acceptable:
+#
+# raw_vec::handle_error in main: memory ran out while saying what is wrong with the command line. The
+#   kernel limits how long that is, no film is open yet, and the program was about to end.
+capstan bin=capstan: capstan::main -> alloc::raw_vec::handle_error (through alloc::fmt::format)

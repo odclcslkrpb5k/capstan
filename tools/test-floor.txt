@@ -1,0 +1,6 @@
+# How many tests each test binary has (TS-6). After adding tests, run test-floor --record; the
+# commit that lowers a count says why. A 0 records a binary with none of its own.
+capstan-time 0
+capstan-time::offset 8
+capstan::bin/capstan 3
+capstan::cli 2

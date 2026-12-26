@@ -39,4 +39,15 @@ Deviations (RP-6):
 
 - **RP-3:** the notes are a gitignored folder, `claude-notes/`, not one file (owner, 2026-12-26).
 - **RP-7:** a Cargo workspace under `crates/`, not `src/`, as in the other Rust projects.
-- **TC-5, not met yet:** there is no gate, as there is no code. It is the first item of M0.
+
+## Commands
+
+- `docker compose run --build --rm check`: the gate. The pre-push hook wants its pass for the exact
+  tree, with everything staged or committed.
+- `docker compose run --rm prove-checks`: the planted bugs, all of them. For some:
+  `docker compose run --rm prove-checks prove-checks PLANT...`. A new check, or behaviour worth
+  protecting, gets one in `tools/plants.txt` and `tools/plants.sh`, on a line no other plant edits.
+- `docker compose run --rm shell CMD`: anything else, with the network.
+- `... shell rust-checks test-floor --record --workspace` after adding tests, and
+  `... shell panic-sites --record` after the gate names a new panic. Remove the panic if it can be
+  removed; otherwise read the line, say why, and take its mark away.

@@ -15,12 +15,22 @@ In priority order, it aims for:
    beginning or at any offset.
 4. **An interface that always answers,** whatever the file, the disk or the decoder is doing.
 
-**Status: planning.** There is nothing to run yet. [The plan](docs/plan.md) has the design, the
+**Status: planning.** It cannot play anything yet. [The plan](docs/plan.md) has the design, the
 milestones, and what is still open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is
 built on [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs) and
 [paranoid-ui](https://github.com/odclcslkrpb5k/paranoid-ui).
+
+## Development
+
+Only Docker is needed.
+
+```sh
+docker compose run --build --rm check          # the gate: every check
+docker compose run --build --rm prove-checks   # plants a bug for each check
+docker compose run --build --rm supply-chain   # known flaws in what we depend on
+```
 
 ## License
 

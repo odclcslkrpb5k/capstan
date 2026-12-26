@@ -1,7 +1,7 @@
 # Plan
 
-Status: draft 6, 2026-12-26. Nothing is built. Numbers marked *target* are proposals until M0 has
-measured what is possible.
+Status: draft 8, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
+proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
 
@@ -21,7 +21,8 @@ gated.
 
 **The accurate frame** for time *t* is the one being shown at *t*: the last whose presentation
 time is not after *t*, decoded from everything it needs, in the right colours, shape and rotation.
-Times are integers in the file's own time base. Floating point never decides which frame.
+Times are integers in the file's own time base. Floating point never decides which frame. A time
+shown is rounded up, so that typing it back gives the same frame, not the one before.
 
 **What a seek costs is mostly set by the file.** A frame may need every frame since the last
 keyframe, often 2 to 10 seconds of film. So "exact at once" cannot be promised while dragging, and
@@ -116,7 +117,12 @@ capstan (player)                               capstan-helper (one per open file
 - **The index and the film's data are read by stretches,** each from a place where decoding can
   begin. Stretches share one memory budget, and one is dropped as the position moves on. A 1080p
   frame held takes about 6 MB.
-- **Idle time goes to what comes next:** frames around the position, then keyframes near it.
+- **Idle time goes to what comes next:** frames around the position, then keyframes near it, then
+  the film strip.
+- **The film strip** (owner, 2026-12-26): the shuttle can be painted with stills of the film, some 8
+  to 30 of them. The nearest keyframe does for each. The helper makes them small and sends them in
+  messages of a fixed largest size; the player checks the count of pixels and hands them on. They
+  never delay a frame the user is waiting for.
 
 ## 5. Starting
 
@@ -143,14 +149,15 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
 
 Wanted from paranoid-ui. Its session finds that all of it fits the toolkit (2026-12-26):
 
-- **A surface** for frames the application did not draw, for M1 (agreed by the owner, 2026-12-26). The toolkit makes four sealed
-  buffers, before the connection to X is there, so that the helper can already decode. We show one
-  by number, not before a time; one at most waits, and a newer one replaces it. We hear when it was
-  shown, and when it is free: not before another has replaced it, as the window is repaired from
-  it. Times are those of the monotonic clock, in a type still to be agreed. Without memory shared
-  with the server there is no surface, and we say so.
-- **The shuttle** can be written today as a view of our own, and may become the toolkit's slider.
-  A drag can also be cancelled, without a release: that too settles on the exact frame.
+- **A surface** for frames the application did not draw, for M1 (agreed by the owner, 2026-12-26).
+  The toolkit makes four sealed buffers, before the connection to X is there, so that the helper
+  can already decode. We show one by number, not before a time; one at most waits, and a newer one
+  replaces it. We hear when it was shown, and when it is free: not before another has replaced it,
+  as the window is repaired from it. Times are those of the monotonic clock, in a type of the
+  toolkit's own. Without memory shared with the server there is no surface, and we say so.
+- **The shuttle,** film strip included, for M2. It tells pressing, dragging, releasing, stepping
+  and cancelling apart. A cancelled drag goes back to where the film was. Setting its position
+  never takes it out of the user's hand.
 - **By M5:** fullscreen, which the window manager may refuse or undo; opaque controls laid over the
   surface; a hidden pointer; the screen kept awake. X11's own way for the last may not reach the
   desktop's locker, which may want D-Bus: to be tried.
@@ -178,18 +185,20 @@ helper                              GPU helper (only while hardware is in use)
 - **Confined like the first helper** (Protect), as the driver's memory errors cannot be prevented
   from here. It needs `ioctl`, which the filter limits to the numbers the driver was seen to use.
   This is looser than the first helper's confinement, and the reason that they are two.
+- **"Checked" means allowed by the format:** in range, and naming pictures that exist. It does not
+  mean that a driver is safe with it, which is why the driver is confined as well.
 - **Its answers are compared** (Engineer). These formats define every sample exactly, so hardware
-  and our own decoder must agree to the bit: in tests over the conformance streams, and for the
-  first keyframe of each film before its hardware pictures are shown. If they differ, the film is
-  decoded in software.
+  and our own decoder must agree to the bit, before film grain, which is ours to add: in tests over
+  the conformance streams, and for the first keyframe of each film before its hardware pictures are
+  shown. If they differ, the film is decoded in software.
 - **Software takes over** at any error, and hardware is not tried again for that film. A frame is
   only its data and the frames it names, so our decoder can go on from the last keyframe.
 - **Software comes first where it is fast enough** (assumed): what the hardware does not touch, it
   cannot break. Hardware is for films that would otherwise drop frames. There is a setting to turn
   it off altogether.
-- **No `unsafe` of ours here either,** if an existing binding will do. `cros-libva` 0.0.13 has a safe
-  interface over some 57 uses of `unsafe`, needs libclang to build, and had its last release in
-  2024-12. If it will not do, the choice goes back to the owner.
+- **No `unsafe` of ours here either,** if an existing binding will do. `cros-libva` 0.0.13 has a
+  safe interface over some 57 uses of `unsafe`, needs libclang to build, and had its last release
+  in 2024-12. If it will not do, the choice goes back to the owner.
 
 **What cannot be contained:** a stream that hangs the GPU. The kernel then resets it, which can
 disturb other programs, on some drivers the whole desktop. Checking the parameters makes that less
@@ -211,8 +220,8 @@ and HEVC but not AV1, so this starts once paranoid-codecs has H.264.
 
 Each ends with its hostile cases, planted bugs and measurements in place.
 
-- **M0, foundations.** The gate, from the standard's Rust starter. Four trials, each answering one
-  question, then thrown away:
+- **M0, foundations.** The gate, from the standard's Rust starter (done 2026-12-26). Four trials,
+  each answering one question, then thrown away:
   1. *Display:* what does a 1440p frame cost from sealed buffer to screen, and what does Present
      say under the compositor? Nobody in the family has tried Present yet. Xfce's compositor gives
      no frame times of its own, and may add a refresh, which sound must allow for: checked against
@@ -230,8 +239,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   the helper. The startup benchmark, with Cartouche's probe, which can time any program that shows
   a still picture. The helper can be killed at any moment: stand-ins that abort, hang, answer
   nonsense and die in the middle of a frame are among its first tests.
-- **M2, the shuttle.** Dragging, stepping, typing a time. The jitter test: a recorded drag is
-  replayed, and what reached the screen is judged.
+- **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test: a
+  recorded drag is replayed, and what reached the screen is judged.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC; HEVC; Matroska and WebM with
@@ -261,8 +270,9 @@ M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at al
 | Titles that disguise themselves or flood the window | length limit, invisible and direction signs shown as signs | Engineer |
 | Sound server or X server lost | silence and retry; without X, a clean exit | Protect |
 
-Protect is chosen for the driver, the GPU and the last row, and for replacing the helper because neither can be prevented
-from here: servers and drivers are other people's programs, and no analysis shows that a decoder always ends.
+Protect is chosen for the driver, the GPU and the last row, and for replacing the helper because
+neither can be prevented from here: servers and drivers are other people's programs, and no
+analysis shows that a decoder always ends.
 
 ## 11. The owner's decisions
 
