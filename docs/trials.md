@@ -183,7 +183,17 @@ Milliseconds: median, 95th percentile.
 | Again | 436, 914 | 40, 561 | 426, 902 | 67, 601 |
 | Different pictures | 29 | 60 | 29 | 53 |
 
-**Still open:** the pace. A frame that is decoded should come within a refresh, so where the time goes
-(decoding, choosing or painting) is to be measured next.
+**Where the time went** (the same helper with clocks in it, load 7; median, 95th percentile): choosing
+a picture takes none to speak of. Decoding one new frame takes 12 and 22 ms at 720p, 27 and 42 at
+1080p. Painting takes 5.6 and up to 12 ms at 720p, 13 and up to 30 at 1080p, for held frames too. Of
+2273 answers at 720p, 2155 needed no decoding: most painted a picture anew that was there already.
+
+**Then painting at a film's own size was made twice as quick,** with the same result to the last bit:
+samples that lie on pixels are not interpolated. A 1080p picture, median of 60, in three runs that
+alternated with the old code, load 7 to 9: from 24 to 27 ms down to 13 to 24 on one thread, from 12 to
+18 down to 6 to 11 on four. Other sizes take as long as before. `crates/paint/examples/speed.rs`
+measures it.
+
+**Still open:** pictures that are painted again though they are shown, and the time to decode.
 
 `crates/helper/examples/measure.rs` measures it.

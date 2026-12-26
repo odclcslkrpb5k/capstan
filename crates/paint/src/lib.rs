@@ -14,7 +14,7 @@ use std::num::NonZeroUsize;
 use std::thread;
 
 use colour::Mix;
-use scale::{Tap, taps};
+use scale::{Columns, Tap, taps};
 
 pub use turn::Turn;
 
@@ -117,8 +117,8 @@ pub fn paint(
     let down = down.map(|place| place == Place::Corner);
     let across = across.map(|_| true);
     let job = Job {
-        columns: taps(size.0, size.0, width, None)?,
-        colour_columns: taps(size.0, small.0, width, across)?,
+        columns: Columns::new(taps(size.0, size.0, width, None)?),
+        colour_columns: Columns::new(taps(size.0, small.0, width, across)?),
         rows: taps(size.1, size.1, height, None)?,
         colour_rows: taps(size.1, small.1, height, down)?,
         mix: Mix::new(picture),
@@ -170,8 +170,8 @@ fn check(picture: &Picture<'_>) -> Result<(), Error> {
 struct Job<'a> {
     light: scale::Own<'a>,
     colours: Option<[scale::Own<'a>; 2]>,
-    columns: Vec<Tap>,
-    colour_columns: Vec<Tap>,
+    columns: Columns,
+    colour_columns: Columns,
     rows: Vec<Tap>,
     colour_rows: Vec<Tap>,
     mix: Mix,

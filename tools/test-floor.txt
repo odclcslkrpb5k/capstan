@@ -8,7 +8,7 @@ capstan-helper::helper 12
 capstan-keeper 0
 capstan-keeper-proof::bin/capstan-keeper-proof 0
 capstan-keeper-proof::keeper 13
-capstan-paint 0
+capstan-paint 2
 capstan-paint::paint 13
 capstan-talk 0
 capstan-talk::messages 7

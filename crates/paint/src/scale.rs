@@ -19,6 +19,51 @@ pub(crate) struct Tap {
     weight: i32,
 }
 
+/// Where the pixels of a row lie among its samples. Films are mostly shown at their own size, where the
+/// first two take a fraction of the time.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Columns {
+    /// Each on its own sample.
+    Same(usize),
+    /// Two for each sample: on it, and halfway to the next. So lie halved colours.
+    Double(usize),
+    Any(Vec<Tap>),
+}
+
+impl Columns {
+    pub(crate) fn new(taps: Vec<Tap>) -> Self {
+        let count = taps.len();
+        let last = taps.last().map_or(0, |own| own.next);
+        let is = |tap: fn(usize, usize) -> Tap| {
+            (0..count).zip(&taps).all(|(x, own)| *own == tap(x, last))
+        };
+        if is(|x, last| Tap { at: x, next: x.saturating_add(1).min(last), weight: 0 }) {
+            Self::Same(count)
+        } else if is(double) {
+            Self::Double(count)
+        } else {
+            Self::Any(taps)
+        }
+    }
+
+    /// How many pixels a row has.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Same(count) | Self::Double(count) => *count,
+            Self::Any(taps) => taps.len(),
+        }
+    }
+}
+
+/// The place of a pixel in a row of [`Columns::Double`].
+fn double(x: usize, last: usize) -> Tap {
+    let at = x / 2;
+    let next = at.saturating_add(1).min(last);
+    // The last sample has none after it, so its second pixel is on it as well.
+    let is_between = x % 2 == 1 && at < last;
+    Tap { at, next, weight: if is_between { WHOLE / 2 } else { 0 } }
+}
+
 /// A plane that is borrowed or was made.
 pub(crate) struct Own<'a> {
     pub(crate) width: usize,
@@ -129,9 +174,67 @@ impl Own<'_> {
 }
 
 /// The samples of a row at the places of the pixels.
-pub(crate) fn along(row: &[i32], taps: &[Tap], out: &mut [i32]) {
-    for (to, tap) in out.iter_mut().zip(taps) {
-        let sample = |at: usize| row.get(at).copied().unwrap_or(0);
-        *to = between(sample(tap.at), sample(tap.next), tap.weight);
+pub(crate) fn along(row: &[i32], columns: &Columns, out: &mut [i32]) {
+    match columns {
+        Columns::Same(_) => {
+            for (to, from) in out.iter_mut().zip(row) {
+                *to = *from;
+            }
+        }
+        Columns::Double(_) => {
+            let (pairs, rest) = out.as_chunks_mut::<2>();
+            let nexts = row.get(1..).unwrap_or(&[]);
+            for ((pair, one), next) in pairs.iter_mut().zip(row).zip(nexts) {
+                *pair = [*one, between(*one, *next, WHOLE / 2)];
+            }
+            // The last sample has none after it.
+            let last = row.last().copied().unwrap_or(0);
+            for to in pairs.iter_mut().skip(nexts.len()).flatten().chain(rest) {
+                *to = last;
+            }
+        }
+        Columns::Any(taps) => {
+            for (to, tap) in out.iter_mut().zip(taps) {
+                let sample = |at: usize| row.get(at).copied().unwrap_or(0);
+                *to = between(sample(tap.at), sample(tap.next), tap.weight);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The quick ways give what the general one gives, sample for sample.
+    #[test]
+    fn quick_rows_are_the_same_as_any() {
+        for light in 1..40_usize {
+            let small = light.div_ceil(2);
+            let cases = [(light, None, false), (small, Some(true), true)];
+            for (count, corner, is_double) in cases {
+                let row: Vec<i32> = (0..40).map(|own| own * 7919 % 1021).take(count).collect();
+                let own = taps(light, count, light, corner).unwrap();
+                let columns = Columns::new(own.clone());
+                // A single sample can be either.
+                let is_quick = matches!(
+                    (&columns, is_double || light == 1),
+                    (Columns::Double(_), true) | (Columns::Same(_), false)
+                ) || light <= 2;
+                assert!(is_quick, "{light}: {columns:?}");
+                let (mut quick, mut any) = (vec![-1; light], vec![-1; light]);
+                along(&row, &columns, &mut quick);
+                along(&row, &Columns::Any(own), &mut any);
+                assert_eq!(quick, any, "{light} from {count}");
+            }
+        }
+    }
+
+    #[test]
+    fn other_sizes_are_not_quick() {
+        for to in [7, 9, 15, 17, 32] {
+            let own = Columns::new(taps(16, 16, to, None).unwrap());
+            assert!(matches!(own, Columns::Any(_)), "{to}: {own:?}");
+        }
     }
 }

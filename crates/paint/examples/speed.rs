@@ -1,0 +1,55 @@
+//! Times painting: `speed ROUNDS`. A 1080p picture with halved colours, at its own size and at others,
+//! on one thread and on four. Milliseconds: least, median and 95th percentile. Other
+//! programs disturb the first of these least.
+
+#![expect(clippy::print_stdout, reason = "an example that prints")]
+
+use std::error::Error;
+use std::num::NonZeroUsize;
+use std::time::Instant;
+
+use capstan_paint::{PIXEL, Picture, Place, Plane, paint};
+
+/// Samples that differ from each to the next.
+fn samples(count: usize) -> Vec<u16> {
+    (0..count).map(|own| u16::try_from(own.wrapping_mul(7919) % 220).unwrap_or(0)).collect()
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let rounds: usize = std::env::args().nth(1).ok_or("speed ROUNDS")?.parse()?;
+    let (light, blue, red) = (samples(1920 * 1080), samples(960 * 540), samples(960 * 540));
+    let small = |samples| Plane { width: 960, height: 540, samples };
+    let picture = Picture {
+        light: Plane { width: 1920, height: 1080, samples: &light },
+        colours: Some([small(&blue), small(&red)]),
+        halved: (true, true),
+        depth: 8,
+        matrix: 1,
+        full: false,
+        place: Place::Left,
+    };
+    for (width, height) in [(1920_usize, 1080_usize), (1280, 720), (2560, 1440)] {
+        for threads in [1, 4] {
+            let count = NonZeroUsize::new(threads).ok_or("no threads")?;
+            let mut out = vec![0; width.saturating_mul(height).saturating_mul(PIXEL)];
+            let mut times = Vec::new();
+            for _ in 0..rounds {
+                let began = Instant::now();
+                paint(&picture, (width, height), &mut out, count)?;
+                times.push(began.elapsed().as_secs_f64() * 1e3);
+            }
+            times.sort_unstable_by(f64::total_cmp);
+            let at = |percent: usize| {
+                let place = times.len().saturating_sub(1).saturating_mul(percent) / 100;
+                times.get(place).copied().unwrap_or(0.0)
+            };
+            println!(
+                "{width}x{height}, {threads} threads: {:.2} least, {:.2} median, {:.2} p95",
+                at(0),
+                at(50),
+                at(95)
+            );
+        }
+    }
+    Ok(())
+}
