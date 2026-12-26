@@ -15,9 +15,10 @@ In priority order, it aims for:
    beginning or at any offset.
 4. **An interface that always answers,** whatever the file, the disk or the decoder is doing.
 
-**Status: begun.** It shows one exact picture of an AV1 film in MP4, and does not play yet:
-`capstan [--at TIME] FILE`. [The plan](docs/plan.md) has the design, the milestones, and what is
-still open.
+**Status: begun.** It shows any picture of an AV1 film in MP4, and does not play yet:
+`capstan [--at TIME] FILE`. Drag the shuttle, or use the keys: left and right for five seconds,
+`,` and `.` for one picture, Home and End, and `f` for the whole screen. [The plan](docs/plan.md) has
+the design, the milestones, and what is still open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is
 built on [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs) and

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use capstan_keeper::{Broken, Why};
 use capstan_talk::Reason;
+use capstan_time::Offset;
 
 /// Characters of a name that are shown.
 const LONGEST: usize = 120;
@@ -26,6 +27,15 @@ pub(crate) fn name(file: &Path) -> String {
     shown
 }
 
+/// A time with all its digits, so that it is as wide as any other.
+pub(crate) fn clock(at: Offset) -> String {
+    let all = at.nanos() / 1_000_000;
+    let (seconds, thousandths) = (all / 1000, all % 1000);
+    let (minutes, second) = (seconds / 60, seconds % 60);
+    let (hour, minute) = (minutes / 60, minutes % 60);
+    format!("{hour}:{minute:02}:{second:02}.{thousandths:03}")
+}
+
 pub(crate) fn why(why: Why) -> &'static str {
     match why {
         Why::Said(Reason::Unreadable) => "it cannot be read, or is no file",
@@ -43,6 +53,13 @@ pub(crate) fn why(why: Why) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_has_all_its_digits() {
+        let own = |nanos| clock(Offset::from_nanos(nanos));
+        assert_eq!(own(0), "0:00:00.000");
+        assert_eq!(own(5_025_678_999_999), "1:23:45.678");
+    }
 
     #[test]
     fn a_name_cannot_disguise_itself() {

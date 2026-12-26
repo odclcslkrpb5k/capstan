@@ -11,6 +11,7 @@ helper=crates/keeper/src/helper.rs
 filter=crates/confine/src/filter.rs
 
 player=crates/app/src/player.rs
+seek=crates/app/src/seek.rs
 words=crates/app/src/words.rs
 paint_turn=crates/paint/src/turn.rs
 helper_main=crates/helper/src/main.rs
@@ -72,7 +73,7 @@ plant_darker_wraps() { sed -i 's/own.wrapping_shr(POINT).clamp(0, 255)/own.wrapp
 plant_colours_shifted() { sed -i 's/Some(true) => middle.saturating_sub(whole \/ 2) \/ 2,/Some(true) => (middle \/ 2).saturating_sub(whole \/ 2).max(0),/' "$paint_scale"; }
 plant_lines_flicker() { sed -i 's/from.checked_div(to).and_then(NonZeroUsize::new)/from.checked_div(to).and(NonZeroUsize::new(1))/' "$paint_scale"; }
 plant_panic_not_contained() { sed -i 's/panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Reason::Damaged))/panic::catch_unwind(AssertUnwindSafe(|| ())).map_or(Err(Reason::Damaged), |()| work())/' "$helper_main"; }
-plant_offset_forgotten() { sed -i 's/^            at: request.at,$/            at: Offset::from_nanos(request.at.nanos().min(1)),/' "$player"; }
+plant_offset_forgotten() { sed -i 's/seeker: Seeker::new(request.at),/seeker: Seeker::new(Offset::from_nanos(request.at.nanos().min(1))),/' "$player"; }
 plant_window_of_any_size() { sed -i 's/^                self.film = Some(ours(size));/                self.film = Some(ours(size)).filter(|own| own.w() < 0);/' "$player"; }
 plant_room_ignored() { sed -i 's/^        let size = self.room.map_or(film, |room| fitted(film, room));/        let size = self.room.map_or(film, |_| film);/' "$player"; }
 plant_failure_unsaid() { sed -i 's/^        drop(writeln!(io::stderr(), "capstan: {what}"));$/        drop(writeln!(io::sink(), "capstan: {what}"));/' "$player"; }
@@ -81,3 +82,8 @@ plant_gpu_ignored() { sed -i 's/Ok(args::Request { decode: args::Decode::Gpu, ..
 plant_hidden_picture_shown() { sed -i 's/let is_seen = |own: Sample| own.shown >= self.shown.0;/let is_seen = |own: Sample| own.shown < i64::MAX;/' "$film"; }
 plant_turned_the_other_way() { sed -i 's/match self.quarters \& 3 {/match 4_u8.wrapping_sub(self.quarters) \& 3 {/' "$paint_turn"; }
 plant_pixels_taken_for_square() { sed -i 's/saturating_mul(u64::from(pixel.0));/saturating_mul(u64::from(pixel.1));/' "$film"; }
+plant_drag_starved() { sed -i 's/Some((_, Which::Near)) => None,/Some((at, Which::Near)) if at == self.at => None,/' "$seek"; }
+plant_exact_never_comes() { sed -i 's/self.is_done = which == Which::Exact || self.is_shown();/self.is_done = which != Which::Exact || self.is_shown();/' "$seek"; }
+plant_step_flickers() { sed -i 's/self.go(if is_forward { shown.until } else { before }, Way::Step);/self.go(if is_forward { shown.until } else { before }, Way::Jump);/' "$seek"; }
+plant_past_the_end() { sed -i 's/own.nanos().saturating_sub(1));/own.nanos().saturating_add(1));/' "$seek"; }
+plant_keys_swapped() { sed -i "s/Key::Char(',') => Message::Step(false),/Key::Char(',') => Message::Step(true),/; s/Key::Char('[.]') => Message::Step(true),/Key::Char('.') => Message::Step(false),/" "$player"; }

@@ -12,14 +12,15 @@ use std::time::Duration;
 use std::{env, thread};
 
 use capstan_keeper::{Event, Keeper, Setup};
-use capstan_talk::{Which, Wish};
+use capstan_talk::Wish;
 use capstan_time::Offset;
 use paranoid_ui::{
-    App, Buffer, Buffers, FilmNews, Id, KeepAlive, Label, Options, Panel, Program, Showing, Size,
-    Surface, UiError, Window, WindowId, run,
+    App, Buffer, Buffers, FilmNews, Id, KeepAlive, Key, Label, MouseButton, Options, Panel,
+    Program, Row, Showing, Shuttle, Shuttling, Size, Surface, Ui, UiError, Window, WindowId, run,
 };
 
 use crate::args::Request;
+use crate::seek::{Seeker, Way};
 use crate::words;
 
 /// The program that reads films, beside this one.
@@ -34,26 +35,50 @@ const LATE: Duration = Duration::from_millis(250);
 /// A window for a film that cannot be shown.
 const NO_FILM: Size = Size::new(640, 360);
 
+/// The least that a window shows, so that the controls have room.
+const LEAST: Size = Size::new(320, 180);
+
+/// The controls go with the pointer, after this long without a movement.
+const REST: Duration = Duration::from_secs(2);
+
+/// Nanoseconds of what the shuttle counts in.
+const STEP: u64 = 1_000_000;
+
+/// How far the arrow keys go, in nanoseconds.
+const LEAP: u64 = 5_000_000_000;
+
 #[derive(Clone, Debug)]
 enum Message {
     Helper(Event),
     Screen(FilmNews),
     Late,
+    Shuttle(Shuttling),
+    /// To the picture beside, forwards or back.
+    Step(bool),
+    /// Some seconds on, or back.
+    Leap(bool),
+    Begin,
+    End,
+    Fullscreen,
+    Rest(bool),
 }
 
 /// The widgets of the window.
-struct Shown {
-    window: WindowId,
+#[derive(Clone, Copy)]
+struct Widgets {
     surface: Id<Surface<Message>>,
     notice: Id<Panel>,
     text: Id<Label>,
+    controls: Id<Panel>,
+    shuttle: Id<Shuttle<Message>>,
+    clock: Id<Label>,
 }
 
 struct Player {
     keeper: Keeper,
     buffers: Buffers,
     name: String,
-    at: Offset,
+    seeker: Seeker,
     film: Option<Size>,
     /// How much room the window has for pictures, once there is one.
     room: Option<Size>,
@@ -63,11 +88,10 @@ struct Player {
     asked: Option<Buffer>,
     /// Those that neither the helper nor the X server has.
     free: Vec<Buffer>,
-    /// A picture is wanted as soon as a buffer is free.
-    is_owed: bool,
     /// The first picture, which waits for the window.
     waiting: Option<Showing>,
-    shown: Option<Shown>,
+    /// The window and what is in it.
+    shown: Option<(WindowId, Widgets)>,
     /// Until there is a window.
     alive: Option<KeepAlive>,
     /// Whether anything went wrong, for the status at the end.
@@ -95,13 +119,12 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             keeper,
             buffers,
             name: words::name(&request.file),
-            at: request.at,
+            seeker: Seeker::new(request.at),
             film: None,
             room: None,
             number: 0,
             asked: None,
             free: Buffer::ALL.to_vec(),
-            is_owed: false,
             waiting: None,
             shown: None,
             alive: Some(program.keep_alive()),
@@ -158,6 +181,63 @@ fn fitted(film: Size, room: Size) -> Size {
     }
 }
 
+/// The place of a time on the shuttle.
+fn place(at: Offset) -> i64 {
+    i64::try_from(at.nanos() / STEP).unwrap_or(i64::MAX)
+}
+
+/// The time of a place on the shuttle.
+fn time(place: i64) -> Offset {
+    Offset::from_nanos(u64::try_from(place).unwrap_or(0).saturating_mul(STEP))
+}
+
+/// What a key does.
+fn key(own: Key) -> Option<Message> {
+    Some(match own {
+        Key::Left => Message::Leap(false),
+        Key::Right => Message::Leap(true),
+        Key::Char(',') => Message::Step(false),
+        Key::Char('.') => Message::Step(true),
+        Key::Home => Message::Begin,
+        Key::End => Message::End,
+        Key::Char('f') => Message::Fullscreen,
+        Key::Char(_)
+        | Key::Tab
+        | Key::Enter
+        | Key::Escape
+        | Key::Backspace
+        | Key::Delete
+        | Key::Up
+        | Key::Down
+        | Key::PageUp
+        | Key::PageDown
+        | Key::Menu
+        | Key::F(_) => return None,
+    })
+}
+
+/// Fills the window.
+fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
+    ui.set_margin(0);
+    let twice =
+        |button, count| (button == MouseButton::Left && count == 2).then_some(Message::Fullscreen);
+    let surface = Surface::new(buffers).least(LEAST).on_news(Message::Screen).on_press(twice);
+    let surface = ui.add_expanding(ui.root(), surface)?;
+    let notice = ui.add(surface, Panel::raised())?;
+    let text = ui.add(notice, Label::new("").shortened(200))?;
+    let controls = ui.add(surface, Panel::raised())?;
+    let row = ui.add(controls, Row::new())?;
+    let clock = ui.add(row, Label::new(words::clock(Offset::default())))?;
+    let shuttle = Shuttle::new(0).on_move(Message::Shuttle);
+    let shuttle = ui.add_view(row, shuttle, Size::new(100, 0))?;
+    ui.keep_from_keyboard(controls)?;
+    ui.set_visible(notice, false)?;
+    // The controls are there at first, and go as soon as the pointer rests.
+    ui.on_key(|own, _| key(own));
+    ui.hide_pointer(REST, |is_hidden| Some(Message::Rest(is_hidden)));
+    Ok(Widgets { surface, notice, text, controls, shuttle, clock })
+}
+
 /// The size that the helper says, for the toolkit.
 fn ours(size: capstan_talk::Size) -> Size {
     let pixels = |own: u32| i32::try_from(own).unwrap_or(1);
@@ -170,41 +250,42 @@ fn theirs(size: Size) -> Option<capstan_talk::Size> {
 }
 
 impl Player {
-    /// The window, which opens if it is not there yet.
-    fn window(&mut self, program: &mut Program<Message>) -> Result<Option<&Shown>, UiError> {
+    /// The window, which opens if it is not there yet. None once it is closed.
+    fn window<'a>(
+        &mut self,
+        program: &'a mut Program<Message>,
+    ) -> Result<Option<(&'a mut Ui<Message>, Widgets)>, UiError> {
         if self.shown.is_none() {
             let window = Window::new(format!("{} - Capstan", self.name));
-            let opened =
-                program.open(window.size(self.film.unwrap_or(NO_FILM)).fitting(), |ui| {
-                    ui.set_margin(0);
-                    let surface = Surface::new(&self.buffers).on_news(Message::Screen);
-                    let surface = ui.add_expanding(ui.root(), surface)?;
-                    let notice = ui.add(surface, Panel::raised())?;
-                    let text = ui.add(notice, Label::new("").shortened(200))?;
-                    ui.set_visible(notice, false)?;
-                    Ok((surface, notice, text))
-                })?;
+            let window = window.size(self.film.unwrap_or(NO_FILM)).fitting();
+            self.shown = program.open(window, |ui| build(ui, &self.buffers))?;
             self.alive = None;
-            self.shown = opened.map(|(window, (surface, notice, text))| Shown {
-                window,
-                surface,
-                notice,
-                text,
-            });
+            // Before anyone can press on the shuttle: without an end it does not move.
+            self.set_controls(program)?;
         }
-        Ok(self.shown.as_ref())
+        let Some((window, own)) = self.shown else { return Ok(None) };
+        Ok(program.window(window).map(|ui| (ui, own)))
     }
 
     /// Says something in the window, or nothing any more.
     fn say(&mut self, program: &mut Program<Message>, what: Option<&str>) -> Result<(), UiError> {
-        let Some(own) = self.window(program)? else { return Ok(()) };
-        let (window, notice, text) = (own.window, own.notice, own.text);
-        // It may have been closed.
-        let Some(ui) = program.window(window) else { return Ok(()) };
+        let Some((ui, own)) = self.window(program)? else { return Ok(()) };
         if let Some(what) = what {
-            ui.set_text(text, what)?;
+            ui.set_text(own.text, what)?;
         }
-        ui.set_visible(notice, what.is_some())
+        ui.set_visible(own.notice, what.is_some())
+    }
+
+    /// Puts the shuttle where the user wants to be, and the clock at the picture that is shown.
+    fn set_controls(&self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((window, own)) = self.shown else { return Ok(()) };
+        let Some(ui) = program.window(window) else { return Ok(()) };
+        let last = self.seeker.length().map_or(0, place);
+        let at = place(self.seeker.at());
+        ui.update_view(own.shuttle, |shuttle| shuttle.set_end(last))?;
+        ui.update_view(own.shuttle, |shuttle| shuttle.set_position(at))?;
+        let shown = self.seeker.shown().unwrap_or(self.seeker.at());
+        ui.set_text(own.clock, &words::clock(shown))
     }
 
     fn fail(&mut self, program: &mut Program<Message>, why: &str) -> Result<(), UiError> {
@@ -214,55 +295,69 @@ impl Player {
         self.say(program, Some(&what))
     }
 
-    /// Asks for the picture, as large as there is room for it.
+    /// Asks for the picture that is wanted now, if any, as large as there is room for it.
     fn want(&mut self) {
         let Some(film) = self.film else { return };
-        // The helper does one wish after the other, so one it may still be at can share its buffer.
-        let Some(own) = self.asked.or_else(|| self.free.pop()) else {
-            self.is_owed = true;
-            return;
-        };
-        self.asked = Some(own);
-        self.is_owed = false;
+        // The helper does one wish after the other, so one it may still be at can share its buffer. If
+        // there is none, this is called again when one is free.
+        let Some(own) = self.asked.or_else(|| self.free.last().copied()) else { return };
         let size = self.room.map_or(film, |room| fitted(film, room));
         let (Some(buffer), Some(size)) = (buffer_of(own), theirs(size)) else { return };
+        let Some((at, which)) = self.seeker.ask() else { return };
+        self.free.retain(|free| *free != own);
+        self.asked = Some(own);
         self.number = self.number.saturating_add(1);
-        let (number, at) = (self.number, self.at);
-        self.keeper.want(Wish { number, at, which: Which::Exact, buffer, size });
+        self.keeper.want(Wish { number: self.number, at, which, buffer, size });
+    }
+
+    /// Goes to a time.
+    fn go(&mut self, program: &mut Program<Message>, at: Offset, way: Way) -> Result<(), UiError> {
+        self.seeker.go(at, way);
+        self.want();
+        self.set_controls(program)
     }
 
     /// Shows a picture, if it is as large as it should be by now. If not, another is asked for.
     fn show(&mut self, program: &mut Program<Message>, picture: Showing) -> Result<(), UiError> {
-        let Some(own) = &self.shown else { return Ok(()) };
+        let Some((window, own)) = self.shown else { return Ok(()) };
         let (Some(room), Some(film)) = (self.room, self.film) else {
             self.waiting = Some(picture);
             return Ok(());
         };
         if picture.size != fitted(film, room) {
             self.free.push(picture.buffer);
+            self.seeker.again();
             self.want();
             return Ok(());
         }
-        let Some(ui) = program.window(own.window) else { return Ok(()) };
-        ui.show_film(own.surface, picture)
+        self.want();
+        let Some(ui) = program.window(window) else { return Ok(()) };
+        ui.show_film(own.surface, picture)?;
+        self.set_controls(program)
     }
 
     fn hear(&mut self, program: &mut Program<Message>, event: Event) -> Result<(), UiError> {
         match event {
-            Event::Film { size, .. } => {
+            Event::Film { size, length } => {
                 self.film = Some(ours(size));
+                self.seeker.set_length(length);
                 self.want();
-                Ok(())
+                self.set_controls(program)
             }
-            Event::Shown { size, .. } => {
+            Event::Shown { size, from, until, .. } => {
                 let Some(buffer) = self.asked.take() else { return Ok(()) };
+                self.seeker.came(from, until);
                 self.say(program, None)?;
                 self.show(program, Showing { buffer, size: ours(size), not_before: None })
             }
-            Event::None { why, .. } | Event::Over(why) => {
+            Event::None { why, .. } => {
                 self.free.extend(self.asked.take());
-                self.fail(program, words::why(why))
+                self.seeker.failed();
+                self.want();
+                // If something else is on its way, that may do better.
+                if self.asked.is_some() { Ok(()) } else { self.fail(program, words::why(why)) }
             }
+            Event::Over(why) => self.fail(program, words::why(why)),
         }
     }
 
@@ -277,14 +372,13 @@ impl Player {
                 if let Some(picture) = self.waiting.take() {
                     return self.show(program, picture);
                 }
+                self.seeker.again();
                 self.want();
                 Ok(())
             }
             FilmNews::Free(buffer) => {
                 self.free.push(buffer);
-                if self.is_owed {
-                    self.want();
-                }
+                self.want();
                 Ok(())
             }
             FilmNews::Refused(buffer) => {
@@ -317,7 +411,35 @@ impl App for Player {
                 self.say(program, Some("Looking for the picture"))
             }
             Message::Screen(news) => self.hear_screen(program, news),
-            Message::Late => Ok(()),
+            Message::Late | Message::Shuttle(Shuttling::Cancelled) => Ok(()),
+            Message::Shuttle(
+                Shuttling::Pressed(to)
+                | Shuttling::Dragged(to)
+                | Shuttling::Released(to)
+                | Shuttling::Stepped(to),
+            ) => self.go(program, time(to), Way::Jump),
+            Message::Step(is_forward) => {
+                self.seeker.step(is_forward);
+                self.want();
+                self.set_controls(program)
+            }
+            Message::Leap(is_forward) => {
+                let at = self.seeker.at().nanos();
+                let to = if is_forward { at.saturating_add(LEAP) } else { at.saturating_sub(LEAP) };
+                self.go(program, Offset::from_nanos(to), Way::Jump)
+            }
+            Message::Begin => self.go(program, Offset::default(), Way::Jump),
+            Message::End => self.go(program, Offset::from_nanos(u64::MAX), Way::Jump),
+            Message::Fullscreen => {
+                if let Some((ui, _)) = self.window(program)? {
+                    ui.set_fullscreen(!ui.is_fullscreen());
+                }
+                Ok(())
+            }
+            Message::Rest(is_hidden) => match self.window(program)? {
+                Some((ui, own)) => ui.set_visible(own.controls, !is_hidden),
+                None => Ok(()),
+            },
         }
     }
 }

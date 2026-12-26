@@ -1,7 +1,7 @@
 # Plan
 
-Status: draft 19, 2026-12-26. One exact picture of an AV1 film in MP4 is shown in a window. Numbers
-marked *target* are proposals until M0 has measured what is possible.
+Status: draft 20, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
+play yet. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
 
@@ -122,6 +122,9 @@ capstan (player)                               capstan-helper (one per open file
 - **While dragging:** the exact frame if it is held or quick; otherwise the nearest keyframe or
   held frame, and never one that goes against the direction of the drag. The picture before stays
   until the new one is whole.
+- **A frame near by is never given up for the next one.** The pointer moves more often than frames
+  come, so a fast drag would show nothing otherwise. An exact one is given up at once, as it may take
+  seconds. These rules are in `crates/app/src/seek.rs`, which knows of no window (Engineer).
 - **At rest:** the exact frame, always. The time shown is that of the picture on screen.
 - **Decoding exactly what a frame needs** is paranoid-codecs' part: its films know from headers
   which frames each frame is made of, decode only those, keep what fits, and can be stopped.
@@ -267,7 +270,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   The helper can be killed at any moment: stand-ins that abort, hang, answer nonsense and die in the
   middle of a frame are among its first tests.
 - **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test: a
-  recorded drag is replayed, and what reached the screen is judged.
+  recorded drag is replayed, and what reached the screen is judged. Done 2026-12-26: dragging,
+  stepping, jumping by keys. Until held frames serve as near ones, a drag shows keyframes.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC; HEVC; Matroska and WebM with

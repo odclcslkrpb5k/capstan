@@ -13,9 +13,12 @@ mod window {
 
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::{
-        AtomEnum, ConfigureWindowAux, ConnectionExt as _, ImageFormat, MapState,
+        AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConfigureWindowAux, ConnectionExt as _,
+        ImageFormat, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, MapState,
     };
+    use x11rb::protocol::xtest::ConnectionExt as _;
     use x11rb::rust_connection::RustConnection;
+    use x11rb::wrapper::ConnectionExt as _;
 
     /// Far longer than anything here takes, on a loaded machine too.
     const LONG: Duration = Duration::from_secs(20);
@@ -62,12 +65,24 @@ mod window {
 
     impl Screen {
         fn new(name: &str, film: &[u8], more: &[&str]) -> Self {
+            Self::of_size("800x600", name, film, more)
+        }
+
+        fn of_size(size: &str, name: &str, film: &[u8], more: &[&str]) -> Self {
             let folder =
                 std::env::temp_dir().join(format!("capstan-{}-{name}", std::process::id()));
             fs::create_dir(&folder).unwrap();
             fs::write(folder.join(name), film).unwrap();
             let mut server = Command::new("Xvfb")
-                .args(["-displayfd", "1", "-screen", "0", "800x600x24", "-nolisten", "tcp"])
+                .args([
+                    "-displayfd",
+                    "1",
+                    "-screen",
+                    "0",
+                    &format!("{size}x24"),
+                    "-nolisten",
+                    "tcp",
+                ])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
@@ -121,6 +136,41 @@ mod window {
             image.unwrap().reply().unwrap().data[..3].try_into().unwrap()
         }
 
+        fn fake(&self, kind: u8, detail: u8, x: i16, y: i16) {
+            self.x.xtest_fake_input(kind, detail, 0, self.root, x, y, 0).unwrap();
+            self.x.sync().unwrap();
+        }
+
+        /// Moves the pointer to a place in a window.
+        fn point(&self, window: u32, x: u16, y: u16) {
+            let place = [x, y].map(|own| i16::try_from(own).unwrap());
+            let at = self.x.translate_coordinates(window, self.root, place[0], place[1]);
+            let at = at.unwrap().reply().unwrap();
+            self.fake(MOTION_NOTIFY_EVENT, 0, at.dst_x, at.dst_y);
+        }
+
+        /// Lets the controls go, as they do when the pointer rests over the window.
+        fn rest(&self, window: u32) {
+            self.point(window, 20, 20);
+            self.point(window, 21, 20);
+        }
+
+        fn key(&self, keysym: u32) {
+            let setup = self.x.setup();
+            let (first, last) = (setup.min_keycode, setup.max_keycode);
+            let map = self
+                .x
+                .get_keyboard_mapping(first, last.wrapping_sub(first).wrapping_add(1))
+                .unwrap()
+                .reply()
+                .unwrap();
+            let each = usize::from(map.keysyms_per_keycode);
+            let at = map.keysyms.chunks(each).position(|row| row[0] == keysym).unwrap();
+            let code = first.wrapping_add(u8::try_from(at).unwrap());
+            self.fake(KEY_PRESS_EVENT, code, 0, 0);
+            self.fake(KEY_RELEASE_EVENT, code, 0, 0);
+        }
+
         fn see(&self, window: u32, (x, y): (u16, u16), wanted: [u8; 3]) {
             wait_for("the picture", || {
                 let own = self.pixel(window, x, y);
@@ -129,30 +179,22 @@ mod window {
         }
     }
 
-    /// The 31st picture of 60 has a light of 110, which is 109 of 255.
     #[test]
     fn it_shows_the_picture_of_the_time_that_is_asked_for() {
         let screen = Screen::new("greys.ivf", &bytes(GREYS), &["--at", "1.2513"]);
         let (window, title) = screen.window();
         assert_eq!(title, "greys.ivf - Capstan");
-        wait_for("the picture", || {
-            let own = screen.pixel(window, 5, 5);
-            // 3 of light, or 3.5 here, are one picture.
-            own.iter().all(|own| own.abs_diff(109) <= 1).then_some(())
-        });
+        see_picture(&screen, window, 30);
     }
 
     #[test]
     fn the_window_is_as_large_as_the_film_and_has_its_colours() {
-        let screen = Screen::new("quarters.ivf", &bytes(QUARTERS), &[]);
+        let film = include_str!("../../helper/films/quarters-large.mp4.hex");
+        let screen = Screen::of_size("2000x1500", "own.mp4", &bytes(film), &[]);
         let (window, _) = screen.window();
-        let (width, height) = screen.size(window);
-        assert_eq!((width, height), (64, 48));
-        let (left, right) = (16, 48);
-        screen.see(window, (left, 12), [0, 0, 255]);
-        screen.see(window, (right, 12), [0, 255, 0]);
-        screen.see(window, (left, 36), [255, 0, 0]);
-        screen.see(window, (right, 36), [255, 255, 255]);
+        assert_eq!(screen.size(window), (1600, 1200));
+        screen.rest(window);
+        see_quarters(&screen, window, (1600, 1200));
     }
 
     /// Red and green over blue and white, over all of a window.
@@ -179,6 +221,7 @@ mod window {
         let (width, height) = screen.size(window);
         assert!(width <= 800 && height <= 600 && width > 400, "{width} by {height}");
         assert!((width / 4 * 3).abs_diff(height) <= 3, "{width} by {height}");
+        screen.rest(window);
         see_quarters(&screen, window, (width, height));
     }
 
@@ -186,14 +229,85 @@ mod window {
     fn the_picture_follows_the_window() {
         let screen = Screen::new("follows.ivf", &bytes(QUARTERS), &[]);
         let (window, _) = screen.window();
+        screen.rest(window);
         // More often than there are buffers.
         for (width, height) in
-            [(400, 300), (120, 90), (600, 450), (200, 150), (240, 180), (560, 420)]
+            [(400, 300), (320, 240), (600, 450), (480, 360), (360, 270), (560, 420)]
         {
             let size = ConfigureWindowAux::new().width(u32::from(width)).height(u32::from(height));
             screen.x.configure_window(window, &size).unwrap().check().unwrap();
             see_quarters(&screen, window, (width, height));
         }
+    }
+
+    /// Which of the greys is in the middle of the window.
+    fn picture(screen: &Screen, window: u32) -> u32 {
+        let (width, height) = screen.size(window);
+        let light = f64::from(screen.pixel(window, width / 2, height / 3)[0]) * 219.0 / 255.0;
+        let number = (light + 16.0 - 20.0) / 3.0;
+        (0..60)
+            .min_by(|a, b| {
+                (f64::from(*a) - number).abs().total_cmp(&(f64::from(*b) - number).abs())
+            })
+            .unwrap()
+    }
+
+    fn see_picture(screen: &Screen, window: u32, wanted: u32) {
+        wait_for(&format!("picture {wanted}"), || {
+            (picture(screen, window) == wanted).then_some(())
+        });
+    }
+
+    #[test]
+    fn keys_go_to_the_pictures_beside_and_to_both_ends() {
+        let screen = Screen::new("keys.ivf", &bytes(GREYS), &["--at", "1.2513"]);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 30);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        let [comma, dot, home, end, left] = [0x2c, 0x2e, 0xff50, 0xff57, 0xff51];
+        for (key, wanted) in [
+            (dot, 31),
+            (dot, 32),
+            (comma, 31),
+            (home, 0),
+            (dot, 1),
+            (end, 59),
+            (comma, 58),
+            (left, 0),
+        ] {
+            screen.key(key);
+            see_picture(&screen, window, wanted);
+        }
+    }
+
+    /// Whatever comes on the way, at rest it is the exact picture; and past the ends, the last ones.
+    #[test]
+    fn the_shuttle_is_dragged_through_the_film() {
+        let screen = Screen::new("drag.ivf", &bytes(GREYS), &[]);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 0);
+        let (width, height) = screen.size(window);
+        // The controls come with the pointer.
+        screen.point(window, width / 2, height / 2);
+        screen.point(window, width / 2, height / 2 + 5);
+        let line = height - 21;
+        let is_there =
+            |_: &Screen| screen.pixel(window, 3, line) != screen.pixel(window, 3, height / 2);
+        wait_for("the controls", || is_there(&screen).then_some(()));
+        screen.point(window, width / 4 * 3, line);
+        screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+        wait_for("a later picture", || (picture(&screen, window) > 20).then_some(()));
+        // Each movement at once, as a mouse does.
+        for x in (0..width / 4 * 3).rev().step_by(3) {
+            screen.point(window, x, line);
+        }
+        see_picture(&screen, window, 0);
+        for x in (0..width).step_by(3) {
+            screen.point(window, x, line);
+        }
+        see_picture(&screen, window, 59);
+        screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+        see_picture(&screen, window, 59);
     }
 
     /// The window says it, and so does standard error, and the program waits to be closed.

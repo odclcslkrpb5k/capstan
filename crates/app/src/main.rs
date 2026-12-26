@@ -1,7 +1,8 @@
-//! Capstan, a video player. So far it shows one picture of a film: docs/plan.md, section 9.
+//! Capstan, a video player. So far it shows any picture of a film: docs/plan.md, section 9.
 
 mod args;
 mod player;
+mod seek;
 mod words;
 
 use std::env;
