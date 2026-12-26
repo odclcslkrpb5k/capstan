@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 10, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
+Status: draft 11, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
 proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -218,7 +218,7 @@ and HEVC but not AV1, so this starts once paranoid-codecs has H.264.
 |---|---|
 | **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. First figures, on a busy machine and to be repeated ([trials](trials.md)): 720p at 24 is in reach, 1080p at 60 and 4K are short by a factor of about 3 to 6, and more than four threads within a frame do not help. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
 | **Formats take long to build.** Most people's files are H.264 with AAC, which do not exist yet | The player is built on AV1, which does. The order in section 9 is agreed |
-| **Presenting through a compositor** may give no exact times | Measured in M0 on the real desktop before pacing is designed |
+| **Presenting through a compositor** may give no exact times | It does on the one desktop tried, by its own account ([trials](trials.md)). A camera must confirm it |
 | **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche. What is distributed is the owner's decision |
 
 ## 9. Milestones
@@ -227,11 +227,11 @@ Each ends with its hostile cases, planted bugs and measurements in place.
 
 - **M0, foundations.** The gate, from the standard's Rust starter (done 2026-12-26). Four trials,
   each answering one question, then thrown away:
-  1. *Display:* what does a 1440p frame cost from sealed buffer to screen, and what does Present
-     say under the compositor? Nobody in the family has tried Present yet. Xfce's compositor gives
-     no frame times of its own, and may add a refresh, which sound must allow for: checked against
-     the screen itself, with a camera. Also: can a pixmap lie directly on a shared buffer there, and
-     is a child window or a clip in the main one better?
+  1. *Display:* done 2026-12-26 but for the camera ([trials](trials.md)). Present keeps exact time
+     under Xfce's compositor: no refresh missed in 1500 frames. Asking for a frame costs under 0.2
+     ms. A pixmap can lie directly on a shared buffer, and a child window does as well as the main
+     one. Still to be checked with a camera: whether the compositor adds a refresh, which sound must
+     allow for.
   2. *Confinement:* done 2026-12-26 ([trials](trials.md)). Every forbidden call kills, and a
      threaded decoder lives, with glibc. Static musl is simpler to confine and half as fast.
   3. *Speed:* how many frames a second does AV1 give at 720p, 1080p and 4K, on 1 to 8 threads?

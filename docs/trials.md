@@ -2,6 +2,37 @@
 
 What was tried before building, and what came of it. The programs were thrown away.
 
+## Display (2026-12-26)
+
+**Question:** what does a frame cost from sealed buffer to screen, and what does the Present
+extension say under Xfce's compositor?
+
+**Answer: almost nothing for us, and no refresh was missed** in 1500 frames. A laptop with an
+i7-8650U, X.Org 21.1.22, xfwm4 compositing, load 1.2, two screens of 1920x1080 of which one was used.
+Five cases of 300 frames, one run each. The program waited for each frame to be reported as shown,
+then wrote the next into one of four sealed memory files and asked for it at the next refresh.
+Milliseconds, median / p95 / worst:
+
+| Case | Write pixels | Ask to show | Asked to shown | Asked to buffer free |
+|---|---|---|---|---|
+| 1280x720, shared pixmap | 1.96 / 2.29 / 2.52 | 0.04 / 0.05 / 0.12 | 12.5 / 15.4 / 15.7 | 14.0 / 15.8 / 16.7 |
+| the same in a child window | 2.02 / 2.24 / 4.17 | 0.04 / 0.05 / 0.08 | 12.4 / 15.2 / 15.7 | 13.8 / 15.6 / 17.5 |
+| 1280x720, copied by the server first | 1.95 / 2.21 / 4.19 | 0.05 / 0.07 / 0.11 | 13.8 / 16.0 / 17.9 | 14.0 / 15.8 / 18.1 |
+| fullscreen, shared pixmap | 4.33 / 4.92 / 5.47 | 0.04 / 0.06 / 0.09 | 8.5 / 14.0 / 16.0 | 10.6 / 14.6 / 22.1 |
+| fullscreen, copied by the server first | 3.98 / 4.94 / 5.21 | 0.05 / 0.06 / 0.16 | 11.0 / 14.3 / 27.4 | 11.1 / 14.2 / 27.1 |
+
+- Reported times of successive frames were 16.64 to 16.67 ms apart in every case.
+- A pixmap can lie directly on a shared buffer (`shared_pixmaps` is true).
+- A child window and the main one do equally well. So does the extra copy, on this server.
+- Every frame was copied, never flipped, fullscreen too. The screens can do asynchronous flips
+  (capabilities 0x1).
+- The interface's own share is the asking: 0.16 ms at worst. The pixels are the helper's to write.
+
+**Not answered:** whether the picture reaches the glass at the time reported, or a refresh later,
+as the compositor stands between. It needs a camera. Also open: in rare cases a frame was reported
+shown over 20 ms after it was asked for, though none was late against the one before, so the report
+of that one before must have come ahead of its time. A 2560x1440 screen was not tried.
+
 ## Confinement (2026-12-26)
 
 **Question:** does a threaded decoder run under the system-call filter of the plan's section 3, and
