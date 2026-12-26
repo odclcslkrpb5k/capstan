@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 5, 2026-12-26. Nothing is built. Numbers marked *target* are proposals until M0 has
+Status: draft 6, 2026-12-26. Nothing is built. Numbers marked *target* are proposals until M0 has
 measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -32,7 +32,7 @@ section 4 says what is shown meanwhile.
 - **Decoders and containers come from paranoid-codecs:** no `unsafe`, no panic sites of their own,
   their work metered (owner). A player usually takes FFmpeg, whose C parsers are where hostile
   files do their damage. This is Eliminate, for memory unsafety on that side. The price is speed,
-  and time until each format exists: section 7.
+  and time until each format exists: section 8.
 - **All reading and decoding is in a helper process that can do nothing else** (section 3).
   Safe Rust leaves aborts, exhausted memory, endless loops and reads that never return; a process
   can be killed, a thread cannot.
@@ -41,8 +41,9 @@ section 4 says what is shown meanwhile.
   `unsafe` counted.
 - **The interface is paranoid-ui.** It lacks a surface for video, a shuttle and fullscreen, which
   are to be added there (section 6).
-- **No hardware decoding.** VA-API means a large C++ driver and the GPU's kernel interface within
-  reach of the file. To be looked at again only if section 7 fails, and then as a helper of its own.
+- **Hardware decoding is wanted, and made as safe as it can be** (owner, 2026-12-26). The driver is
+  a large C++ library that talks to the kernel, so it gets a process of its own, which never sees
+  the file: section 7.
 - **Nothing a file names is opened:** no external tracks, segments, playlists or fonts (BD-11).
 - **X11 only.** Nothing asked of paranoid-ui may need what Wayland lacks.
 
@@ -140,10 +141,9 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
 - **Colours** are converted by the file's own description: matrix, range, depth. HDR is mapped to
   the ordinary range, and labelled so.
 
-Wanted from paranoid-ui. Its session finds that all of it fits the toolkit (2026-12-26), and builds
-nothing before the owner agrees:
+Wanted from paranoid-ui. Its session finds that all of it fits the toolkit (2026-12-26):
 
-- **A surface** for frames the application did not draw, for M1. The toolkit makes four sealed
+- **A surface** for frames the application did not draw, for M1 (agreed by the owner, 2026-12-26). The toolkit makes four sealed
   buffers, before the connection to X is there, so that the helper can already decode. We show one
   by number, not before a time; one at most waits, and a newer one replaces it. We hear when it was
   shown, and when it is free: not before another has replaced it, as the window is repaired from
@@ -158,16 +158,56 @@ nothing before the owner agrees:
 Requests to the X server leave from the interface's thread, so a server that stalls stalls us.
 Nothing here can prevent that.
 
-## 7. Risks
+## 7. Hardware decoding
+
+A player usually hands the driver what it found in the file. Here the parts are kept apart:
+
+```text
+helper                              GPU helper (only while hardware is in use)
+  container, headers, all checks      the VA-API driver, one open GPU device
+  safe Rust, no GPU          ------>  no file, no sockets, no other device
+                       checked        puts pictures into the frame buffers
+                       numbers and
+                       coded blocks
+```
+
+- **The driver parses nothing** (Substitute). VA-API takes a picture's parameters as numbers, and
+  its coded blocks as bytes for the hardware. The numbers come from paranoid-codecs, which has
+  parsed and checked them; the GPU helper checks them again against what the hardware says it can
+  do. What is left for a hostile file to reach is the hardware's reading of the coded blocks.
+- **Confined like the first helper** (Protect), as the driver's memory errors cannot be prevented
+  from here. It needs `ioctl`, which the filter limits to the numbers the driver was seen to use.
+  This is looser than the first helper's confinement, and the reason that they are two.
+- **Its answers are compared** (Engineer). These formats define every sample exactly, so hardware
+  and our own decoder must agree to the bit: in tests over the conformance streams, and for the
+  first keyframe of each film before its hardware pictures are shown. If they differ, the film is
+  decoded in software.
+- **Software takes over** at any error, and hardware is not tried again for that film. A frame is
+  only its data and the frames it names, so our decoder can go on from the last keyframe.
+- **Software comes first where it is fast enough** (assumed): what the hardware does not touch, it
+  cannot break. Hardware is for films that would otherwise drop frames. There is a setting to turn
+  it off altogether.
+- **No `unsafe` of ours here either,** if an existing binding will do. `cros-libva` 0.0.13 has a safe
+  interface over some 57 uses of `unsafe`, needs libclang to build, and had its last release in
+  2024-12. If it will not do, the choice goes back to the owner.
+
+**What cannot be contained:** a stream that hangs the GPU. The kernel then resets it, which can
+disturb other programs, on some drivers the whole desktop. Checking the parameters makes that less
+likely, not impossible. It is the reason for the last two rules above.
+
+What a machine can decode is asked of its driver, and measured, not assumed. Older GPUs do H.264
+and HEVC but not AV1, so this starts once paranoid-codecs has H.264.
+
+## 8. Risks
 
 | Risk | What we do |
 |---|---|
-| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. A first rough figure from paranoid-codecs, on a busy machine: 30 pictures of 720p AV1 in 0.55 s of one thread. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. If too slow still: drop frames evenly, keep the sound, and say so |
-| **Formats take long to build.** Most people's files are H.264 with AAC, which do not exist yet | The player is built on AV1, which does. The order in section 8 is agreed |
+| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. A first rough figure from paranoid-codecs, on a busy machine: 30 pictures of 720p AV1 in 0.55 s of one thread. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
+| **Formats take long to build.** Most people's files are H.264 with AAC, which do not exist yet | The player is built on AV1, which does. The order in section 9 is agreed |
 | **Presenting through a compositor** may give no exact times | Measured in M0 on the real desktop before pacing is designed |
 | **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche. What is distributed is the owner's decision |
 
-## 8. Milestones
+## 9. Milestones
 
 Each ends with its hostile cases, planted bugs and measurements in place.
 
@@ -197,11 +237,14 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC; HEVC; Matroska and WebM with
   VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus come after AAC. So M3 is built with
   uncompressed sound, or with the first of these to exist.
-- **M5, daily use.** Fullscreen, choosing tracks, subtitles, installing, releases.
+- **M5, daily use.** Fullscreen, choosing tracks, subtitles (wanted, not critical), installing,
+  releases.
+- **M6, hardware.** Section 7, beginning with a trial: does the driver work under a filter at all,
+  and which calls does it need? It can begin as soon as H.264 exists, before M5 is done.
 
 M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at all.
 
-## 9. What can go wrong
+## 10. What can go wrong
 
 | Hazard | Control | Rung |
 |---|---|---|
@@ -212,18 +255,23 @@ M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at al
 | File cut short, still growing, or on a disk that went away | reads instead of mappings; no file access in the player | Eliminate |
 | Interface waits for anything | the player has no such call; a test with a helper that never answers | Eliminate, Engineer |
 | Old picture after a newer one | one target, numbered answers | Eliminate, Engineer |
+| Memory error in the GPU driver | it parses nothing, and is confined without the file | Substitute, Protect |
+| Hardware decodes wrongly | compared with our decoder to the bit; then software | Engineer |
+| GPU hangs | checked parameters; hardware only where needed; software afterwards | Engineer, Protect |
 | Titles that disguise themselves or flood the window | length limit, invisible and direction signs shown as signs | Engineer |
 | Sound server or X server lost | silence and retry; without X, a clean exit | Protect |
 
-Protect is chosen for the last row and for replacing the helper because neither can be prevented
-from here: servers are other programs, and no analysis shows that a decoder always ends.
+Protect is chosen for the driver, the GPU and the last row, and for replacing the helper because neither can be prevented
+from here: servers and drivers are other people's programs, and no analysis shows that a decoder always ends.
 
-## 10. Open questions for the owner
+## 11. The owner's decisions
 
-1. **Hardware decoding stays out,** even if 4K then does not play smoothly on older machines?
-   Assumed: yes, safety is goal 1.
-2. **The window appears after 250 ms without a picture** if there is none yet (section 5)?
-   Assumed: yes, as goal 4 outweighs an empty window. Cartouche never shows one.
-3. **Subtitles** in M5, or sooner? **Playlists and network streams:** assumed never.
-4. **paranoid-ui builds the video surface** once M0 has measured the display, and the rest of
-   section 6 by M5? Its session waits for your word.
+2026-12-26:
+
+1. paranoid-ui builds the video surface.
+2. Hardware decoding is wanted, and the work is in making it safe (section 7).
+3. A blank window, where the first frame is late, is acceptable for a reasonable start (section 5).
+4. Subtitles are wanted, and not critical.
+
+Assumed until the owner says otherwise: no playlists and no network streams; software decoding
+where it is fast enough, hardware where it is not.

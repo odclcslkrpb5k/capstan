@@ -17,7 +17,8 @@ Read `claude-notes/INDEX.md` at the start of every session. Durable context goes
 ## Rules
 
 - `unsafe` is forbidden in every crate of ours. Find the design without it.
-- The player process never reads, parses or waits for a media file. Only the helper does.
+- The player process never reads, parses or waits for a media file. Only the helper does. The GPU
+  driver gets a process of its own, and never the file (plan, section 7).
 - Containers and codecs belong in
   [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs), widgets and X11 in
   [paranoid-ui](https://github.com/odclcslkrpb5k/paranoid-ui). What is missing is asked of their
