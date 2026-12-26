@@ -64,23 +64,74 @@ musl needs none of this, but decoded at half the speed: 48 pictures of 720p on o
 ms (median of 7, worst 725) against 330 ms (worst 359), taken by turns on a busy machine (load 43
 to 49). The filter itself cost nothing that could be seen: 514 ms with, 512 without, on 4 threads.
 
-## AV1 speed (2026-12-26, to be repeated)
+## AV1 speed (2026-12-26)
 
-**Not a result yet.** The machine (i7-6700T, 4 cores, 8 threads) was in use, at a load of 14 falling
-to 9. One run of each. paranoid-av1 at `2fbf873`. Films: Chimera and Sparks (Netflix, open licence),
-in 4 tiles a frame, the 4K one in 8. Frames a second, for a stretch of middling size and for the
-largest in the part of the film that was fetched:
+**Question:** how many frames a second does AV1 give at 720p, 1080p and 4K, on 1 to 8 threads?
 
-| Film | Pictures | 1 thread | 4 threads | First picture, 4 threads |
+**Answer: enough for 24 frames a second up to 1080p. 1080p at 60 is short by a factor of 1.4 to 2.4,
+and 4K at 24 by 2.1 to 3.** A laptop with an i7-8650U (4 cores, 8 threads), on mains, load 1.0 at the
+start, nothing else in use. paranoid-av1 at `2fbf873`, built with glibc. Films: Chimera and Sparks
+(Netflix, open licence), in 4 tiles a frame, the 4K one in 8. Two runs of each; both are given.
+
+Frames a second, for a stretch of middling size and for the largest in the part that was fetched:
+
+| Film | Pictures | Stretch | 1 thread | 4 threads | 8 threads |
+|---|---|---|---|---|---|
+| 1280x720, 24 fps, 8 bits | 48 | middling | 39.0, 39.0 | 87.4, 89.6 | 81.1, 85.1 |
+| | | largest | 21.3, 21.4 | 58.4, 57.8 | 59.0, 56.2 |
+| 1920x1080, 24 fps, 8 bits | 48 | middling | 32.1, 32.4 | 60.2, 59.9 | 57.2, 56.3 |
+| | | largest | 15.0, 14.9 | 37.1, 38.2 | 37.0, 37.2 |
+| 1920x1080, 60 fps, 10 bits | 60 | middling | 17.7, 17.6 | 42.0, 42.7 | 42.3, 42.1 |
+| | | largest | 13.7, 13.7 | 29.9, 25.5 | 29.9, 25.9 |
+| 3840x2160, 24 fps, 10 bits | 16 | middling | 4.2, 4.2 | 10.2, 9.3 | 11.4, 9.8 |
+| | | largest | 3.7, 3.7 | 9.7, 7.9 | 10.2, 8.0 |
+
+Time for one picture on 4 threads, in ms: the first of a stretch, which is a keyframe, and the median,
+p95 and worst of all in it. The first of the two runs:
+
+| Film | Stretch | First | Median | p95 | Worst |
+|---|---|---|---|---|---|
+| 1280x720, 24 fps | middling | 13 | 5.8 | 46 | 56 |
+| | largest | 16 | 14.4 | 68 | 70 |
+| 1920x1080, 24 fps | middling | 38 | 9.5 | 71 | 91 |
+| | largest | 44 | 16.0 | 117 | 142 |
+| 1920x1080, 60 fps | middling | 32 | 14.6 | 119 | 131 |
+| | largest | 30 | 26.6 | 168 | 173 |
+| 3840x2160, 24 fps | middling | 119 | 76.7 | 467 | 467 |
+| | largest | 149 | 75.2 | 537 | 537 |
+
+- **Eight threads are no better than four,** on four cores and with these tiles.
+- **Single pictures take far longer than the average,** as some bring several hidden frames with them.
+  So pictures must be decoded well ahead: at 1080p a few of them, not one.
+- **Heat counts.** The second run was up to a fifth slower on the heavy films. The processor reached
+  92 degrees within 45 seconds. A long film may be slower still; not tried.
+
+An earlier decoder, shortly before `2fbf873`, was up to twice as slow on a busy machine. What is
+planned in paranoid-codecs: faster 10-bit prediction, then whole frames side by side.
+
+## Sound (2026-12-26)
+
+**Question:** how closely can we know what is being heard, and is the existing Rust client good enough?
+
+**Answer: to a few milliseconds by the server's account, if many readings are joined, and yes.**
+The same laptop, PipeWire 1.6.2 through its PulseAudio protocol, the crate pulseaudio 0.3.2, silence
+played. 400 readings for each size of buffer, one every 17 ms, one run each. Milliseconds:
+
+| Buffer asked for | Given | Device's delay | One reading, off the line: median / p95 / max | Round trip: median / max |
 |---|---|---|---|---|
-| 1280x720, 24 fps, 8 bits | 48 | 34.6 / 12.7 | 69.1 / 22.8 | 18 / 46 ms |
-| 1920x1080, 24 fps, 8 bits | 48 | 27.6 / 13.7 | 50.2 / 24.0 | 48 / 68 ms |
-| 1920x1080, 60 fps, 10 bits | 60 | 12.5 / 12.3 | 30.7 / 24.8 | 54 / 43 ms |
-| 3840x2160, 24 fps, 10 bits | 16 | 3.9 / 3.3 | 8.4 / 7.6 | 165 / 218 ms |
+| 50 | 37.5 | 10.7 | 2.7 / 5.0 / 5.5 | 0.75 / 1.0 |
+| 200 | 120 | 42.7 | 10.7 / 20.2 / 21.5 | 0.77 / 1.1 |
+| 1000 | 829 | 42.7 | 10.7 / 20.2 / 21.4 | 0.78 / 1.6 |
 
-An earlier run, of the decoder as it was shortly before `2fbf873`, gave 33.7 / 18.7, 27.3 / 13.7,
-15.8 / 17.8 and 7.4 / 4.1 on 4 threads, and hardly more on 8.
+- **The place moves in steps,** of about 10 ms with the small buffer and 40 with the others. One reading
+  alone is not good enough. A line through many is: the clock follows such a line, and never a single
+  reading.
+- It never went backwards, and the sound card ran within 100 millionths of our clock.
+- *Pausing* is answered in 1 ms and the place stands still. After resuming it went on within 6 to
+  39 ms.
+- *A seek* throws away what waits in under 1 ms. What the device already holds, 11 or 43 ms, is still
+  heard.
+- *A sound server that dies* ends in an error, not in a wait. Tried in a container.
 
-What it suggests, even so: films at 24 frames a second are within reach up to 1080p, with little to
-spare in the hardest stretches. 1080p at 60 is short by a factor of about 2 to 2.5, and 4K at 24 by
-about 3. What is planned in paranoid-codecs: faster 10-bit prediction, then whole frames side by side.
+**Not answered:** whether the device's delay is as the server says. It needs a microphone, or the
+camera's.

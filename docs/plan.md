@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 12, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
+Status: draft 13, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
 proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -143,7 +143,9 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
 
 - **Pace.** The X Present extension says when a frame reached the screen. Frames are chosen for
   the refresh they will meet, and a late one is dropped, not shown late.
-- **The clock** is the sound that has been heard. Without sound it is the monotonic clock.
+- **The clock** is the sound that has been heard: a line through the sound server's last readings,
+  never a single one, as those move in steps of up to 43 ms. Without sound it is the monotonic
+  clock.
 - **Sound** goes to PipeWire or PulseAudio by the PulseAudio protocol over its socket, in Rust,
   with no C library. If the server goes away, the film goes on in silence and tries again.
 - **Colours** are converted by the file's own description: matrix, range, depth. HDR is mapped to
@@ -216,7 +218,7 @@ and HEVC but not AV1, so this starts once paranoid-codecs has H.264.
 
 | Risk | What we do |
 |---|---|
-| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. First figures, on a busy machine and to be repeated ([trials](trials.md)): 24 frames a second are in reach up to 1080p; 1080p at 60 is short by a factor of about 2 to 2.5, and 4K at 24 by about 3. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
+| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. Measured in M0 on a laptop ([trials](trials.md)): 24 frames a second are in reach up to 1080p; 1080p at 60 is short by a factor of 1.4 to 2.4, and 4K at 24 by 2.1 to 3. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
 | **Formats take long to build.** Most people's files are H.264 with AAC, which do not exist yet | The player is built on AV1, which does. The order in section 9 is agreed |
 | **Presenting through a compositor** may give no exact times | It does on the one desktop tried, by its own account ([trials](trials.md)). A camera must confirm it |
 | **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche. What is distributed is the owner's decision |
@@ -234,10 +236,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
      allow for.
   2. *Confinement:* done 2026-12-26 ([trials](trials.md)). Every forbidden call kills, and a
      threaded decoder lives, with glibc. Static musl is simpler to confine and half as fast.
-  3. *Speed:* how many frames a second does AV1 give at 720p, 1080p and 4K, on 1 to 8 threads?
-     Begun; to be repeated on an idle machine.
-  4. *Sound:* how closely can we know what is being heard, and is the existing Rust client good
-     enough?
+  3. *Speed:* done 2026-12-26 ([trials](trials.md)). AV1 at 24 frames a second is in reach up to
+     1080p. More is not yet, and more than four threads do not help.
+  4. *Sound:* done 2026-12-26 but for the camera ([trials](trials.md)). The existing Rust client will
+     do. The clock follows a line through many readings, as single ones are up to 22 ms off.
 - **M1, one frame.** `capstan FILE --at TIME` shows the exact frame of an AV1 film in MP4, through
   the helper. The startup benchmark, with Cartouche's probe, which can time any program that shows
   a still picture. The helper can be killed at any moment: stand-ins that abort, hang, answer
