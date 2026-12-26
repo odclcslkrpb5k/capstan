@@ -140,3 +140,24 @@ played. 400 readings for each size of buffer, one every 17 ms, one run each. Mil
 
 **Not answered:** whether the device's delay is as the server says. It needs a microphone, or the
 camera's.
+
+## The helper (2026-12-26)
+
+**Question:** how long does the real helper take, from being started to its first picture, and for a
+seek?
+
+**Answer: a first picture takes 32 ms at 720p and 59 ms at 1080p; so does one near by. An exact one
+far from a keyframe takes seconds.** A desktop with an i7-6700T (4 cores, 8 threads), load 2.0 to 3.9
+from other work, so these are upper bounds. paranoid-codecs at `25079f9`, 4 threads, painted at the
+film's own size. Through the keeper, in its checks and all, but without a window. The files were in
+the system's cache. Milliseconds, 8 times each, at places spread over the film: median, and most (with
+8 there is no 95th percentile to tell from it).
+
+| | 1280x720, 24 fps | 1920x1080, 24 fps |
+|---|---|---|
+| Start, at 0 | 32.3, 32.9 | 58.8, 59.8 |
+| Start, at an offset | 764, 2269 | 2386, 4379 |
+| Exact seek | 770, 2152 | 2363, 4344 |
+| Seek to a picture near by | 32.6, 44.1 | 67.3, 92.5 |
+
+`crates/helper/examples/measure.rs` measures it.

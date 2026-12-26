@@ -6,3 +6,5 @@ capstan-confine
 capstan-talk
 capstan-keeper
 # not listed: capstan-keeper-proof which only the tests run
+capstan-paint
+capstan-helper bin=capstan-helper

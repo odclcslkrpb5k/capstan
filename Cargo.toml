@@ -14,10 +14,14 @@ publish = false
 [workspace.dependencies]
 capstan-confine = { path = "crates/confine" }
 capstan-keeper = { path = "crates/keeper" }
+capstan-paint = { path = "crates/paint" }
 capstan-talk = { path = "crates/talk" }
 capstan-time = { path = "crates/time" }
 # Numbers of system calls and their flags, for the filter. Nothing of it is called.
 libc = "=0.2.192"
+# Containers and codecs, all from one commit.
+paranoid-av1 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6", features = ["threads"] }
+paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
 # System calls as safe functions.
 rustix = { version = "=1.1.6", features = ["event", "fs", "mm", "net", "process"] }
 # Builds the filter of system calls and turns it on.

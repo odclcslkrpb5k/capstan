@@ -39,6 +39,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "capstan-helper"
+version = "0.1.0"
+dependencies = [
+ "capstan-confine",
+ "capstan-keeper",
+ "capstan-paint",
+ "capstan-talk",
+ "capstan-time",
+ "paranoid-av1",
+ "paranoid-film",
+ "rustix",
+]
+
+[[package]]
 name = "capstan-keeper"
 version = "0.1.0"
 dependencies = [
@@ -57,6 +71,13 @@ dependencies = [
  "capstan-talk",
  "capstan-time",
  "rustix",
+]
+
+[[package]]
+name = "capstan-paint"
+version = "0.1.0"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]
@@ -149,6 +170,24 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
 ]
+
+[[package]]
+name = "paranoid-av1"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=25079f94a9bb3c70c3bc21ff2695e0fcd61931b6#25079f94a9bb3c70c3bc21ff2695e0fcd61931b6"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-film"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=25079f94a9bb3c70c3bc21ff2695e0fcd61931b6#25079f94a9bb3c70c3bc21ff2695e0fcd61931b6"
+
+[[package]]
+name = "paranoid-pixels"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=25079f94a9bb3c70c3bc21ff2695e0fcd61931b6#25079f94a9bb3c70c3bc21ff2695e0fcd61931b6"
 
 [[package]]
 name = "proptest"

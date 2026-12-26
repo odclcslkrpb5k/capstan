@@ -14,6 +14,12 @@
 #   hear that nothing more comes.
 # capstan-talk, the handover: rustix lays out a message of four descriptors, whose size is fixed as it
 #   is built. In the helper it happens before a film is read.
+# capstan-helper: a film is read here, so any of these may be brought about by one, and costs a helper,
+#   which the player replaces. They are memory running out (what a film asks for is reserved with an
+#   error first, so that little is left), and the standard library's own checks: of threads, and of a
+#   read or write that says it did more than it was asked to.
+# capstan-paint: the same, in the helper too. Sizes of blocks and rows are never 0 where the standard
+#   library divides by them, and the count of bands stays below that of rows.
 capstan bin=capstan: capstan::main -> alloc::raw_vec::handle_error (through alloc::fmt::format)
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
@@ -53,6 +59,26 @@ capstan-confine: capstan_confine::settle_glibc -> std::process::abort (through <
 capstan-confine: capstan_confine::settle_glibc -> std::process::abort (through <std::thread::join_handle::JoinHandle>::join)
 capstan-confine: capstan_confine::settle_glibc::{closure#0} -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 capstan-confine: capstan_confine::settle_glibc::{closure#0}::{closure#0} -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+capstan-helper bin=capstan-helper: <capstan_helper::film::Film>::go_on -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+capstan-helper bin=capstan-helper: <capstan_helper::film::Film>::picture -> alloc::raw_vec::handle_error (through <paranoid_av1::run::Run>::picture)
+capstan-helper bin=capstan-helper: <capstan_helper::wishes::Wishes>::listen -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as alloc::io::read::Read>::read_exact)
+capstan-helper bin=capstan-helper: <std::thread::lifecycle::spawn_unchecked<capstan_helper::run::{closure#4}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+capstan-helper bin=capstan-helper: capstan_helper::contained::<core::option::Option<capstan_talk::Answer>, capstan_helper::run::{closure#4}::{closure#2}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
+capstan-helper bin=capstan-helper: capstan_helper::put -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::write_all_at)
+capstan-helper bin=capstan-helper: capstan_helper::run -> alloc::alloc::handle_alloc_error (through <core::result::Result as core::ops::try_trait::FromResidual>::from_residual)
+capstan-helper bin=capstan-helper: capstan_helper::run -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+capstan-helper bin=capstan-helper: capstan_helper::run -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+capstan-helper bin=capstan-helper: capstan_helper::run -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+capstan-helper bin=capstan-helper: capstan_helper::run -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
+capstan-helper bin=capstan-helper: capstan_helper::run -> std::panic::resume_unwind (through std::thread::scoped::scope)
+capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> alloc::alloc::handle_alloc_error (through <core::result::Result as core::ops::try_trait::FromResidual>::from_residual)
+capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
+capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4}::{closure#1} -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
 capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn)
 capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn)
 capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> core::panicking::panic_cannot_unwind (through core::mem::drop)
@@ -66,6 +92,38 @@ capstan-keeper: <capstan_keeper::helper::Helper>::start -> llvm.trap (through co
 capstan-keeper: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop::{closure#0}, core::result::Result<std::process::ExitStatus, core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan-keeper: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop::{closure#0}, core::result::Result<std::process::ExitStatus, core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
 capstan-keeper: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop::{closure#0}, core::result::Result<std::process::ExitStatus, core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+capstan-paint: <capstan_paint::Job>::band -> core::panicking::panic_fmt (through <[u8]>::chunks_exact_mut)
+capstan-paint: <std::thread::lifecycle::spawn_unchecked<capstan_paint::paint::{closure#6}::{closure#0}::{closure#0}, core::result::Result<(), capstan_paint::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+capstan-paint: <std::thread::lifecycle::spawn_unchecked<capstan_paint::paint::{closure#6}::{closure#0}::{closure#0}, core::result::Result<(), capstan_paint::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+capstan-paint: <std::thread::lifecycle::spawn_unchecked<capstan_paint::paint::{closure#6}::{closure#0}::{closure#0}, core::result::Result<(), capstan_paint::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+capstan-paint: capstan_paint::paint -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+capstan-paint: capstan_paint::paint -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+capstan-paint: capstan_paint::paint -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::next)
+capstan-paint: capstan_paint::paint -> core::panicking::panic_fmt (through <[u8]>::chunks_mut)
+capstan-paint: capstan_paint::paint -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+capstan-paint: capstan_paint::paint -> std::panic::resume_unwind (through std::thread::scoped::scope)
+capstan-paint: capstan_paint::paint::{closure#6} -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+capstan-paint: capstan_paint::paint::{closure#6} -> core::panicking::panic_cannot_unwind (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+capstan-paint: capstan_paint::paint::{closure#6} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+capstan-paint: capstan_paint::paint::{closure#6} -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+capstan-paint: capstan_paint::paint::{closure#6} -> core::panicking::panic_const::panic_const_div_by_zero (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+capstan-paint: capstan_paint::paint::{closure#6} -> core::slice::index::slice_index_fail (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+capstan-paint: capstan_paint::paint::{closure#6} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+capstan-paint: capstan_paint::paint::{closure#6} -> std::process::abort (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+capstan-paint: capstan_paint::paint::{closure#6} -> std::process::abort (through core::ptr::drop_glue)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#2} -> core::option::expect_failed (through <std::thread::scoped::ScopedJoinHandle>::join)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#2} -> core::option::unwrap_failed (through <std::thread::scoped::ScopedJoinHandle>::join)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#2} -> core::panicking::panic_cannot_unwind (through <std::thread::scoped::ScopedJoinHandle>::join)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#2} -> core::slice::index::slice_index_fail (through <std::thread::scoped::ScopedJoinHandle>::join)
+capstan-paint: capstan_paint::paint::{closure#6}::{closure#2} -> std::process::abort (through <std::thread::scoped::ScopedJoinHandle>::join)
+capstan-paint: capstan_paint::scale::smaller -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+capstan-paint: capstan_paint::scale::smaller -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+capstan-paint: capstan_paint::scale::taps -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 capstan-talk: capstan_talk::handover::hand_over -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::new)
 capstan-talk: capstan_talk::handover::hand_over -> core::panicking::panic_const::panic_const_sub_overflow (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::new)
 capstan-talk: capstan_talk::handover::hand_over -> core::slice::index::slice_index_fail (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::new)

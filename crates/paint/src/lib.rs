@@ -1,0 +1,212 @@
+//! Turns a decoded picture into what the screen shows: from light and two colours of 8 to 12 bits to
+//! blue, green, red and an unused byte, at any size.
+//!
+//! All of it is whole numbers. A picture that is made smaller by more than half is averaged over
+//! blocks first, so that thin lines do not flicker; the rest is done between the two nearest samples.
+//! High dynamic range is not mapped yet: such a picture looks dull.
+
+mod colour;
+mod scale;
+
+use std::fmt;
+use std::num::NonZeroUsize;
+use std::thread;
+
+use colour::Mix;
+use scale::{Tap, taps};
+
+/// Bytes of a pixel that is painted: blue, green, red, and one that is 0.
+pub const PIXEL: usize = 4;
+
+/// One plane of a picture: rows from the top, each from the left, with nothing in between.
+#[derive(Debug, Clone, Copy)]
+pub struct Plane<'a> {
+    /// Samples in a row.
+    pub width: usize,
+    /// Rows.
+    pub height: usize,
+    /// `width * height` of them.
+    pub samples: &'a [u16],
+}
+
+/// Where the samples of the colours lie, if there are fewer of them than of light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// At the left of the pixels they belong to, and between two rows: usual for films.
+    Left,
+    /// At their upper left corner.
+    Corner,
+}
+
+/// A decoded picture and what its numbers mean.
+#[derive(Debug, Clone, Copy)]
+pub struct Picture<'a> {
+    /// How light it is.
+    pub light: Plane<'a>,
+    /// The two colours, blue first, unless it is grey.
+    pub colours: Option<[Plane<'a>; 2]>,
+    /// Whether the colours have half the columns, and half the rows.
+    pub halved: (bool, bool),
+    /// Bits of a sample, 8 to 12.
+    pub depth: u8,
+    /// How the colours are mixed, by its number in ITU-T H.273. One that is not known is guessed from
+    /// the height, as players do.
+    pub matrix: u8,
+    /// All numbers are used, and not only those in the middle.
+    pub full: bool,
+    /// Where the samples of colours lie.
+    pub place: Place,
+}
+
+/// Why nothing was painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// The planes do not fit each other, their own size or the depth.
+    Picture,
+    /// The room for the pixels is not of the size that was given.
+    Room,
+    /// There is no memory.
+    Memory,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Picture => "a picture whose parts do not fit",
+            Self::Room => "room of another size than the picture",
+            Self::Memory => "no memory to paint in",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Paints a picture as large as `width` times `height` pixels, whatever its own shape, on so many
+/// threads.
+///
+/// # Errors
+/// As [`Error`] says. What is in `out` is then of no use.
+pub fn paint(
+    picture: &Picture<'_>,
+    (width, height): (usize, usize),
+    out: &mut [u8],
+    threads: NonZeroUsize,
+) -> Result<(), Error> {
+    let row = width.checked_mul(PIXEL).filter(|row| *row > 0).ok_or(Error::Room)?;
+    if row.checked_mul(height) != Some(out.len()) || height == 0 {
+        return Err(Error::Room);
+    }
+    check(picture)?;
+    // Whole blocks of pixels that would fall on one.
+    let whole = picture.light;
+    let block = (scale::block(whole.width, width), scale::block(whole.height, height));
+    let light = scale::smaller(&whole, block)?;
+    let colours = match &picture.colours {
+        Some([blue, red]) => Some([scale::smaller(blue, block)?, scale::smaller(red, block)?]),
+        None => None,
+    };
+    let half = |own: bool, place| if own { Some(place) } else { None };
+    let across = half(picture.halved.0, Place::Left);
+    let down = half(picture.halved.1, picture.place);
+    let size = (light.width, light.height);
+    let small = colours.as_ref().map_or(size, |[blue, _]| (blue.width, blue.height));
+    // Between rows is where the colours of `Left` are, so only `Corner` moves them.
+    let down = down.map(|place| place == Place::Corner);
+    let across = across.map(|_| true);
+    let job = Job {
+        columns: taps(size.0, size.0, width, None)?,
+        colour_columns: taps(size.0, small.0, width, across)?,
+        rows: taps(size.1, size.1, height, None)?,
+        colour_rows: taps(size.1, small.1, height, down)?,
+        mix: Mix::new(picture),
+        light,
+        colours,
+    };
+    let each = height.div_ceil(threads.get());
+    let bands = out.chunks_mut(row.saturating_mul(each));
+    let mut parts = bands.enumerate().map(|(number, band)| (number.saturating_mul(each), band));
+    let Some(first) = parts.next() else { return Ok(()) };
+    thread::scope(|scope| {
+        let job = &job;
+        let others: Vec<_> = parts
+            .map(|(from, band)| {
+                thread::Builder::new().spawn_scoped(scope, move || job.band(from, row, band))
+            })
+            .collect();
+        let mut done = job.band(first.0, row, first.1);
+        for other in others {
+            // No thread to be had is a lack of memory too, or of what the system allows.
+            let one = other
+                .map_err(|_refused| Error::Memory)
+                .and_then(|own| own.join().unwrap_or(Err(Error::Memory)));
+            done = done.and(one);
+        }
+        done
+    })
+}
+
+/// Whether the parts of a picture fit each other.
+fn check(picture: &Picture<'_>) -> Result<(), Error> {
+    let fits = |plane: &Plane<'_>| {
+        plane.width.checked_mul(plane.height) == Some(plane.samples.len())
+            && !plane.samples.is_empty()
+    };
+    let light = &picture.light;
+    let part = |own: usize, halved: bool| if halved { own.div_ceil(2) } else { own };
+    let small = (part(light.width, picture.halved.0), part(light.height, picture.halved.1));
+    let colours = picture.colours.iter().flatten();
+    let all = colours.clone().all(|own| fits(own) && (own.width, own.height) == small);
+    if fits(light) && all && (8..=12).contains(&picture.depth) {
+        Ok(())
+    } else {
+        Err(Error::Picture)
+    }
+}
+
+/// All that the threads share.
+struct Job<'a> {
+    light: scale::Own<'a>,
+    colours: Option<[scale::Own<'a>; 2]>,
+    columns: Vec<Tap>,
+    colour_columns: Vec<Tap>,
+    rows: Vec<Tap>,
+    colour_rows: Vec<Tap>,
+    mix: Mix,
+}
+
+/// Memory for a row, of so many samples.
+fn line(length: usize) -> Result<Vec<i32>, Error> {
+    let mut own = Vec::new();
+    own.try_reserve_exact(length).map_err(|_error| Error::Memory)?;
+    own.resize(length, 0);
+    Ok(own)
+}
+
+impl Job<'_> {
+    /// Paints the rows from one on, as many as there is room for.
+    fn band(&self, from: usize, row: usize, out: &mut [u8]) -> Result<(), Error> {
+        let width = self.columns.len();
+        let mut wide = line(self.light.width)?;
+        let mut light = line(width)?;
+        let small = self.colours.as_ref().map_or(0, |[blue, _]| blue.width);
+        let mut narrow = line(small)?;
+        // Without colours these stay in the middle, which is none.
+        let mut blue = line(width)?;
+        let mut red = line(width)?;
+        let taps = self.rows.iter().zip(&self.colour_rows).skip(from);
+        for (pixels, (tap, colour_tap)) in out.chunks_exact_mut(row).zip(taps) {
+            self.light.row(*tap, &mut wide);
+            scale::along(&wide, &self.columns, &mut light);
+            if let Some([blues, reds]) = &self.colours {
+                blues.row(*colour_tap, &mut narrow);
+                scale::along(&narrow, &self.colour_columns, &mut blue);
+                reds.row(*colour_tap, &mut narrow);
+                scale::along(&narrow, &self.colour_columns, &mut red);
+                self.mix.row(&light, &blue, &red, pixels);
+            } else {
+                self.mix.grey_row(&light, pixels);
+            }
+        }
+        Ok(())
+    }
+}

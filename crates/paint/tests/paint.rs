@@ -1,0 +1,264 @@
+//! Colours against numbers from outside this crate, and sizes of every kind.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "in a test, a panic is the report"
+)]
+
+use std::num::NonZeroUsize;
+
+use capstan_paint::{Error, PIXEL, Picture, Place, Plane, paint};
+use proptest::prelude::*;
+
+const ONE: NonZeroUsize = NonZeroUsize::MIN;
+
+fn plane(width: usize, height: usize, samples: &[u16]) -> Plane<'_> {
+    Plane { width, height, samples }
+}
+
+/// One pixel of these three numbers.
+fn dot(numbers: [u16; 3], depth: u8, matrix: u8, full: bool) -> [u8; 3] {
+    let [light, blue, red] = numbers.map(|own| [own]);
+    let picture = Picture {
+        light: plane(1, 1, &light),
+        colours: Some([plane(1, 1, &blue), plane(1, 1, &red)]),
+        halved: (false, false),
+        depth,
+        matrix,
+        full,
+        place: Place::Left,
+    };
+    let mut out = [9; PIXEL];
+    paint(&picture, (1, 1), &mut out, ONE).unwrap();
+    let [blue, green, red, unused] = out;
+    assert_eq!(unused, 0);
+    [red, green, blue]
+}
+
+fn is_near(own: [u8; 3], wanted: [u8; 3]) {
+    let near = own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 1);
+    assert!(near, "{own:?} is not {wanted:?}");
+}
+
+/// The bars of ITU-R BT.709 and BT.601 at full strength, in the numbers that those give for 8 bits.
+#[test]
+fn colours_are_as_the_standards_have_them() {
+    for (matrix, numbers, wanted) in [
+        (1, [235, 128, 128], [255, 255, 255]),
+        (1, [16, 128, 128], [0, 0, 0]),
+        (1, [63, 102, 240], [255, 0, 0]),
+        (1, [173, 42, 26], [0, 255, 0]),
+        (1, [32, 240, 118], [0, 0, 255]),
+        (6, [81, 90, 240], [255, 0, 0]),
+        (6, [145, 54, 34], [0, 255, 0]),
+        (6, [41, 240, 110], [0, 0, 255]),
+        (9, [74, 97, 240], [255, 0, 0]),
+    ] {
+        is_near(dot(numbers, 8, matrix, false), wanted);
+        // The same with more bits, and with a depth between them.
+        is_near(dot(numbers.map(|own| own << 2), 10, matrix, false), wanted);
+        is_near(dot(numbers.map(|own| own << 4), 12, matrix, false), wanted);
+    }
+}
+
+#[test]
+fn all_numbers_are_used_where_the_film_says_so() {
+    assert_eq!(dot([0, 128, 128], 8, 6, true), [0, 0, 0]);
+    assert_eq!(dot([255, 128, 128], 8, 6, true), [255, 255, 255]);
+    assert_eq!(dot([100, 128, 128], 8, 6, true), [100, 100, 100]);
+    assert_eq!(dot([1023, 512, 512], 10, 1, true), [255, 255, 255]);
+    // JPEG's red.
+    is_near(dot([76, 85, 255], 8, 6, true), [254, 0, 0]);
+}
+
+#[test]
+fn some_films_mix_nothing_or_otherwise() {
+    // Green, blue, red as they are.
+    assert_eq!(dot([10, 20, 30], 8, 0, true), [30, 10, 20]);
+    // Light 100, green 10 more, orange 5 more.
+    assert_eq!(dot([100, 138, 133], 8, 8, true), [95, 110, 85]);
+}
+
+/// What is lighter than white or darker than black stays there.
+#[test]
+fn nothing_wraps_around() {
+    assert_eq!(dot([255, 128, 128], 8, 1, false), [255, 255, 255]);
+    assert_eq!(dot([0, 128, 128], 8, 1, false), [0, 0, 0]);
+    // More than the depth allows, which a decoder should never give.
+    for depth in [8, 10, 12] {
+        dot([u16::MAX; 3], depth, 1, false);
+        dot([0, u16::MAX, 0], depth, 9, true);
+    }
+}
+
+/// A film that says nothing is taken for what films of its size are.
+#[test]
+fn what_is_not_said_is_guessed_from_the_height() {
+    let shade = |rows: usize| {
+        let (light, blue, red) = (vec![63; rows], vec![102; rows], vec![240; rows]);
+        let picture = Picture {
+            light: plane(1, rows, &light),
+            colours: Some([plane(1, rows, &blue), plane(1, rows, &red)]),
+            halved: (false, false),
+            depth: 8,
+            matrix: 2,
+            full: false,
+            place: Place::Left,
+        };
+        let mut out = vec![0; rows * PIXEL];
+        paint(&picture, (1, rows), &mut out, ONE).unwrap();
+        [out[2], out[1], out[0]]
+    };
+    is_near(shade(720), [255, 0, 0]);
+    assert!(shade(719)[0] < 240);
+}
+
+fn greys(light: Plane<'_>, size: (usize, usize)) -> Vec<u8> {
+    let picture = Picture {
+        light,
+        colours: None,
+        halved: (true, true),
+        depth: 8,
+        matrix: 1,
+        full: true,
+        place: Place::Left,
+    };
+    let mut out = vec![0; size.0 * size.1 * PIXEL];
+    paint(&picture, size, &mut out, ONE).unwrap();
+    out.chunks(PIXEL).map(|own| own[0]).collect()
+}
+
+#[test]
+fn a_picture_of_its_own_size_is_not_touched() {
+    let own: Vec<u16> = (0..=255).collect();
+    let bytes: Vec<u8> = (0..=255).collect();
+    assert_eq!(greys(plane(16, 16, &own), (16, 16)), bytes);
+}
+
+#[test]
+fn a_larger_picture_has_shades_in_between() {
+    // Pixels of four lie at 1/8, 3/8, 5/8 and 7/8 of two samples.
+    assert_eq!(greys(plane(2, 1, &[0, 200]), (4, 1)), [0, 50, 150, 200]);
+    assert_eq!(greys(plane(1, 2, &[0, 200]), (1, 4)), [0, 50, 150, 200]);
+}
+
+#[test]
+fn a_smaller_picture_is_the_average() {
+    let lines: Vec<u16> = [0, 200].repeat(32);
+    // Thin lines become grey, and do not come and go.
+    assert_eq!(greys(plane(16, 4, &lines), (4, 1)), [100; 4]);
+    assert_eq!(greys(plane(16, 4, &lines), (1, 1)), [100]);
+    // One in four, which the two samples nearest to a pixel's middle do not see.
+    let rare: Vec<u16> = [200, 0, 0, 0].repeat(16);
+    assert_eq!(greys(plane(16, 4, &rare), (4, 1)), [50; 4]);
+    let rows: Vec<u16> = [[200; 4], [0; 4], [0; 4], [0; 4]].concat();
+    assert_eq!(greys(plane(4, 4, &rows), (4, 1)), [50; 4]);
+}
+
+/// Colours of half the size: the edge between two of them lies where it does in the light.
+#[test]
+fn halved_colours_lie_where_they_should() {
+    let light = [128; 8];
+    let red = [128, 128, 228, 228];
+    let row = |place, halved: (bool, bool)| {
+        let (wide, high) = if halved.0 { (8, 1) } else { (1, 8) };
+        let small = if halved.0 { (4, 1) } else { (1, 4) };
+        let picture = Picture {
+            light: plane(wide, high, &light),
+            colours: Some([plane(small.0, small.1, &[128; 4]), plane(small.0, small.1, &red)]),
+            halved,
+            depth: 8,
+            matrix: 6,
+            full: true,
+            place,
+        };
+        let mut out = [0; 8 * PIXEL];
+        paint(&picture, (wide, high), &mut out, ONE).unwrap();
+        // 1.402 times the colour, more or less than the light.
+        let reds = out.chunks(PIXEL).map(|own| f64::from(own[2] - 128) / 1.402);
+        reds.map(|own| (own / 25.0).round()).collect::<Vec<_>>()
+    };
+    // Each at the first of its two: the third colour is at pixel 4, and pixel 3 is half way. In
+    // quarters of the step; the last is cut off at 255.
+    let across = row(Place::Left, (true, false));
+    assert_eq!(across[..4], [0.0, 0.0, 0.0, 2.0]);
+    assert_eq!(row(Place::Corner, (false, true)), across);
+    // Between its two: at 4.5, so pixels 3 and 4 are a quarter and three quarters of the way.
+    assert_eq!(row(Place::Left, (false, true))[..5], [0.0, 0.0, 0.0, 1.0, 3.0]);
+}
+
+#[test]
+fn what_does_not_fit_is_refused() {
+    let good = Picture {
+        light: plane(2, 2, &[0; 4]),
+        colours: Some([plane(1, 1, &[0]), plane(1, 1, &[0])]),
+        halved: (true, true),
+        depth: 8,
+        matrix: 1,
+        full: false,
+        place: Place::Left,
+    };
+    let mut out = [0; 16];
+    let mut on = |picture: Picture<'_>, size| paint(&picture, size, &mut out, ONE);
+    assert_eq!(on(good, (2, 2)), Ok(()));
+    for size in [(0, 2), (2, 0), (2, 1), (4, 4), (usize::MAX, 2)] {
+        assert_eq!(on(good, size), Err(Error::Room), "{size:?}");
+    }
+    let wrong = plane(1, 2, &[0; 2]);
+    for picture in [
+        Picture { light: plane(2, 2, &[0; 3]), ..good },
+        Picture { light: plane(0, 0, &[]), ..good },
+        Picture { colours: Some([plane(1, 1, &[0]), wrong]), ..good },
+        Picture { halved: (false, false), ..good },
+        Picture { depth: 7, ..good },
+        Picture { depth: 13, ..good },
+    ] {
+        assert_eq!(on(picture, (2, 2)), Err(Error::Picture), "{picture:?}");
+    }
+}
+
+proptest! {
+    /// One colour stays that colour at any size, on any number of threads.
+    #[test]
+    fn a_plain_picture_is_plain_at_any_size(
+        from in (1..40_usize, 1..40_usize), to in (1..90_usize, 1..90_usize),
+        halved in any::<(bool, bool)>(), corner in any::<bool>(), threads in 1..7_usize,
+    ) {
+        let part = |own: usize, half: bool| if half { own.div_ceil(2) } else { own };
+        let small = (part(from.0, halved.0), part(from.1, halved.1));
+        let (light, blue, red) =
+            (vec![63; from.0 * from.1], vec![102; small.0 * small.1], vec![240; small.0 * small.1]);
+        let picture = Picture {
+            light: plane(from.0, from.1, &light),
+            colours: Some([plane(small.0, small.1, &blue), plane(small.0, small.1, &red)]),
+            halved,
+            depth: 8,
+            matrix: 1,
+            full: false,
+            place: if corner { Place::Corner } else { Place::Left },
+        };
+        let mut out = vec![7; to.0 * to.1 * PIXEL];
+        paint(&picture, to, &mut out, NonZeroUsize::new(threads).unwrap()).unwrap();
+        let [red, green, blue] = dot([63, 102, 240], 8, 1, false);
+        prop_assert!(out.chunks(PIXEL).all(|own| own == [blue, green, red, 0]));
+    }
+
+    /// Any picture is painted the same by one thread and by many.
+    #[test]
+    fn threads_change_nothing(
+        light in prop::collection::vec(0..256_u16, 12 * 10), to in (1..40_usize, 1..40_usize),
+        threads in 2..9_usize,
+    ) {
+        let picture = Picture {
+            light: plane(12, 10, &light),
+            colours: Some([plane(6, 5, &light[..30]), plane(6, 5, &light[30..60])]),
+            halved: (true, true), depth: 8, matrix: 1, full: false, place: Place::Left,
+        };
+        let (mut one, mut many) = (vec![1; to.0 * to.1 * PIXEL], vec![2; to.0 * to.1 * PIXEL]);
+        paint(&picture, to, &mut one, ONE).unwrap();
+        paint(&picture, to, &mut many, NonZeroUsize::new(threads).unwrap()).unwrap();
+        prop_assert_eq!(one, many);
+    }
+}

@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 16, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
+Status: draft 17, 2026-12-26. The helper gives any picture of an AV1 film in IVF; no window yet. Numbers marked *target* are
 proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -84,8 +84,8 @@ capstan (player)                               capstan-helper (one per open file
   - `crates/confine-proof` tries each call. A case counts only if it ran up to the call and died of
     it.
 - **Reads, not mappings:** a file cut short while mapped kills the process that reads it.
-- **Frame buffers** are memory files that can never shrink, and the helper could not shorten one either, so
-  it cannot pull the memory from under the X server. The helper writes pixels at their final size;
+- **Frame buffers** are memory files that can never shrink, and the helper could not shorten one
+  either, so it cannot pull the memory from under the X server. The helper writes pixels at their final size;
   the player passes only a buffer's number to the server. So a frame costs the interface almost
   nothing, whatever its size (Eliminate for goal 4). There are several, filled ahead of the time
   they are shown at, and one is used again only when the server says that it has read it.
@@ -98,6 +98,13 @@ capstan (player)                               capstan-helper (one per open file
   picture in between it says that the film cannot be played. The last picture stays. A helper gone
   bad can spoil the picture in the surface, and nothing else. `crates/keeper-proof` is a stand-in
   that misbehaves in each of these ways.
+- **The helper** (`crates/helper`) says what the film is, then answers one wish at a time. A thread
+  listens for the next one, which stops the decoder within a frame. A panic over one picture is
+  contained, and costs that picture only (Engineer).
+- **Painting** (`crates/paint`): colours by the numbers of ITU-T H.273, 8 to 12 bits, at the size of
+  the surface, in whole numbers and on threads. High dynamic range is not mapped yet and looks
+  dull. It is here as no other project of the family needs it so far; should one, it belongs in
+  paranoid-codecs.
 - **There is no decoding without the helper.** The player has no decoder to fall back on, so a
   helper that does not start is an error on the screen and in the gate, never a silent loss of
   confinement (Eliminate).
@@ -121,11 +128,14 @@ capstan (player)                               capstan-helper (one per open file
   Stepping back, resuming and seeking are then one operation. It saves little on a long way from
   a keyframe: in the one film measured there, about 9 % of the decoding, as encoders name nearly
   every earlier frame. So a drag mostly shows keyframes and held frames.
-- **What a frame would cost is asked before it is chosen,** from headers alone: held or not, and
-  how many frames and pixels are still to be decoded. This is to be added to paranoid-codecs.
-- **The index and the film's data are read by stretches,** each from a place where decoding can
-  begin. Stretches share one memory budget, and one is dropped as the position moves on. A 1080p
-  frame held takes about 6 MB.
+- **What a frame would cost is asked before it is chosen,** from headers alone: how many frames and
+  pixels are still to be decoded.
+- **The film's data is read by stretches,** each from a place where decoding can begin. For now one
+  is held, and another takes its place. Several, which share one memory budget, come with the
+  shuttle (M2). A 1080p frame held takes about 6 MB.
+- **Measured** ([trials](trials.md)): a picture near by takes 33 ms at 720p and 67 ms at 1080p,
+  the exact one 0.8 and 2.4 s in films whose keyframes are far apart. So while dragging, and at an
+  offset, something near has to come first.
 - **Idle time goes to what comes next:** frames around the position, then keyframes near it, then
   the film strip.
 - **The film strip** (owner, 2026-12-26): the shuttle can be painted with stills of the film, some 8
@@ -138,6 +148,8 @@ capstan (player)                               capstan-helper (one per open file
 1. `main` starts the helper with the path and offset before anything else, then connects to X.
 2. The helper reads the index and answers with the size, then decodes only the target.
 3. The player makes the window at its final size and shows it with its first frame.
+   From starting the helper to its first picture: 32 ms at 720p, 59 ms at 1080p
+   ([trials](trials.md)).
 4. If the frame is not ready 250 ms after launch, the window appears without it, answers keys, and
    says what it waits for. A slow disk or a distant keyframe must not look like a failed launch.
 
@@ -248,7 +260,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   4. *Sound:* done 2026-12-26 but for the camera ([trials](trials.md)). The existing Rust client
      will do. The clock follows a line through many readings, as single ones are up to 22 ms off.
 - **M1, one frame.** `capstan FILE --at TIME` shows the exact frame of an AV1 film in MP4, through
-  the helper. The startup benchmark, with Cartouche's probe, which can time any program that shows
+  the helper. Done 2026-12-26: the helper, on films in IVF. Still to come: the window, and MP4 as
+  paranoid-codecs brings it. The startup benchmark, with Cartouche's probe, which can time any program that shows
   a still picture. The helper can be killed at any moment: stand-ins that abort, hang, answer
   nonsense and die in the middle of a frame are among its first tests.
 - **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test: a
@@ -273,7 +286,7 @@ M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at al
 |---|---|---|
 | Memory corruption by a file | no `unsafe` in decoders or in ours | Eliminate |
 | A file makes us open, fetch or run something | nothing named is opened; the filter kills the attempt | Eliminate, Engineer |
-| Decoder panics, aborts, runs out of memory or never ends | lints, metered work, fuzzing; then the helper is replaced | Engineer, Protect |
+| Decoder panics, aborts, runs out of memory or never ends | lints, metered work, fuzzing, panics contained; then the helper is replaced | Engineer, Protect |
 | Hostile sizes, counts or times | limits checked before allocating; checked arithmetic; integer times | Engineer |
 | File cut short, still growing, or on a disk that went away | reads instead of mappings; no file access in the player | Eliminate |
 | Interface waits for anything | the player has no such call; a test with a helper that never answers | Eliminate, Engineer |

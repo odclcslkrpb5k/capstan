@@ -10,6 +10,10 @@ talk=crates/talk/src/lib.rs
 helper=crates/keeper/src/helper.rs
 filter=crates/confine/src/filter.rs
 
+helper_main=crates/helper/src/main.rs
+film=crates/helper/src/film.rs
+paint_colour=crates/paint/src/colour.rs
+paint_scale=crates/paint/src/scale.rs
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
 plant_inexact_pin() { sed -i 's/^proptest = { version = "=/proptest = { version = "/' Cargo.toml; }
 plant_uninherited_dependency() { sed -i 's/^proptest.workspace = true/proptest = "=1.12.0"/' crates/time/Cargo.toml; }
@@ -56,3 +60,12 @@ plant_wrong_buffer_believed() { sed -i 's/if (buffer, size) != (wish.buffer, wis
 plant_hang_unnoticed() { sed -i 's/if busy \&\& left.is_zero() {/if !busy \&\& left.is_zero() {/' "$helper"; }
 plant_wish_forgotten() { sed -i 's/unsent: again.is_some(),/unsent: false,/' "$helper"; }
 plant_helper_left_running() { sed -i 's/drop(child.kill());/drop(child.try_wait());/' "$helper"; }
+plant_picture_before() { sed -i 's/let nanos = over.div_ceil(\(.*\));$/let nanos = over.checked_div(\1).unwrap_or(0);/' "$film"; }
+plant_stretch_kept_too_long() { sed -i 's/self.stretch.take().filter(|own| own.first <= wanted)/self.stretch.take()/' "$film"; }
+plant_near_says_wanted() { sed -i 's/^                let sample = self.sample(number).ok_or(/                let sample = self.sample(number.max(wanted)).ok_or(/' "$film"; }
+plant_any_codec() { sed -i 's/return Err(Reason::Unsupported);/drop(own.clone());/' "$film"; }
+plant_wide_colours_as_narrow() { sed -i 's/9 | 10 => (2627, 593)/9 | 10 => (2125, 722)/' "$paint_colour"; }
+plant_darker_wraps() { sed -i 's/own.wrapping_shr(POINT).clamp(0, 255)/own.wrapping_shr(POINT) \& 255/' "$paint_colour"; }
+plant_colours_shifted() { sed -i 's/Some(true) => middle.saturating_sub(whole \/ 2) \/ 2,/Some(true) => (middle \/ 2).saturating_sub(whole \/ 2).max(0),/' "$paint_scale"; }
+plant_lines_flicker() { sed -i 's/from.checked_div(to).and_then(NonZeroUsize::new)/from.checked_div(to).and(NonZeroUsize::new(1))/' "$paint_scale"; }
+plant_panic_not_contained() { sed -i 's/panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Reason::Damaged))/panic::catch_unwind(AssertUnwindSafe(|| ())).map_or(Err(Reason::Damaged), |()| work())/' "$helper_main"; }
