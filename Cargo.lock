@@ -39,6 +39,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "capstan-talk"
+version = "0.1.0"
+dependencies = [
+ "capstan-time",
+ "proptest",
+]
+
+[[package]]
 name = "capstan-time"
 version = "0.1.0"
 dependencies = [

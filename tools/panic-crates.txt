@@ -3,3 +3,4 @@ capstan-time
 capstan bin=capstan
 capstan-confine
 # not listed: capstan-confine-proof which only the tests run
+capstan-talk

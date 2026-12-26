@@ -6,6 +6,7 @@ time=crates/time/src/lib.rs
 main=crates/app/src/main.rs
 args=crates/app/src/args.rs
 confine=crates/confine/src/lib.rs
+talk=crates/talk/src/lib.rs
 filter=crates/confine/src/filter.rs
 
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
@@ -46,3 +47,6 @@ plant_endless_buffer() { sed -i 's/limit(Resource::Fsize, limits.buffer,/limit(R
 plant_glibc_unsettled() { sed -i 's/^    settle_glibc()?;$/    let _ = settle_glibc;/' "$confine"; }
 plant_another_thread_left() { sed -i 's/count() == 1 {/count() >= 1 {/' "$confine"; }
 plant_waits_for_a_pipe() { sed -i 's/OFlags::RDONLY | OFlags::NONBLOCK | /OFlags::RDONLY | /' "$confine"; }
+plant_buffer_out_of_bounds() { sed -i 's/(number < BUFFERS).then_some/(number <= BUFFERS).then_some/' "$talk"; }
+plant_rest_not_looked_at() { sed -i 's/iter().all(|byte| \*byte == 0)/iter().take(1).all(|byte| *byte == 0)/' "$talk"; }
+plant_picture_for_no_time() { sed -i 's/if until <= from {/if until < from {/' "$talk"; }

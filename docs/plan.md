@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 14, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
+Status: draft 15, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
 proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -89,7 +89,8 @@ capstan (player)                               capstan-helper (one per open file
   the player passes only a buffer's number to the server. So a frame costs the interface almost
   nothing, whatever its size (Eliminate for goal 4). There are several, filled ahead of the time
   they are shown at, and one is used again only when the server says that it has read it.
-- **Messages** have a fixed largest size and are parsed whole or refused (BD-1). The player
+- **Messages** (`crates/talk`) all have the same length, so none can lie about its own (Eliminate),
+  and are parsed whole or refused (BD-1). The player
   believes nothing the helper says: buffer numbers, sizes, times and text are all checked.
 - **The watchdog.** The helper reports progress. If it dies, stops reporting or talks nonsense, it
   is killed and a new one starts at the same place. If it fails there again, the player skips on,

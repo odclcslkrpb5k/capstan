@@ -1,0 +1,122 @@
+//! What is written is read as the same, and nothing else is read at all.
+
+#![expect(clippy::unwrap_used, reason = "in a test, a panic is the report")]
+
+use capstan_talk::{
+    Answer, BUFFERS, Buffer, LENGTH, LONGEST_SIDE, Malformed, Message, Reason, Size, Which, Wish,
+};
+use capstan_time::Offset;
+use proptest::prelude::*;
+
+fn sizes() -> impl Strategy<Value = Size> {
+    let side = || prop_oneof![Just(1), Just(LONGEST_SIDE), 1..=LONGEST_SIDE];
+    (side(), side()).prop_filter_map("in bounds", |(width, height)| Size::new(width, height))
+}
+
+fn buffers() -> impl Strategy<Value = Buffer> {
+    (0..BUFFERS).prop_filter_map("in bounds", Buffer::new)
+}
+
+fn times() -> impl Strategy<Value = Offset> {
+    any::<u64>().prop_map(Offset::from_nanos)
+}
+
+fn wishes() -> impl Strategy<Value = Wish> {
+    let which = prop_oneof![Just(Which::Exact), Just(Which::Near)];
+    (any::<u64>(), times(), which, buffers(), sizes())
+        .prop_map(|(number, at, which, buffer, size)| Wish { number, at, which, buffer, size })
+}
+
+fn answers() -> impl Strategy<Value = Answer> {
+    let reason = prop_oneof![
+        Just(Reason::Unreadable),
+        Just(Reason::NoFilm),
+        Just(Reason::Unsupported),
+        Just(Reason::Damaged),
+        Just(Reason::TooMuch),
+    ];
+    let span = (0..u64::MAX).prop_flat_map(|from| (Just(from), from.saturating_add(1)..=u64::MAX));
+    prop_oneof![
+        (sizes(), times()).prop_map(|(size, length)| Answer::Film { size, length }),
+        (any::<u64>(), buffers(), sizes(), span).prop_map(|(number, buffer, size, span)| {
+            let (from, until) = (Offset::from_nanos(span.0), Offset::from_nanos(span.1));
+            Answer::Shown { number, buffer, size, from, until }
+        }),
+        (any::<u64>(), reason).prop_map(|(number, reason)| Answer::Failed { number, reason }),
+        any::<(u64, u32)>().prop_map(|(number, left)| Answer::Busy { number, left }),
+    ]
+}
+
+/// Mostly zeros and small numbers, so that a good part of them is nearly a message.
+fn bytes() -> impl Strategy<Value = Message> {
+    prop::array::uniform::<_, LENGTH>(prop_oneof![4 => Just(0), 2 => 0..5_u8, 1 => any::<u8>()])
+}
+
+proptest! {
+    #[test]
+    fn a_wish_is_read_as_it_was_written(wish in wishes()) {
+        prop_assert_eq!(Wish::read(&wish.write()), Ok(wish));
+    }
+
+    #[test]
+    fn an_answer_is_read_as_it_was_written(answer in answers()) {
+        prop_assert_eq!(Answer::read(&answer.write()), Ok(answer));
+    }
+
+    #[test]
+    fn whatever_is_read_was_written_so(bytes in bytes()) {
+        if let Ok(wish) = Wish::read(&bytes) {
+            prop_assert_eq!(wish.write(), bytes);
+        }
+        if let Ok(answer) = Answer::read(&bytes) {
+            prop_assert_eq!(answer.write(), bytes);
+        }
+    }
+
+    #[test]
+    fn one_byte_changed_is_another_message_or_none(
+        answer in answers(), at in 0..LENGTH, change in 1..=u8::MAX,
+    ) {
+        let mut bytes = answer.write();
+        bytes[at] ^= change;
+        prop_assert_ne!(Answer::read(&bytes), Ok(answer));
+    }
+}
+
+fn shown(from: u64, until: u64) -> Answer {
+    let (from, until) = (Offset::from_nanos(from), Offset::from_nanos(until));
+    let (buffer, size) = (Buffer::new(3).unwrap(), Size::new(1920, 1080).unwrap());
+    Answer::Shown { number: 7, buffer, size, from, until }
+}
+
+/// By hand from the description, so that a change on both sides at once is seen.
+#[test]
+fn the_bytes_are_these() {
+    let mut own = [0; LENGTH];
+    own[..10].copy_from_slice(&[2, 7, 0, 0, 0, 0, 0, 0, 0, 3]);
+    own[10..18].copy_from_slice(&[0x80, 7, 0, 0, 0x38, 4, 0, 0]);
+    own[18] = 1;
+    own[26] = 2;
+    assert_eq!(shown(1, 2).write(), own);
+}
+
+#[test]
+fn a_picture_is_shown_for_some_time() {
+    assert_eq!(Answer::read(&shown(5, 5).write()), Err(Malformed));
+    assert_eq!(Answer::read(&shown(5, 4).write()), Err(Malformed));
+    assert_eq!(Answer::read(&shown(5, 6).write()), Ok(shown(5, 6)));
+}
+
+#[test]
+fn what_is_out_of_bounds_is_refused() {
+    assert_eq!(Buffer::new(BUFFERS), None);
+    for (width, height) in [(0, 1), (1, 0), (LONGEST_SIDE + 1, 1), (1, LONGEST_SIDE + 1)] {
+        assert_eq!(Size::new(width, height), None);
+    }
+    // The same in a message: the buffer, the width, and a byte behind the end.
+    for (at, value) in [(9, BUFFERS), (13, 1), (LENGTH - 1, 1), (0, 0), (0, 5)] {
+        let mut bytes = shown(1, 2).write();
+        bytes[at] = value;
+        assert_eq!(Answer::read(&bytes), Err(Malformed), "byte {at}");
+    }
+}
