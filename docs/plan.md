@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 11, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
+Status: draft 12, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
 proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -216,7 +216,7 @@ and HEVC but not AV1, so this starts once paranoid-codecs has H.264.
 
 | Risk | What we do |
 |---|---|
-| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. First figures, on a busy machine and to be repeated ([trials](trials.md)): 720p at 24 is in reach, 1080p at 60 and 4K are short by a factor of about 3 to 6, and more than four threads within a frame do not help. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
+| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. First figures, on a busy machine and to be repeated ([trials](trials.md)): 24 frames a second are in reach up to 1080p; 1080p at 60 is short by a factor of about 2 to 2.5, and 4K at 24 by about 3. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
 | **Formats take long to build.** Most people's files are H.264 with AAC, which do not exist yet | The player is built on AV1, which does. The order in section 9 is agreed |
 | **Presenting through a compositor** may give no exact times | It does on the one desktop tried, by its own account ([trials](trials.md)). A camera must confirm it |
 | **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche. What is distributed is the owner's decision |

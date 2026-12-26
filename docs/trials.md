@@ -66,20 +66,21 @@ to 49). The filter itself cost nothing that could be seen: 514 ms with, 512 with
 
 ## AV1 speed (2026-12-26, to be repeated)
 
-**Not a result yet.** The machine was in use: its load was 1.8 at the start and 18 at the end. One
-run of each. paranoid-av1 as it was shortly before `2fbf873`, each frame's tiles on threads. Films:
-Chimera and Sparks (Netflix, open licence). Frames a second, for a stretch of middling size and for
-the largest in the part of the film that was fetched:
+**Not a result yet.** The machine (i7-6700T, 4 cores, 8 threads) was in use, at a load of 14 falling
+to 9. One run of each. paranoid-av1 at `2fbf873`. Films: Chimera and Sparks (Netflix, open licence),
+in 4 tiles a frame, the 4K one in 8. Frames a second, for a stretch of middling size and for the
+largest in the part of the film that was fetched:
 
-| Film | Pictures | 1 thread | 4 threads | 8 threads |
+| Film | Pictures | 1 thread | 4 threads | First picture, 4 threads |
 |---|---|---|---|---|
-| 1280x720, 24 fps, 8 bits | 48 | 21.6 / 17.3 | 33.7 / 18.7 | 31.7 / 19.9 |
-| 1920x1080, 24 fps, 8 bits | 48 | 16.9 / 7.3 | 27.3 / 13.7 | 27.0 / 13.9 |
-| 1920x1080, 60 fps, 10 bits | 60 | 13.0 / 7.5 | 15.8 / 17.8 | 16.2 / 18.7 |
-| 3840x2160, 24 fps, 10 bits | 16 | 3.7 / 2.2 | 7.4 / 4.1 | 9.1 / 4.2 |
+| 1280x720, 24 fps, 8 bits | 48 | 34.6 / 12.7 | 69.1 / 22.8 | 18 / 46 ms |
+| 1920x1080, 24 fps, 8 bits | 48 | 27.6 / 13.7 | 50.2 / 24.0 | 48 / 68 ms |
+| 1920x1080, 60 fps, 10 bits | 60 | 12.5 / 12.3 | 30.7 / 24.8 | 54 / 43 ms |
+| 3840x2160, 24 fps, 10 bits | 16 | 3.9 / 3.3 | 8.4 / 7.6 | 165 / 218 ms |
 
-The first picture of a stretch, a keyframe, took 31 to 51 ms at 720p, 58 to 126 ms at 1080p and 146
-to 402 ms at 4K, on 4 or 8 threads.
+An earlier run, of the decoder as it was shortly before `2fbf873`, gave 33.7 / 18.7, 27.3 / 13.7,
+15.8 / 17.8 and 7.4 / 4.1 on 4 threads, and hardly more on 8.
 
-What it suggests, even so: threads within a frame stop helping at four, so whole frames must be
-decoded side by side. 720p is within reach; 1080p at 60 and 4K are not, by a factor of about 3 to 6.
+What it suggests, even so: films at 24 frames a second are within reach up to 1080p, with little to
+spare in the hardest stretches. 1080p at 60 is short by a factor of about 2 to 2.5, and 4K at 24 by
+about 3. What is planned in paranoid-codecs: faster 10-bit prediction, then whole frames side by side.
