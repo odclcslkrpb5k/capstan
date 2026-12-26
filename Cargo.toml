@@ -12,7 +12,14 @@ publish = false
 
 # Every version is an exact `=` pin (TC-3), and a member only inherits them: tools/structure.
 [workspace.dependencies]
+capstan-confine = { path = "crates/confine" }
 capstan-time = { path = "crates/time" }
+# Numbers of system calls and their flags, for the filter. Nothing of it is called.
+libc = "=0.2.192"
+# System calls as safe functions.
+rustix = { version = "=1.1.6", features = ["fs", "mm", "process"] }
+# Builds the filter of system calls and turns it on.
+seccompiler = "=0.5.0"
 # Tests only: properties of every parser (TS-16).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 

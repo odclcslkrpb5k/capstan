@@ -3,4 +3,48 @@
 #
 # raw_vec::handle_error in main: memory ran out while saying what is wrong with the command line. The
 #   kernel limits how long that is, no film is open yet, and the program was about to end.
+#
+# All of capstan-confine but `is_locked_in`: it runs before the first byte of a film is read, on lists
+#   of a fixed size and a path that the player passes on. What is left is memory running out, no room
+#   for a first thread, and the standard library's own checks of itself. The process ends, and the
+#   player sees that it did. `open_film`: rustix builds the path on its stack or, if long, on the heap.
+# raw_vec::handle_error in is_locked_in: memory ran out for a path of some 20 characters.
 capstan bin=capstan: capstan::main -> alloc::raw_vec::handle_error (through alloc::fmt::format)
+capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+capstan-confine: capstan_confine::be_alone -> core::panicking::panic_const::panic_const_add_overflow (through <std::fs::ReadDir as core::iter::traits::iterator::Iterator>::count)
+capstan-confine: capstan_confine::filter::allowed -> alloc::alloc::handle_alloc_error (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
+capstan-confine: capstan_confine::filter::allowed -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new_uninit)
+capstan-confine: capstan_confine::filter::allowed -> alloc::alloc::handle_alloc_error (through <alloc::collections::btree::map::BTreeMap>::insert)
+capstan-confine: capstan_confine::filter::allowed -> alloc::raw_vec::handle_error (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
+capstan-confine: capstan_confine::filter::allowed -> alloc::raw_vec::handle_error (through <seccompiler::backend::rule::SeccompRule as core::clone::Clone>::clone)
+capstan-confine: capstan_confine::filter::allowed -> core::option::unwrap_failed (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
+capstan-confine: capstan_confine::filter::allowed -> core::option::unwrap_failed (through <alloc::collections::btree::map::BTreeMap>::insert)
+capstan-confine: capstan_confine::filter::allowed -> core::option::unwrap_failed (through core::ptr::drop_glue)
+capstan-confine: capstan_confine::filter::allowed -> core::panicking::panic (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
+capstan-confine: capstan_confine::filter::allowed -> core::panicking::panic (through <alloc::collections::btree::map::BTreeMap>::insert)
+capstan-confine: capstan_confine::filter::allowed -> core::panicking::panic_fmt (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
+capstan-confine: capstan_confine::filter::allowed -> core::slice::index::slice_index_fail (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
+capstan-confine: capstan_confine::filter::allowed -> core::slice::index::slice_index_fail (through <alloc::collections::btree::map::BTreeMap>::insert)
+capstan-confine: capstan_confine::filter::allowed -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
+capstan-confine: capstan_confine::filter::allowed -> llvm.trap (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
+capstan-confine: capstan_confine::filter::allowed -> llvm.trap (through <alloc::collections::btree::map::BTreeMap>::insert)
+capstan-confine: capstan_confine::filter::allowed -> llvm.trap (through core::ptr::drop_glue)
+capstan-confine: capstan_confine::filter::on -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+capstan-confine: capstan_confine::filter::on::{closure#0} -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new_uninit)
+capstan-confine: capstan_confine::filter::turn_on -> alloc::alloc::handle_alloc_error (through <[(i64, alloc::vec::Vec); 1] as core::convert::Into>::into)
+capstan-confine: capstan_confine::is_locked_in -> alloc::raw_vec::handle_error (through alloc::fmt::format)
+capstan-confine: capstan_confine::open_film -> core::option::expect_failed (through rustix::fs::abs::open)
+capstan-confine: capstan_confine::settle_glibc -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn)
+capstan-confine: capstan_confine::settle_glibc -> core::option::expect_failed (through <std::thread::join_handle::JoinHandle>::join)
+capstan-confine: capstan_confine::settle_glibc -> core::option::unwrap_failed (through <std::thread::join_handle::JoinHandle>::join)
+capstan-confine: capstan_confine::settle_glibc -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn)
+capstan-confine: capstan_confine::settle_glibc -> core::panicking::panic_cannot_unwind (through <std::thread::join_handle::JoinHandle>::join)
+capstan-confine: capstan_confine::settle_glibc -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn)
+capstan-confine: capstan_confine::settle_glibc -> core::slice::index::slice_index_fail (through <std::thread::join_handle::JoinHandle>::join)
+capstan-confine: capstan_confine::settle_glibc -> llvm.trap (through <std::thread::builder::Builder>::spawn)
+capstan-confine: capstan_confine::settle_glibc -> std::process::abort (through <std::thread::builder::Builder>::spawn)
+capstan-confine: capstan_confine::settle_glibc -> std::process::abort (through <std::thread::join_handle::JoinHandle>::join)
+capstan-confine: capstan_confine::settle_glibc::{closure#0} -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+capstan-confine: capstan_confine::settle_glibc::{closure#0}::{closure#0} -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)

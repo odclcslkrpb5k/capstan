@@ -5,6 +5,8 @@
 time=crates/time/src/lib.rs
 main=crates/app/src/main.rs
 args=crates/app/src/args.rs
+confine=crates/confine/src/lib.rs
+filter=crates/confine/src/filter.rs
 
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
 plant_inexact_pin() { sed -i 's/^proptest = { version = "=/proptest = { version = "/' Cargo.toml; }
@@ -36,3 +38,11 @@ plant_second_time_wins() { sed -i 's/if at.replace(time).is_some() {/if at.repla
 plant_endless_loop() { sed -i 's/^        let mut seconds = 0_u64;/        while std::hint::black_box(!text.is_empty()) {\n            std::hint::spin_loop();\n        }\n&/' "$time"; }
 plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; }
 plant_lost_test() { sed -i 'N;/^#\[test\]\nfn every_error_says_what_is_wrong/,/^}/d;P;D' crates/time/tests/offset.rs; }
+plant_reads_any_file() { sed -i 's/list.insert(libc::SYS_pread64, on(&\[reach.film\])?);/list.insert(libc::SYS_pread64, Vec::new());/' "$filter"; }
+plant_calls_allowed() { sed -i 's/program(list, Action::KillProcess, Action::Allow)/program(list, Action::Allow, Action::Allow)/' "$filter"; }
+plant_runs_new_processes() { sed -i 's/has(0, THREAD)/has(0, THREAD.min(0))/' "$filter"; }
+plant_half_locked_in() { sed -i 's/return Ok(false);/return Ok(threads == 0);/' "$confine"; }
+plant_endless_buffer() { sed -i 's/limit(Resource::Fsize, limits.buffer,/limit(Resource::Fsize, limits.memory,/' "$confine"; }
+plant_glibc_unsettled() { sed -i 's/^    settle_glibc()?;$/    let _ = settle_glibc;/' "$confine"; }
+plant_another_thread_left() { sed -i 's/count() == 1 {/count() >= 1 {/' "$confine"; }
+plant_waits_for_a_pipe() { sed -i 's/OFlags::RDONLY | OFlags::NONBLOCK | /OFlags::RDONLY | /' "$confine"; }

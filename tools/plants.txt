@@ -34,3 +34,11 @@ second_time_wins|tests|anything_else_is_refused_with_its_reason
 endless_loop|tests|TIMEOUT .*what_is_shown_is_read_as_the_same_time
 wrong_status|tests|a_bad_command_line_ends_the_program_with_a_reason
 lost_test|test floor|capstan-time::offset has 7 tests and a floor of 8
+reads_any_file|tests|dies::read_another_file
+calls_allowed|tests|dies::open_a_file
+runs_new_processes|tests|dies::start_a_program
+half_locked_in|tests|the_player_sees_whether_it_is_locked_in
+endless_buffer|tests|a_buffer_cannot_grow_without_end
+glibc_unsettled|tests|lives::(give_memory_back|many_threads|map_on_a_thread)
+another_thread_left|tests|a_process_with_other_threads_is_refused
+waits_for_a_pipe|tests|only_a_regular_file_is_a_film

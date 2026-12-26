@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 13, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
+Status: draft 14, 2026-12-26. The gate stands, and nothing plays yet. Numbers marked *target* are
 proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -65,26 +65,30 @@ capstan (player)                               capstan-helper (one per open file
 - **The player never touches the file,** not even to open it: on a dead network disk `open` can
   hang. It passes the path, and the helper opens it, refuses what is no regular file, and only then
   locks itself in.
-- **Locked in:** a system-call filter on all threads. Allowed are reading the open file, writing
-  frame buffers, the socket to the player, memory that is not executable, waiting, and exiting.
-  Opening files, sockets, new processes and everything else kills it. New threads are allowed, as
-  the decoders make them for each frame. Tried in M0 ([trials](trials.md)): it works with glibc if
-  the helper first runs one thread, and the player limits glibc's memory pools.
-  Also an address-space limit, and death with its parent. In particular (from Mainsheet's session,
-  whose renderer is confined more strictly):
-  - the file is opened for reading only and without waiting, so that a pipe cannot hang it; other
-    inherited descriptors are closed first;
-  - if memory can still be mapped at all, then only anonymous, and never executable;
-  - a forbidden call kills the whole process, by a signal that tells it from lack of memory; so do
-    calls numbered for another architecture;
-  - the filter goes onto all threads at once, before the film's first byte is read, and the player
-    checks that it is on, for each thread, before it hands over a frame buffer.
+- **Locked in** (`crates/confine`): a system-call filter on all threads, a limit of address space,
+  and death with the player. A forbidden call kills the whole process, by a signal that tells it
+  from lack of memory. So do calls numbered for another architecture.
+  - *What is left:* the one socket to the player, reading the one film, writing the frame buffers,
+    memory from no file that is never run as a program, waiting, new threads, and exiting. The
+    filter knows the descriptors by number, so one inherited by mistake is of no use either
+    (Eliminate).
+  - *All descriptors come before the lock.* So the socket carries bytes only, and nothing new can be
+    handed in. The buffers are made empty at first and are sized once the film's size is known. The
+    helper cannot make one longer than a limit: they are memory that its own limit does not count
+    (Engineer).
+  - The film is opened for reading only and without waiting, so that a pipe cannot hang it.
+  - What glibc does unasked is done before, or prevented by the environment the player sets, without
+    which the helper refuses to go on. It must be the only thread as it is locked in (Engineer).
+  - The player looks in `/proc` whether every thread is locked in, before it uses anything the
+    helper says.
+  - `crates/confine-proof` tries each call. A case counts only if it ran up to the call and died of
+    it.
 - **Reads, not mappings:** a file cut short while mapped kills the process that reads it.
-- **Frame buffers** are memory files whose size is sealed before the helper gets them, so it cannot
-  pull the memory from under the X server. The helper writes pixels at their final size; the player
-  passes only a buffer's number to the server. So a frame costs the interface almost nothing,
-  whatever its size (Eliminate for goal 4). There are several, filled ahead of the time they are
-  shown at, and one is used again only when the server says that it has read it.
+- **Frame buffers** are memory files that can never shrink, and the helper could not shorten one either, so
+  it cannot pull the memory from under the X server. The helper writes pixels at their final size;
+  the player passes only a buffer's number to the server. So a frame costs the interface almost
+  nothing, whatever its size (Eliminate for goal 4). There are several, filled ahead of the time
+  they are shown at, and one is used again only when the server says that it has read it.
 - **Messages** have a fixed largest size and are parsed whole or refused (BD-1). The player
   believes nothing the helper says: buffer numbers, sizes, times and text are all checked.
 - **The watchdog.** The helper reports progress. If it dies, stops reporting or talks nonsense, it
@@ -218,7 +222,7 @@ and HEVC but not AV1, so this starts once paranoid-codecs has H.264.
 
 | Risk | What we do |
 |---|---|
-| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. Measured in M0 on a laptop ([trials](trials.md)): 24 frames a second are in reach up to 1080p; 1080p at 60 is short by a factor of 1.4 to 2.4, and 4K at 24 by 2.1 to 3. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
+| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. Measured in M0 on a laptop ([trials](trials.md)): 24 frames a second are in reach up to 1080p; 1080p at 60 is short by a factor of 1.4 to 2.4, and 4K at 24 by 2.1 to 3. The symbols of one frame read beside the pixels of another, in paranoid-codecs. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
 | **Formats take long to build.** Most people's files are H.264 with AAC, which do not exist yet | The player is built on AV1, which does. The order in section 9 is agreed |
 | **Presenting through a compositor** may give no exact times | It does on the one desktop tried, by its own account ([trials](trials.md)). A camera must confirm it |
 | **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche. What is distributed is the owner's decision |
@@ -238,8 +242,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
      threaded decoder lives, with glibc. Static musl is simpler to confine and half as fast.
   3. *Speed:* done 2026-12-26 ([trials](trials.md)). AV1 at 24 frames a second is in reach up to
      1080p. More is not yet, and more than four threads do not help.
-  4. *Sound:* done 2026-12-26 but for the camera ([trials](trials.md)). The existing Rust client will
-     do. The clock follows a line through many readings, as single ones are up to 22 ms off.
+  4. *Sound:* done 2026-12-26 but for the camera ([trials](trials.md)). The existing Rust client
+     will do. The clock follows a line through many readings, as single ones are up to 22 ms off.
 - **M1, one frame.** `capstan FILE --at TIME` shows the exact frame of an AV1 film in MP4, through
   the helper. The startup benchmark, with Cartouche's probe, which can time any program that shows
   a still picture. The helper can be killed at any moment: stand-ins that abort, hang, answer

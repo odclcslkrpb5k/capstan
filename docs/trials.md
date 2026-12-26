@@ -60,6 +60,9 @@ What glibc does unasked, and what we do about it:
 | Reads `/sys/devices/system/cpu/online` | many threads allocating at once: 30 of 30 runs killed | The player starts the helper with `glibc.malloc.arena_max` set: 0 of 30 (Eliminate) |
 | Asks which processors it may use | each thread | Allowed: it reads nothing but that |
 
+Found while building it: a thread that was joined is still listed for some microseconds, and as it
+ends it gets no filter. 39 of 300 checks by the player saw one. So the helper waits until it is alone.
+
 musl needs none of this, but decoded at half the speed: 48 pictures of 720p on one thread took 721
 ms (median of 7, worst 725) against 330 ms (worst 359), taken by turns on a busy machine (load 43
 to 49). The filter itself cost nothing that could be seen: 514 ms with, 512 without, on 4 threads.
@@ -106,8 +109,10 @@ p95 and worst of all in it. The first of the two runs:
 - **Heat counts.** The second run was up to a fifth slower on the heavy films. The processor reached
   92 degrees within 45 seconds. A long film may be slower still; not tried.
 
-An earlier decoder, shortly before `2fbf873`, was up to twice as slow on a busy machine. What is
-planned in paranoid-codecs: faster 10-bit prediction, then whole frames side by side.
+An earlier decoder, shortly before `2fbf873`, was up to twice as slow on a busy machine. Frames that
+do not refer to each other could be decoded side by side, but these films have next to none
+(counted by paranoid-codecs' session). What it plans instead: the symbols of a whole frame first,
+then its pixels on all threads, with the next frame's symbols read meanwhile. The gain is not known.
 
 ## Sound (2026-12-26)
 
