@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 use std::os::unix::fs::FileExt as _;
 use std::sync::atomic::AtomicBool;
 
+use capstan_paint::Turn;
 use capstan_talk::{Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use paranoid_av1::{Error, Picture, Run};
@@ -31,6 +32,20 @@ pub(crate) struct Found {
     pub(crate) picture: Picture,
     pub(crate) from: Offset,
     pub(crate) until: Offset,
+}
+
+/// What the file says of how its pictures are to be seen.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Look {
+    pub(crate) turn: Turn,
+    matrix: Option<u8>,
+}
+
+impl Look {
+    /// How colours are mixed where the codec says `own`: 2 is that it does not know.
+    pub(crate) fn matrix(self, own: u8) -> u8 {
+        if own == 2 { self.matrix.unwrap_or(own) } else { own }
+    }
 }
 
 /// Samples in a row, the first of which needs nothing before it.
@@ -60,7 +75,12 @@ pub(crate) struct Film<'a> {
     track: usize,
     /// Units of time in a second, over so many.
     second: (u32, u32),
+    /// The first moment that is shown, and the first after the film if the file says.
+    shown: (i64, Option<i64>),
+    /// As it is to be seen: turned, and with square pixels.
     size: Size,
+    look: Look,
+    length: u64,
     threads: NonZeroUsize,
     stretch: Option<Stretch>,
 }
@@ -77,29 +97,50 @@ impl<'a> Film<'a> {
             problem = reader.give(&bytes).err();
         }
         let index = reader.film();
-        let video = |(_, track): &(usize, &Track)| track.kind == Kind::Picture;
-        let Some((track, own)) = index.tracks().iter().enumerate().find(video) else {
-            return Err(problem.map_or(Reason::NoFilm, why_no_index));
+        let (track, own) = match chosen(index.tracks()) {
+            Ok(own) => own,
+            // Why there are no tracks says more than that there are none.
+            Err(reason) => {
+                return Err(problem
+                    .filter(|_| index.tracks().is_empty())
+                    .map_or(reason, why_no_index));
+            }
         };
-        if own.codec != *b"AV01" && own.codec != *b"av01" {
-            return Err(Reason::Unsupported);
-        }
         if index.count(track) == 0 {
             return Err(Reason::NoFilm);
         }
-        let size = Size::new(own.size.0, own.size.1).ok_or(Reason::TooMuch)?;
-        let second = own.second;
-        Ok(Self { file, reader, track, second, size, threads, stretch: None })
+        let turn = Turn { quarters: own.turn, is_mirrored: own.is_mirrored };
+        let size = seen(own.size, own.pixel, turn).ok_or(Reason::TooMuch)?;
+        let matrix = own.colour.and_then(|own| u8::try_from(own.matrix).ok());
+        let look = Look { turn, matrix };
+        let (second, shown) = (own.second, (own.starts, own.ends));
+        Ok(Self { file, reader, track, second, shown, size, look, length, threads, stretch: None })
     }
 
     pub(crate) fn size(&self) -> Size {
         self.size
     }
 
+    pub(crate) fn look(&self) -> Look {
+        self.look
+    }
+
     /// When the last picture ends.
     pub(crate) fn length(&self) -> Offset {
-        let last = self.reader.film().count(self.track).saturating_sub(1);
+        // The last in the order of decoding need not be the last that is shown.
+        let last = self.shown_at(i64::MAX);
         self.sample(last).map_or(Offset::from_nanos(0), |sample| self.times(last, &sample).1)
+    }
+
+    /// The sample that is shown at a time, or at the nearest that the film has.
+    fn shown_at(&self, time: i64) -> usize {
+        let (starts, ends) = self.shown;
+        let last = ends.map_or(i64::MAX, |ends| ends.saturating_sub(1)).max(starts);
+        match self.reader.film().at(self.track, time.clamp(starts, last)) {
+            Shown::Sample(number) => number,
+            // Before the first one, or not known, where all that will be is read.
+            Shown::Nothing | Shown::NotYet => 0,
+        }
     }
 
     fn sample(&self, number: usize) -> Option<Sample> {
@@ -124,14 +165,18 @@ impl<'a> Film<'a> {
     /// From when until when a sample is shown. The last one, whose end is not known, for as long as the
     /// one before.
     fn times(&self, number: usize, sample: &Sample) -> (Offset, Offset) {
-        let from = self.offset(sample.shown);
+        let (starts, ends) = self.shown;
+        let from = self.offset(sample.shown.max(starts));
         let until = sample.until.unwrap_or_else(|| {
             let before = number.checked_sub(1).and_then(|own| self.sample(own));
             let long = before.map_or(1, |own| sample.shown.saturating_sub(own.shown).max(1));
             sample.shown.saturating_add(long)
         });
         // Even a picture that is shown for no time has some.
-        let until = self.offset(until).nanos().max(from.nanos().saturating_add(1));
+        let until = self
+            .offset(ends.map_or(until, |ends| until.min(ends)))
+            .nanos()
+            .max(from.nanos().saturating_add(1));
         (from, Offset::from_nanos(until))
     }
 
@@ -142,11 +187,7 @@ impl<'a> Film<'a> {
         stop: &AtomicBool,
         busy: &dyn Fn(u32),
     ) -> Result<Option<Found>, Reason> {
-        let wanted = match self.reader.film().at(self.track, self.units(wish.at)) {
-            Shown::Sample(number) => number,
-            // Before the first one, or not known, where all that will be is read.
-            Shown::Nothing | Shown::NotYet => 0,
-        };
+        let wanted = self.shown_at(self.units(wish.at));
         let mut stretch = match self.stretch(wanted) {
             Ok(stretch) => stretch,
             Err(None) => return Ok(None),
@@ -154,7 +195,7 @@ impl<'a> Film<'a> {
         };
         let number = match wish.which {
             Which::Exact => wanted,
-            Which::Near => near(&stretch, wanted),
+            Which::Near => self.near(&stretch, wanted),
         };
         let own = number.saturating_sub(stretch.first);
         let left = stretch.run.needs(own).ok().flatten().map_or(0, |needs| needs.frames);
@@ -215,6 +256,10 @@ impl<'a> Film<'a> {
     /// The last sample up to one where decoding can begin. One below `least` is not looked for: then
     /// it is the one before `least`, or the first of all.
     fn begin(&self, wanted: usize, least: usize) -> Result<usize, Option<Reason>> {
+        if let Some(first) = self.reader.film().begin(self.track, wanted) {
+            return Ok(if first < least { least.saturating_sub(1) } else { first });
+        }
+        // The file does not say, but the codec does.
         let mut bytes = Vec::new();
         for number in (least..=wanted).rev() {
             let sample = self.sample(number).ok_or(Reason::Damaged)?;
@@ -253,16 +298,38 @@ impl<'a> Film<'a> {
         Ok(())
     }
 
+    /// While the shuttle is dragged: the sample itself if it is quick, or else where its stretch begins. But
+    /// that one may only be there to decode others.
+    fn near(&self, stretch: &Stretch, wanted: usize) -> usize {
+        let needs = stretch.run.needs(wanted.saturating_sub(stretch.first));
+        let quick = needs.ok().flatten().is_some_and(|needs| needs.frames <= 1);
+        let is_seen = |own: Sample| own.shown >= self.shown.0;
+        let first = Some(stretch.first).filter(|own| self.sample(*own).is_some_and(is_seen));
+        if quick { wanted } else { first.unwrap_or(wanted) }
+    }
+
     fn load(&self, sample: &Sample, bytes: &mut Vec<u8>) -> Result<(), Reason> {
-        read(self.file, sample.at, u64::from(sample.size), bytes)
+        // It may lie past the end of a file that is cut off, and is then as long as there is of it.
+        let there = self.length.saturating_sub(sample.at).min(u64::from(sample.size));
+        read(self.file, sample.at, there, bytes)
     }
 }
 
-/// While the shuttle is dragged: the sample itself if it is quick, or else where its stretch begins.
-fn near(stretch: &Stretch, wanted: usize) -> usize {
-    let needs = stretch.run.needs(wanted.saturating_sub(stretch.first));
-    let quick = needs.ok().flatten().is_some_and(|needs| needs.frames <= 1);
-    if quick { wanted } else { stretch.first }
+/// The track to be shown: one that is meant to be before others, of those that can be.
+fn chosen(tracks: &[Track]) -> Result<(usize, &Track), Reason> {
+    let pictures = || tracks.iter().enumerate().filter(|(_, own)| own.kind == Kind::Picture);
+    let known = || pictures().filter(|(_, own)| own.codec.eq_ignore_ascii_case(b"AV01"));
+    let nothing = if pictures().next().is_some() { Reason::Unsupported } else { Reason::NoFilm };
+    known().find(|(_, own)| own.is_default).or_else(|| known().next()).ok_or(nothing)
+}
+
+/// How large pictures are to be seen: with square pixels, and turned.
+fn seen(size: (u32, u32), pixel: (u32, u32), turn: Turn) -> Option<Size> {
+    let wide = u64::from(size.0).saturating_mul(u64::from(pixel.0));
+    let wide = wide.checked_div(u64::from(pixel.1)).and_then(|own| u32::try_from(own).ok());
+    // A pixel of a shape that cannot be is taken for a square.
+    let wide = wide.filter(|own| (1..=capstan_talk::LONGEST_SIDE).contains(own)).unwrap_or(size.0);
+    if turn.is_sideways() { Size::new(size.1, wide) } else { Size::new(wide, size.1) }
 }
 
 /// Reads so many bytes of a file, or as many as there are.

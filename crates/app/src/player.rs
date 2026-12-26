@@ -31,9 +31,6 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// After this the window comes without a picture.
 const LATE: Duration = Duration::from_millis(250);
 
-/// The largest a window opens, until the toolkit says how large the screen is.
-const LARGEST: (u32, u32) = (1280, 720);
-
 /// A window for a film that cannot be shown.
 const NO_FILM: Size = Size::new(640, 360);
 
@@ -57,7 +54,19 @@ struct Player {
     buffers: Buffers,
     name: String,
     at: Offset,
-    size: Option<Size>,
+    film: Option<Size>,
+    /// How much room the window has for pictures, once there is one.
+    room: Option<Size>,
+    /// The number of the last wish.
+    number: u64,
+    /// The buffer that the helper may be writing to.
+    asked: Option<Buffer>,
+    /// Those that neither the helper nor the X server has.
+    free: Vec<Buffer>,
+    /// A picture is wanted as soon as a buffer is free.
+    is_owed: bool,
+    /// The first picture, which waits for the window.
+    waiting: Option<Showing>,
     shown: Option<Shown>,
     /// Until there is a window.
     alive: Option<KeepAlive>,
@@ -87,7 +96,13 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             buffers,
             name: words::name(&request.file),
             at: request.at,
-            size: None,
+            film: None,
+            room: None,
+            number: 0,
+            asked: None,
+            free: Buffer::ALL.to_vec(),
+            is_owed: false,
+            waiting: None,
             shown: None,
             alive: Some(program.keep_alive()),
             failed: Rc::clone(&failed),
@@ -127,24 +142,26 @@ fn forward(program: &Program<Message>, heard: Receiver<Event>) -> Result<(), UiE
     if listener.is_ok() && clock.is_ok() { Ok(()) } else { Err(UiError::Gone) }
 }
 
-/// As large as the film, or smaller in the same shape.
-fn fitted(film: capstan_talk::Size) -> Size {
-    let (width, height) = (film.width(), film.height());
-    let (most_wide, most_high) = LARGEST;
-    let side = |own: u32| i32::try_from(own.max(1)).unwrap_or(1);
-    if width <= most_wide && height <= most_high {
-        return Size::new(side(width), side(height));
-    }
-    let share = |own: u32, most: u32, over: u32| {
-        let all = u64::from(own).saturating_mul(u64::from(most));
-        u32::try_from(all.checked_div(u64::from(over)).unwrap_or(0)).unwrap_or(most)
+/// As large as there is room for, in the shape of the film.
+fn fitted(film: Size, room: Size) -> Size {
+    let scaled = |own: i32, over: i32, under: i32| {
+        let all = i64::from(own).saturating_mul(i64::from(over));
+        let rounded = all.saturating_add(i64::from(under / 2)).checked_div(i64::from(under));
+        i32::try_from(rounded.unwrap_or(1)).unwrap_or(i32::MAX).max(1)
     };
-    let high = share(height, most_wide, width);
-    if high <= most_high {
-        Size::new(side(most_wide), side(high))
+    let room = Size::new(room.w().max(1), room.h().max(1));
+    let high = scaled(film.h(), room.w(), film.w());
+    if high <= room.h() {
+        Size::new(room.w(), high)
     } else {
-        Size::new(side(share(width, most_high, height)), side(most_high))
+        Size::new(scaled(film.w(), room.h(), film.h()).min(room.w()), room.h())
     }
+}
+
+/// The size that the helper says, for the toolkit.
+fn ours(size: capstan_talk::Size) -> Size {
+    let pixels = |own: u32| i32::try_from(own).unwrap_or(1);
+    Size::new(pixels(size.width()), pixels(size.height()))
 }
 
 /// The same size for the helper.
@@ -157,15 +174,16 @@ impl Player {
     fn window(&mut self, program: &mut Program<Message>) -> Result<Option<&Shown>, UiError> {
         if self.shown.is_none() {
             let window = Window::new(format!("{} - Capstan", self.name));
-            let opened = program.open(window.size(self.size.unwrap_or(NO_FILM)), |ui| {
-                ui.set_margin(0);
-                let surface = Surface::new(&self.buffers).on_news(Message::Screen);
-                let surface = ui.add_expanding(ui.root(), surface)?;
-                let notice = ui.add(surface, Panel::raised())?;
-                let text = ui.add(notice, Label::new("").shortened(200))?;
-                ui.set_visible(notice, false)?;
-                Ok((surface, notice, text))
-            })?;
+            let opened =
+                program.open(window.size(self.film.unwrap_or(NO_FILM)).fitting(), |ui| {
+                    ui.set_margin(0);
+                    let surface = Surface::new(&self.buffers).on_news(Message::Screen);
+                    let surface = ui.add_expanding(ui.root(), surface)?;
+                    let notice = ui.add(surface, Panel::raised())?;
+                    let text = ui.add(notice, Label::new("").shortened(200))?;
+                    ui.set_visible(notice, false)?;
+                    Ok((surface, notice, text))
+                })?;
             self.alive = None;
             self.shown = opened.map(|(window, (surface, notice, text))| Shown {
                 window,
@@ -196,32 +214,85 @@ impl Player {
         self.say(program, Some(&what))
     }
 
+    /// Asks for the picture, as large as there is room for it.
+    fn want(&mut self) {
+        let Some(film) = self.film else { return };
+        // The helper does one wish after the other, so one it may still be at can share its buffer.
+        let Some(own) = self.asked.or_else(|| self.free.pop()) else {
+            self.is_owed = true;
+            return;
+        };
+        self.asked = Some(own);
+        self.is_owed = false;
+        let size = self.room.map_or(film, |room| fitted(film, room));
+        let (Some(buffer), Some(size)) = (buffer_of(own), theirs(size)) else { return };
+        self.number = self.number.saturating_add(1);
+        let (number, at) = (self.number, self.at);
+        self.keeper.want(Wish { number, at, which: Which::Exact, buffer, size });
+    }
+
+    /// Shows a picture, if it is as large as it should be by now. If not, another is asked for.
+    fn show(&mut self, program: &mut Program<Message>, picture: Showing) -> Result<(), UiError> {
+        let Some(own) = &self.shown else { return Ok(()) };
+        let (Some(room), Some(film)) = (self.room, self.film) else {
+            self.waiting = Some(picture);
+            return Ok(());
+        };
+        if picture.size != fitted(film, room) {
+            self.free.push(picture.buffer);
+            self.want();
+            return Ok(());
+        }
+        let Some(ui) = program.window(own.window) else { return Ok(()) };
+        ui.show_film(own.surface, picture)
+    }
+
     fn hear(&mut self, program: &mut Program<Message>, event: Event) -> Result<(), UiError> {
         match event {
             Event::Film { size, .. } => {
-                let own = fitted(size);
-                self.size = Some(own);
-                let (Some(size), [buffer, ..]) = (theirs(own), Buffer::ALL) else { return Ok(()) };
-                let Some(buffer) = buffer_of(buffer) else { return Ok(()) };
-                self.keeper.want(Wish {
-                    number: 1,
-                    at: self.at,
-                    which: Which::Exact,
-                    buffer,
-                    size,
-                });
+                self.film = Some(ours(size));
+                self.want();
                 Ok(())
             }
-            Event::Shown { buffer, size, .. } => {
-                let pixels = |own: u32| i32::try_from(own).unwrap_or(0);
-                let size = Size::new(pixels(size.width()), pixels(size.height()));
-                let buffer = Buffer::from_number(usize::from(buffer.number()));
+            Event::Shown { size, .. } => {
+                let Some(buffer) = self.asked.take() else { return Ok(()) };
                 self.say(program, None)?;
-                let (Some(own), Some(buffer)) = (&self.shown, buffer) else { return Ok(()) };
-                let Some(ui) = program.window(own.window) else { return Ok(()) };
-                ui.show_film(own.surface, Showing { buffer, size, not_before: None })
+                self.show(program, Showing { buffer, size: ours(size), not_before: None })
             }
-            Event::None { why, .. } | Event::Over(why) => self.fail(program, words::why(why)),
+            Event::None { why, .. } | Event::Over(why) => {
+                self.free.extend(self.asked.take());
+                self.fail(program, words::why(why))
+            }
+        }
+    }
+
+    fn hear_screen(
+        &mut self,
+        program: &mut Program<Message>,
+        news: FilmNews,
+    ) -> Result<(), UiError> {
+        match news {
+            FilmNews::Room(room) => {
+                self.room = Some(room);
+                if let Some(picture) = self.waiting.take() {
+                    return self.show(program, picture);
+                }
+                self.want();
+                Ok(())
+            }
+            FilmNews::Free(buffer) => {
+                self.free.push(buffer);
+                if self.is_owed {
+                    self.want();
+                }
+                Ok(())
+            }
+            FilmNews::Refused(buffer) => {
+                self.free.push(buffer);
+                let why = "the X server takes no pictures from memory, as on a remote display";
+                self.fail(program, why)
+            }
+            FilmNews::Shown { .. } => Ok(()),
         }
     }
 }
@@ -245,11 +316,8 @@ impl App for Player {
             Message::Late if self.shown.is_none() => {
                 self.say(program, Some("Looking for the picture"))
             }
-            Message::Screen(FilmNews::Refused(_)) => self.fail(
-                program,
-                "the X server takes no pictures from memory, as on a remote display",
-            ),
-            Message::Late | Message::Screen(FilmNews::Shown { .. } | FilmNews::Free(_)) => Ok(()),
+            Message::Screen(news) => self.hear_screen(program, news),
+            Message::Late => Ok(()),
         }
     }
 }
@@ -259,14 +327,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_large_film_is_fitted_in_its_shape() {
-        let own = |width, height| fitted(capstan_talk::Size::new(width, height).unwrap());
-        assert_eq!(own(64, 48), Size::new(64, 48));
-        assert_eq!(own(1280, 720), Size::new(1280, 720));
-        assert_eq!(own(3840, 2160), Size::new(1280, 720));
-        assert_eq!(own(4096, 1716), Size::new(1280, 536));
-        assert_eq!(own(1080, 1920), Size::new(405, 720));
-        assert_eq!(own(16384, 1), Size::new(1280, 1));
-        assert_eq!(own(1, 16384), Size::new(1, 720));
+    fn a_picture_fills_the_room_in_its_shape() {
+        for (film, room, wanted) in [
+            ((64, 48), (64, 48), (64, 48)),
+            ((1919, 1079), (1919, 1079), (1919, 1079)),
+            ((3840, 2160), (1280, 1000), (1280, 720)),
+            ((4096, 1716), (1280, 720), (1280, 536)),
+            ((1080, 1920), (1280, 720), (405, 720)),
+            ((64, 48), (640, 1000), (640, 480)),
+            ((16384, 1), (100, 100), (100, 1)),
+            ((1, 16384), (100, 100), (1, 100)),
+            ((64, 48), (0, 0), (1, 1)),
+        ] {
+            let size = |own: (i32, i32)| Size::new(own.0, own.1);
+            assert_eq!(fitted(size(film), size(room)), size(wanted), "{film:?} in {room:?}");
+        }
     }
 }

@@ -1,7 +1,7 @@
 # Plan
 
-Status: draft 18, 2026-12-26. One exact picture of an AV1 film in IVF is shown in a window. Numbers marked *target* are
-proposals until M0 has measured what is possible.
+Status: draft 19, 2026-12-26. One exact picture of an AV1 film in MP4 is shown in a window. Numbers
+marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
 
@@ -85,10 +85,10 @@ capstan (player)                               capstan-helper (one per open file
     it.
 - **Reads, not mappings:** a file cut short while mapped kills the process that reads it.
 - **Frame buffers** are memory files that can never shrink, and the helper could not shorten one
-  either, so it cannot pull the memory from under the X server. The helper writes pixels at their final size;
-  the player passes only a buffer's number to the server. So a frame costs the interface almost
-  nothing, whatever its size (Eliminate for goal 4). There are several, filled ahead of the time
-  they are shown at, and one is used again only when the server says that it has read it.
+  either, so it cannot pull the memory from under the X server. The helper writes pixels at their
+  final size; the player passes only a buffer's number to the server. So a frame costs the interface
+  almost nothing, whatever its size (Eliminate for goal 4). There are several, filled ahead of the
+  time they are shown at, and one is used again only when the server says that it has read it.
 - **Messages** (`crates/talk`) all have the same length, so none can lie about its own (Eliminate),
   and are parsed whole or refused (BD-1). The player
   believes nothing the helper says: buffer numbers, sizes, times and text are all checked.
@@ -260,11 +260,12 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   4. *Sound:* done 2026-12-26 but for the camera ([trials](trials.md)). The existing Rust client
      will do. The clock follows a line through many readings, as single ones are up to 22 ms off.
 - **M1, one frame.** `capstan FILE --at TIME` shows the exact frame of an AV1 film in MP4, through
-  the helper. Done 2026-12-26: all of that on films in IVF. Still to come: MP4, as
-  paranoid-codecs brings it; windows that fit the screen and pictures that follow their size, for
-  which paranoid-ui has been asked. The startup benchmark, with Cartouche's probe, which can time any program that shows
-  a still picture. The helper can be killed at any moment: stand-ins that abort, hang, answer
-  nonsense and die in the middle of a frame are among its first tests.
+  the helper. Done 2026-12-26. Turned pictures, pixels that are not square and films that were cut
+  are shown as they are meant; a crop that the file names is not yet. The window fits the screen,
+  and the picture follows its size. Still to come: startup measured on a machine at rest. The
+  startup benchmark, with Cartouche's probe, which can time any program that shows a still picture.
+  The helper can be killed at any moment: stand-ins that abort, hang, answer nonsense and die in the
+  middle of a frame are among its first tests.
 - **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test: a
   recorded drag is replayed, and what reached the screen is judged.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek.

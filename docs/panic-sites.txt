@@ -25,10 +25,13 @@
 # capstan-paint: the same, in the helper too. Sizes of blocks and rows are never 0 where the standard
 #   library divides by them, and the count of bands stays below that of rows.
 capstan bin=capstan: <capstan::player::Player>::fail -> alloc::raw_vec::handle_error (through alloc::fmt::format)
-capstan bin=capstan: <capstan::player::Player>::hear -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::show_film)
+capstan bin=capstan: <capstan::player::Player>::hear -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+capstan bin=capstan: <capstan::player::Player>::hear_screen -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 capstan bin=capstan: <capstan::player::Player>::say -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::say -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
 capstan bin=capstan: <capstan::player::Player>::say -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::set_text)
+capstan bin=capstan: <capstan::player::Player>::show -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+capstan bin=capstan: <capstan::player::Player>::show -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::show_film)
 capstan bin=capstan: <capstan::player::Player>::window -> <alloc::vec::Vec<_, _>>::remove::assert_failed (through <paranoid_ui::program::Program>::open)
 capstan bin=capstan: <capstan::player::Player>::window -> alloc::alloc::handle_alloc_error (through <paranoid_ui::program::Program>::open)
 capstan bin=capstan: <capstan::player::Player>::window -> alloc::raw_vec::handle_error (through <paranoid_ui::program::Program>::open)
@@ -135,6 +138,7 @@ capstan bin=capstan: capstan::player::play::{closure#3} -> core::result::unwrap_
 capstan bin=capstan: capstan::player::play::{closure#3} -> llvm.trap (through <std::sync::mpsc::Sender>::send)
 capstan bin=capstan: capstan::player::play::{closure#3} -> std::process::abort (through <std::sync::mpsc::Sender>::send)
 capstan bin=capstan: capstan::player::play::{closure#4} -> alloc::raw_vec::handle_error (through alloc::fmt::format)
+capstan bin=capstan: capstan::player::play::{closure#5} -> alloc::raw_vec::handle_error (through <[paranoid_ui_x11::film::Buffer]>::to_vec)
 capstan bin=capstan: capstan::player::play::{closure#5} -> llvm.trap (through <alloc::rc::Rc as core::clone::Clone>::clone)
 capstan bin=capstan: capstan::player::play::{closure#5} -> llvm.trap (through <paranoid_ui::program::Program>::keep_alive)
 capstan bin=capstan: capstan::player::play::{closure#6} -> core::result::unwrap_failed (through <paranoid_ui::app::RunError as alloc::string::ToString>::to_string)

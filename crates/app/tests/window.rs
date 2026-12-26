@@ -12,7 +12,9 @@ mod window {
     use std::time::{Duration, Instant};
 
     use x11rb::connection::Connection as _;
-    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, ImageFormat, MapState};
+    use x11rb::protocol::xproto::{
+        AtomEnum, ConfigureWindowAux, ConnectionExt as _, ImageFormat, MapState,
+    };
     use x11rb::rust_connection::RustConnection;
 
     /// Far longer than anything here takes, on a loaded machine too.
@@ -151,6 +153,47 @@ mod window {
         screen.see(window, (right, 12), [0, 255, 0]);
         screen.see(window, (left, 36), [255, 0, 0]);
         screen.see(window, (right, 36), [255, 255, 255]);
+    }
+
+    /// Red and green over blue and white, over all of a window.
+    fn see_quarters(screen: &Screen, window: u32, (width, height): (u16, u16)) {
+        let place = |own: u16, quarters: u16| (own / 4).saturating_mul(quarters);
+        let (left, right) = (place(width, 1), place(width, 3));
+        let (top, bottom) = (place(height, 1), place(height, 3));
+        screen.see(window, (left, top), [0, 0, 255]);
+        screen.see(window, (right, top), [0, 255, 0]);
+        screen.see(window, (left, bottom), [255, 0, 0]);
+        screen.see(window, (right, bottom), [255, 255, 255]);
+        // Just within the edges, so that it is the whole picture and not a part.
+        screen.see(window, (3, 3), [0, 0, 255]);
+        let last = |own: u16| own.saturating_sub(4);
+        screen.see(window, (last(width), last(height)), [255, 255, 255]);
+    }
+
+    /// 1600 by 1200 on a screen of half that.
+    #[test]
+    fn a_film_larger_than_the_screen_opens_in_a_window_that_fits() {
+        let film = include_str!("../../helper/films/quarters-large.mp4.hex");
+        let screen = Screen::new("large.mp4", &bytes(film), &[]);
+        let (window, _) = screen.window();
+        let (width, height) = screen.size(window);
+        assert!(width <= 800 && height <= 600 && width > 400, "{width} by {height}");
+        assert!((width / 4 * 3).abs_diff(height) <= 3, "{width} by {height}");
+        see_quarters(&screen, window, (width, height));
+    }
+
+    #[test]
+    fn the_picture_follows_the_window() {
+        let screen = Screen::new("follows.ivf", &bytes(QUARTERS), &[]);
+        let (window, _) = screen.window();
+        // More often than there are buffers.
+        for (width, height) in
+            [(400, 300), (120, 90), (600, 450), (200, 150), (240, 180), (560, 420)]
+        {
+            let size = ConfigureWindowAux::new().width(u32::from(width)).height(u32::from(height));
+            screen.x.configure_window(window, &size).unwrap().check().unwrap();
+            see_quarters(&screen, window, (width, height));
+        }
     }
 
     /// The window says it, and so does standard error, and the program waits to be closed.

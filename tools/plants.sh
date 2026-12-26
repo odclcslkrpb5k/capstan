@@ -12,6 +12,7 @@ filter=crates/confine/src/filter.rs
 
 player=crates/app/src/player.rs
 words=crates/app/src/words.rs
+paint_turn=crates/paint/src/turn.rs
 helper_main=crates/helper/src/main.rs
 film=crates/helper/src/film.rs
 paint_colour=crates/paint/src/colour.rs
@@ -65,14 +66,18 @@ plant_helper_left_running() { sed -i 's/drop(child.kill());/drop(child.try_wait(
 plant_picture_before() { sed -i 's/let nanos = over.div_ceil(\(.*\));$/let nanos = over.checked_div(\1).unwrap_or(0);/' "$film"; }
 plant_stretch_kept_too_long() { sed -i 's/self.stretch.take().filter(|own| own.first <= wanted)/self.stretch.take()/' "$film"; }
 plant_near_says_wanted() { sed -i 's/^                let sample = self.sample(number).ok_or(/                let sample = self.sample(number.max(wanted)).ok_or(/' "$film"; }
-plant_any_codec() { sed -i 's/return Err(Reason::Unsupported);/drop(own.clone());/' "$film"; }
+plant_any_codec() { sed -i 's/own.codec.eq_ignore_ascii_case(b"AV01"))/own.codec.is_ascii())/' "$film"; }
 plant_wide_colours_as_narrow() { sed -i 's/9 | 10 => (2627, 593)/9 | 10 => (2125, 722)/' "$paint_colour"; }
 plant_darker_wraps() { sed -i 's/own.wrapping_shr(POINT).clamp(0, 255)/own.wrapping_shr(POINT) \& 255/' "$paint_colour"; }
 plant_colours_shifted() { sed -i 's/Some(true) => middle.saturating_sub(whole \/ 2) \/ 2,/Some(true) => (middle \/ 2).saturating_sub(whole \/ 2).max(0),/' "$paint_scale"; }
 plant_lines_flicker() { sed -i 's/from.checked_div(to).and_then(NonZeroUsize::new)/from.checked_div(to).and(NonZeroUsize::new(1))/' "$paint_scale"; }
 plant_panic_not_contained() { sed -i 's/panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Reason::Damaged))/panic::catch_unwind(AssertUnwindSafe(|| ())).map_or(Err(Reason::Damaged), |()| work())/' "$helper_main"; }
 plant_offset_forgotten() { sed -i 's/^            at: request.at,$/            at: Offset::from_nanos(request.at.nanos().min(1)),/' "$player"; }
-plant_window_of_any_size() { sed -i 's/return Size::new(side(width), side(height));/return Size::new(side(height), side(height));/' "$player"; }
+plant_window_of_any_size() { sed -i 's/^                self.film = Some(ours(size));/                self.film = Some(ours(size)).filter(|own| own.w() < 0);/' "$player"; }
+plant_room_ignored() { sed -i 's/^        let size = self.room.map_or(film, |room| fitted(film, room));/        let size = self.room.map_or(film, |_| film);/' "$player"; }
 plant_failure_unsaid() { sed -i 's/^        drop(writeln!(io::stderr(), "capstan: {what}"));$/        drop(writeln!(io::sink(), "capstan: {what}"));/' "$player"; }
 plant_name_in_disguise() { sed -i 's/shown.extend(sign.escape_debug());/shown.extend(sign.to_lowercase());/' "$words"; }
 plant_gpu_ignored() { sed -i 's/Ok(args::Request { decode: args::Decode::Gpu, .. }) => {/Ok(args::Request { decode: args::Decode::Gpu, at, .. }) if at.nanos() > 0 => {/' "$main"; }
+plant_hidden_picture_shown() { sed -i 's/let is_seen = |own: Sample| own.shown >= self.shown.0;/let is_seen = |own: Sample| own.shown < i64::MAX;/' "$film"; }
+plant_turned_the_other_way() { sed -i 's/match self.quarters \& 3 {/match 4_u8.wrapping_sub(self.quarters) \& 3 {/' "$paint_turn"; }
+plant_pixels_taken_for_square() { sed -i 's/saturating_mul(u64::from(pixel.0));/saturating_mul(u64::from(pixel.1));/' "$film"; }

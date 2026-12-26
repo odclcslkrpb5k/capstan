@@ -7,6 +7,7 @@
 
 mod colour;
 mod scale;
+mod turn;
 
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -14,6 +15,8 @@ use std::thread;
 
 use colour::Mix;
 use scale::{Tap, taps};
+
+pub use turn::Turn;
 
 /// Bytes of a pixel that is painted: blue, green, red, and one that is 0.
 pub const PIXEL: usize = 4;

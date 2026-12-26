@@ -236,3 +236,94 @@ fn a_damaged_film_shows_what_is_left() {
     player.want(2, begins(47), Which::Exact, (64, 48));
     assert_eq!(number_of(&player.picture(2, (64, 48)).0), 47);
 }
+
+/// The same pictures in MP4: the index last, first, and in parts; and after a track of sound.
+#[test]
+fn films_in_mp4_are_as_exact() {
+    let folder = Folder::new("mp4");
+    for (name, film) in [
+        ("last", include_str!("../films/greys.mp4.hex")),
+        ("first", include_str!("../films/greys-first.mp4.hex")),
+        ("parts", include_str!("../films/greys-parts.mp4.hex")),
+        ("sound", include_str!("../films/greys-sound.mp4.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(64, 48).unwrap());
+        let mut number = 0;
+        for picture in [0, 1, 19, 20, 45, 21, 3, 58] {
+            for at in [begins(picture), begins(picture + 1) - 1] {
+                number += 1;
+                player.want(number, at, Which::Exact, (64, 48));
+                let (pixels, from, until) = player.picture(number, (64, 48));
+                assert_eq!(number_of(&pixels), picture, "{name} at {at}");
+                assert_eq!((from, until), (begins(picture), begins(picture + 1)), "{name}");
+            }
+        }
+    }
+}
+
+/// A film that was cut out of another begins at its picture 25. Those from 20 on are in it to decode
+/// that one, and must never be seen.
+#[test]
+fn what_is_only_there_to_decode_others_is_not_shown() {
+    let folder = Folder::new("cut");
+    let film = include_str!("../films/greys-cut.mp4.hex");
+    let player = Player::new(&folder.film("cut", &bytes(film)));
+    assert!(matches!(player.hear(), Event::Film { .. }));
+    let mut number = 0;
+    // The far one near by comes first, while nothing is decoded that would make another quick.
+    for which in [Which::Near, Which::Exact] {
+        for wanted in [9, 1, 0] {
+            number += 1;
+            player.want(number, begins(wanted), which, (64, 48));
+            let (pixels, from, _) = player.picture(number, (64, 48));
+            let own = number_of(&pixels);
+            assert!(own >= 25, "{own}");
+            assert_eq!(from, begins(own - 25));
+            assert!(which == Which::Near || own == wanted + 25, "{own} for {wanted}");
+        }
+    }
+}
+
+/// Four quarters, turned by one to the left: green and white over red and blue.
+#[test]
+fn pictures_are_upright_and_their_pixels_square() {
+    let folder = Folder::new("upright");
+    let film = include_str!("../films/quarters-turned.mp4.hex");
+    let player = Player::new(&folder.film("turned", &bytes(film)));
+    let Event::Film { size, .. } = player.hear() else { panic!("no film") };
+    assert_eq!(size, Size::new(48, 64).unwrap());
+    player.want(1, 0, Which::Exact, (48, 64));
+    let (pixels, ..) = player.picture(1, (48, 64));
+    for (x, y, wanted) in [
+        (12, 16, [0, 255, 0]),
+        (36, 16, [255, 255, 255]),
+        (12, 48, [0, 0, 255]),
+        (36, 48, [255, 0, 0]),
+    ] {
+        let at = (y * 48 + x) * 4;
+        let own = &pixels[at..at + 3];
+        assert!(own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 12), "{own:?} at {x}, {y}");
+    }
+    // Its pixels are twice as wide as high.
+    let film = include_str!("../films/quarters-wide.mp4.hex");
+    let player = Player::new(&folder.film("wide", &bytes(film)));
+    let Event::Film { size, .. } = player.hear() else { panic!("no film") };
+    assert_eq!(size, Size::new(128, 48).unwrap());
+}
+
+/// The index comes first, and says more than there is.
+#[test]
+fn an_mp4_that_is_cut_off_plays_as_far_as_it_goes() {
+    let folder = Folder::new("short");
+    let film = bytes(include_str!("../films/greys-first.mp4.hex"));
+    let player = Player::new(&folder.film("short", &film[..film.len() - 700]));
+    assert!(matches!(player.hear(), Event::Film { .. }));
+    player.want(1, begins(3), Which::Exact, (64, 48));
+    assert_eq!(number_of(&player.picture(1, (64, 48)).0), 3);
+    player.want(2, begins(59), Which::Exact, (64, 48));
+    assert!(matches!(player.hear(), Event::None { number: 2, why: Why::Said(_) }));
+    player.want(3, begins(4), Which::Exact, (64, 48));
+    assert_eq!(number_of(&player.picture(3, (64, 48)).0), 4);
+}

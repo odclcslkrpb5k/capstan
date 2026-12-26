@@ -19,11 +19,11 @@ use std::process::ExitCode;
 use std::{env, panic, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
-use capstan_paint::{PIXEL, Place, Plane, paint};
+use capstan_paint::{PIXEL, Place, Plane, Turn, paint};
 use capstan_talk::{Answer, LONGEST_SIDE, Reason, Wish, take_over};
 use paranoid_av1::Picture;
 
-use film::{Film, Found};
+use film::{Film, Found, Look};
 use wishes::Wishes;
 
 /// Address space: for the frames of [`film::PIXELS`], what is made of them, and each thread's stack.
@@ -81,7 +81,7 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
     thread::scope(|scope| {
         // It ends with the socket, and the scope waits for it.
         thread::Builder::new().spawn_scoped(scope, || wishes.listen(&talk))?;
-        let mut canvas = Vec::new();
+        let mut canvas = [Vec::new(), Vec::new()];
         while let Some(wish) = wishes.next() {
             let busy = |left| {
                 let answer = Answer::Busy { number: wish.number, left };
@@ -90,7 +90,8 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
             };
             let made = contained(|| {
                 let found = playing.picture(&wish, wishes.stop(), &busy)?;
-                Ok(found.map(|found| show(&wish, &found, &buffers, &mut canvas, threads)))
+                let look = playing.look();
+                Ok(found.map(|found| show(&wish, &found, look, &buffers, &mut canvas, threads)))
             });
             let answer = match made {
                 Ok(Some(answer)) => answer,
@@ -114,30 +115,41 @@ fn contained<T>(work: impl FnOnce() -> Result<T, Reason>) -> Result<T, Reason> {
 fn show(
     wish: &Wish,
     found: &Found,
+    look: Look,
     buffers: &[File; 4],
-    canvas: &mut Vec<u8>,
+    canvas: &mut [Vec<u8>; 2],
     threads: NonZeroUsize,
 ) -> Answer {
     let (number, buffer, size) = (wish.number, wish.buffer, wish.size);
-    match put(wish, &found.picture, buffers, canvas, threads) {
+    match put(wish, &found.picture, look, buffers, canvas, threads) {
         Ok(()) => Answer::Shown { number, buffer, size, from: found.from, until: found.until },
         Err(reason) => Answer::Failed { number, reason },
     }
 }
 
+/// Makes a canvas of so many bytes.
+fn room(canvas: &mut Vec<u8>, length: usize) -> Result<(), Reason> {
+    canvas.clear();
+    canvas.try_reserve_exact(length).map_err(|_error| Reason::TooMuch)?;
+    canvas.resize(length, 0);
+    Ok(())
+}
+
 fn put(
     wish: &Wish,
     picture: &Picture,
+    look: Look,
     buffers: &[File; 4],
-    canvas: &mut Vec<u8>,
+    canvas: &mut [Vec<u8>; 2],
     threads: NonZeroUsize,
 ) -> Result<(), Reason> {
     let pixels = |own: u32| usize::try_from(own).unwrap_or(0);
     let size = (pixels(wish.size.width()), pixels(wish.size.height()));
     let length = size.0.saturating_mul(size.1).saturating_mul(PIXEL);
-    canvas.clear();
-    canvas.try_reserve_exact(length).map_err(|_error| Reason::TooMuch)?;
-    canvas.resize(length, 0);
+    let [canvas, turned] = canvas;
+    room(canvas, length)?;
+    // It is painted as it lies in the film, and turned after.
+    let lying = if look.turn.is_sideways() { (size.1, size.0) } else { size };
     let plane = |own: &'_ paranoid_av1::Layer| (own.width, own.height);
     let layer = |own| {
         let (width, height) = plane(own);
@@ -154,16 +166,23 @@ fn put(
         colours,
         halved: format.halved,
         depth: format.depth,
-        matrix: format.matrix,
+        matrix: look.matrix(format.matrix),
         full: format.full,
         place: if format.place == 2 { Place::Corner } else { Place::Left },
     };
-    paint(&own, size, canvas, threads).map_err(|error| match error {
+    paint(&own, lying, canvas, threads).map_err(|error| match error {
         capstan_paint::Error::Memory => Reason::TooMuch,
         capstan_paint::Error::Picture | capstan_paint::Error::Room => Reason::Damaged,
     })?;
     let buffer = buffers.get(usize::from(wish.buffer.number())).ok_or(Reason::Damaged)?;
-    buffer.write_all_at(canvas, 0).map_err(|_error| Reason::TooMuch)
+    let done = if look.turn == Turn::default() {
+        canvas
+    } else {
+        room(turned, length)?;
+        look.turn.turn(canvas, lying, turned);
+        turned
+    };
+    buffer.write_all_at(done, 0).map_err(|_error| Reason::TooMuch)
 }
 
 #[cfg(test)]

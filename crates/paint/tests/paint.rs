@@ -9,7 +9,7 @@
 
 use std::num::NonZeroUsize;
 
-use capstan_paint::{Error, PIXEL, Picture, Place, Plane, paint};
+use capstan_paint::{Error, PIXEL, Picture, Place, Plane, Turn, paint};
 use proptest::prelude::*;
 
 const ONE: NonZeroUsize = NonZeroUsize::MIN;
@@ -216,6 +216,25 @@ fn what_does_not_fit_is_refused() {
         Picture { depth: 13, ..good },
     ] {
         assert_eq!(on(picture, (2, 2)), Err(Error::Picture), "{picture:?}");
+    }
+}
+
+/// A picture of three by two pixels: 1 2 3 over 4 5 6.
+#[test]
+fn a_picture_is_turned_clockwise() {
+    let from: Vec<u8> = (1..=6).flat_map(|own| [own; PIXEL]).collect();
+    for (quarters, is_mirrored, wanted) in [
+        (0, false, [1, 2, 3, 4, 5, 6]),
+        (1, false, [4, 1, 5, 2, 6, 3]),
+        (2, false, [6, 5, 4, 3, 2, 1]),
+        (3, false, [3, 6, 2, 5, 1, 4]),
+        (0, true, [3, 2, 1, 6, 5, 4]),
+        (1, true, [6, 3, 5, 2, 4, 1]),
+    ] {
+        let mut to = vec![0; from.len()];
+        Turn { quarters, is_mirrored }.turn(&from, (3, 2), &mut to);
+        let own: Vec<u8> = to.chunks(PIXEL).map(|own| own[0]).collect();
+        assert_eq!(own, wanted, "{quarters}, {is_mirrored}");
     }
 }
 

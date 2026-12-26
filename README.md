@@ -15,7 +15,7 @@ In priority order, it aims for:
    beginning or at any offset.
 4. **An interface that always answers,** whatever the file, the disk or the decoder is doing.
 
-**Status: begun.** It shows one exact picture of an AV1 film in an IVF file, and does not play yet:
+**Status: begun.** It shows one exact picture of an AV1 film in MP4, and does not play yet:
 `capstan [--at TIME] FILE`. [The plan](docs/plan.md) has the design, the milestones, and what is
 still open.
 
