@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 1, 2026-12-26. Nothing is built. Numbers marked *target* are proposals until M0 has
+Status: draft 2, 2026-12-26. Nothing is built. Numbers marked *target* are proposals until M0 has
 measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -94,7 +94,14 @@ capstan (player)                               capstan-helper (one per open file
 - **At rest:** the exact frame, always. The time shown is that of the picture on screen.
 - **Decoding exactly what a frame needs** is paranoid-codecs' part: its films know from headers
   which frames each frame is made of, decode only those, keep what fits, and can be stopped.
-  Stepping back, resuming and seeking are then one operation.
+  Stepping back, resuming and seeking are then one operation. It saves little on a long way from
+  a keyframe: in the one film measured there, about 9 % of the decoding, as encoders name nearly
+  every earlier frame. So a drag mostly shows keyframes and held frames.
+- **What a frame would cost is asked before it is chosen,** from headers alone: held or not, and
+  how many frames and pixels are still to be decoded. This is to be added to paranoid-codecs.
+- **The index and the film's data are read by stretches,** each from a place where decoding can
+  begin. Stretches share one memory budget, and one is dropped as the position moves on. A 1080p
+  frame held takes about 6 MB.
 - **Idle time goes to what comes next:** frames around the position, then keyframes near it.
 
 ## 5. Starting
@@ -131,7 +138,7 @@ Wanted from paranoid-ui, to be agreed with its session before either side builds
 
 | Risk | What we do |
 |---|---|
-| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. Threads across frames. A second build of the helper for newer processors, chosen when it is started, which needs no `unsafe`. If too slow still: drop frames evenly, keep the sound, and say so |
+| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. A first rough figure from paranoid-codecs, on a busy machine: 30 pictures of 720p AV1 in 0.55 s of one thread. Threads across frames. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. If too slow still: drop frames evenly, keep the sound, and say so |
 | **Formats take long to build.** Most people's files are H.264 with AAC, which do not exist yet | The player is built on AV1, which does. The order in section 8 is agreed |
 | **Presenting through a compositor** may give no exact times | Measured in M0 on the real desktop before pacing is designed |
 | **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche. What is distributed is the owner's decision |
@@ -155,8 +162,9 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   replayed, and what reached the screen is judged.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
-  there: MPEG-1 and MPEG-2, H.264, HEVC, Matroska and WebM with VP9 and VP8, MPEG-4 part 2 and AVI.
-  Sound beside them: AAC, MP3 and MP2, AC-3, Opus.
+  there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC; HEVC; Matroska and WebM with
+  VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus come after AAC. So M3 is built with
+  uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen, choosing tracks, subtitles, installing, releases.
 
 M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at all.
