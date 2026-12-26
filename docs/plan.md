@@ -76,9 +76,9 @@ capstan (player)                               capstan-helper (one per open file
 - **Messages** have a fixed largest size and are parsed whole or refused (BD-1). The player
   believes nothing the helper says: buffer numbers, sizes, times and text are all checked.
 - **The watchdog.** The helper reports progress. If it dies, stops reporting or talks nonsense, it
-  is killed and a new one starts at the same place. A helper gone bad can spoil the picture in the
-  surface, and nothing else. If it fails there again, the player skips on,
-  and after a few failures it says that the file cannot be played. The last picture stays.
+  is killed and a new one starts at the same place. If it fails there again, the player skips on,
+  and after a few failures it says that the file cannot be played. The last picture stays. A helper
+  gone bad can spoil the picture in the surface, and nothing else.
 - **There is no decoding without the helper.** The player has no decoder to fall back on, so a
   helper that does not start is an error on the screen and in the gate, never a silent loss of
   confinement (Eliminate).
@@ -119,8 +119,8 @@ capstan (player)                               capstan-helper (one per open file
 
 What is not needed for the first frame waits until after it: sound and the rest of the index. Fonts
 come before it, as the toolkit loads them first: 7.5 ms from exec to the first text on a virtual
-display, some 20 ms more on the very first start. That is left alone unless it proves to matter. The command is `capstan FILE --at 1:23:45.678`. An offset
-beyond the end gives the last frame.
+display, some 20 ms more on the very first start. That is left alone unless it proves to matter.
+The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives the last frame.
 
 ## 6. Showing and hearing
 
