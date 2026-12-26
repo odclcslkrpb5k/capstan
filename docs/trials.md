@@ -161,3 +161,29 @@ the system's cache. Milliseconds, 8 times each, at places spread over the film: 
 | Seek to a picture near by | 32.6, 44.1 | 67.3, 92.5 |
 
 `crates/helper/examples/measure.rs` measures it.
+
+## A drag, with one stretch held and with several (2026-12-26)
+
+**Question:** does holding several stretches, and offering held frames as near ones, bring the picture
+closer to the pointer?
+
+**Answer: yes, from some 430 ms of film away to 40 to 80 ms, with twice as many different pictures.
+Each takes longer, and at 1080p too many take longer than a screen's refresh.** The same desktop, load 4.6
+to 6.4 from other work, so times are upper bounds. A drag of 8 seconds, there and back every 4, each
+picture asked for as the one before comes; without a window. The helper at `dae455d` (one stretch)
+and at `8412456` (several), one run each. The films last about ten seconds, so the
+second drag, over ten seconds in the middle, is nearly the first again and shows how much runs differ.
+Milliseconds: median, 95th percentile.
+
+| | 720p, one | 720p, several | 1080p, one | 1080p, several |
+|---|---|---|---|---|
+| Picture to picture | 7.1, 19.8 | 11.6, 37.0 | 15.6, 41.2 | 19.9, 61.6 |
+| Again | 7.0, 17.1 | 6.6, 19.3 | 16.1, 48.2 | 25.0, 68.7 |
+| Film between picture and pointer | 445, 916 | 68, 578 | 429, 905 | 80, 596 |
+| Again | 436, 914 | 40, 561 | 426, 902 | 67, 601 |
+| Different pictures | 29 | 60 | 29 | 53 |
+
+**Still open:** the pace. A frame that is decoded should come within a refresh, so where the time goes
+(decoding, choosing or painting) is to be measured next.
+
+`crates/helper/examples/measure.rs` measures it.

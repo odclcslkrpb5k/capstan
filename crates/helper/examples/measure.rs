@@ -1,9 +1,12 @@
 //! Times the helper as the player would use it: `measure HELPER FILM WIDTH HEIGHT ROUNDS`. For each
 //! round, how long from starting a helper to its first picture, at the beginning and at an offset;
-//! then exact and near seeks to places spread over the film. Milliseconds: median, 95th percentile, most.
+//! then exact and near seeks to places spread over the film. Then drags back and forth, over the whole
+//! film and over ten seconds in its middle: how long from picture to picture, and how far each is from
+//! where the pointer was. Milliseconds: median, 95th percentile, most.
 
 #![expect(clippy::print_stdout, reason = "an example that prints")]
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
@@ -14,6 +17,10 @@ use capstan_keeper::{Event, Keeper, Setup};
 use capstan_talk::{Buffer, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
+
+/// How long a drag lasts, and how long it takes to go there and back.
+const DRAG: Duration = Duration::from_secs(8);
+const PERIOD: Duration = Duration::from_secs(4);
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
@@ -37,8 +44,8 @@ impl Player {
         Ok(Self { keeper, heard, size })
     }
 
-    /// Waits for a picture; how long the film is, if that is said first.
-    fn picture(&self, number: u64, at: u64, which: Which) -> Outcome<Option<u64>> {
+    /// Waits for a picture: when it begins, and how long the film is, if that is said first.
+    fn picture(&self, number: u64, at: u64, which: Which) -> Outcome<(u64, Option<u64>)> {
         let buffer = Buffer::new(0).ok_or("no buffer")?;
         self.keeper.want(Wish {
             number,
@@ -51,7 +58,7 @@ impl Player {
         loop {
             match self.heard.recv_timeout(Duration::from_secs(60))? {
                 Event::Film { length: own, .. } => length = Some(own.nanos()),
-                Event::Shown { .. } => return Ok(length),
+                Event::Shown { from, .. } => return Ok((from.nanos(), length)),
                 other @ (Event::None { .. } | Event::Over(_)) => {
                     return Err(format!("{other:?}").into());
                 }
@@ -70,6 +77,31 @@ fn report(what: &str, mut times: Vec<Duration>) {
     println!("{what}: {count} times, {:.1} median, {:.1} p95, {:.1} most", at(50), at(95), at(100));
 }
 
+/// Drags between two times, each picture asked for where the pointer is as the one before comes.
+fn drag(what: &str, player: &Player, (low, high): (u64, u64)) -> Outcome<()> {
+    let (mut times, mut far, mut seen) = (Vec::new(), Vec::new(), BTreeSet::new());
+    player.picture(1, low, Which::Exact)?;
+    let start = Instant::now();
+    let mut number = 1_u64;
+    while start.elapsed() < DRAG {
+        let began = Instant::now();
+        let way = start.elapsed().as_secs_f64() / PERIOD.as_secs_f64();
+        // From 0 to 1 and back.
+        let place = 1.0 - (way.fract() * 2.0 - 1.0).abs();
+        let on = Duration::from_nanos(high.saturating_sub(low)).mul_f64(place);
+        let at = low.saturating_add(u64::try_from(on.as_nanos())?);
+        number = number.saturating_add(1);
+        let (from, _) = player.picture(number, at, Which::Near)?;
+        times.push(began.elapsed());
+        far.push(Duration::from_nanos(at.abs_diff(from)));
+        seen.insert(from);
+    }
+    report(&format!("{what}, picture to picture"), times);
+    report(&format!("{what}, away from the pointer"), far);
+    println!("{what}: {} different pictures", seen.len());
+    Ok(())
+}
+
 fn main() -> Outcome<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [program, film, width, height, rounds] = args.as_slice() else {
@@ -78,7 +110,7 @@ fn main() -> Outcome<()> {
     let (program, film) = (PathBuf::from(program), PathBuf::from(film));
     let size = Size::new(width.parse()?, height.parse()?).ok_or("no such size")?;
     let rounds: u64 = rounds.parse()?;
-    let length = Player::start(&program, &film, size)?.picture(1, 0, Which::Exact)?.unwrap_or(0);
+    let length = Player::start(&program, &film, size)?.picture(1, 0, Which::Exact)?.1.unwrap_or(0);
     // Spread evenly, but not in order: steps of 0.618 of the film.
     let place = |round: u64| {
         let step = u128::from(round).wrapping_mul(618).wrapping_rem(1000);
@@ -104,6 +136,18 @@ fn main() -> Outcome<()> {
             times.push(began.elapsed());
         }
         report(what, times);
+    }
+    let half = length / 2;
+    let near = Duration::from_secs(5).as_nanos().try_into()?;
+    let ways = [
+        ("drag over all", (0, length)),
+        (
+            "drag over ten seconds",
+            (half.saturating_sub(near), half.saturating_add(near).min(length)),
+        ),
+    ];
+    for (what, way) in ways {
+        drag(what, &Player::start(&program, &film, size)?, way)?;
     }
     Ok(())
 }

@@ -139,6 +139,8 @@ capstan (player)                               capstan-helper (one per open file
   held under one budget: the one in use has 200 million pixels of frames, all others together 50
   million more (24 frames of 1080p, some 150 MB), and all samples 512 MiB. What was used longest ago
   goes first. So a drag back over the same places finds them decoded.
+  [Measured](trials.md): the picture of a drag is some 40 to 80 ms of film from the pointer, instead of
+  430, but the slowest twentieth takes up to 69 ms to come. That is too slow yet.
 - **Measured** ([trials](trials.md)): a picture near by takes 33 ms at 720p and 67 ms at 1080p,
   the exact one 0.8 and 2.4 s in films whose keyframes are far apart. So while dragging, and at an
   offset, something near has to come first.
