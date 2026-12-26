@@ -25,7 +25,7 @@ libc = "=0.2.192"
 paranoid-av1 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "2fd378051ed6edad3ca329284e5bcefd16c19d13", features = ["threads"] }
 paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "2fd378051ed6edad3ca329284e5bcefd16c19d13" }
 # Windows.
-paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "ace966bd326c8e92b32de4dcbb30881db4a8bb05" }
+paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "fde25dd3b440d68ff3b2aa8bf1bb4d98e3fc5b54" }
 # System calls as safe functions.
 rustix = { version = "=1.1.6", features = ["event", "fs", "mm", "net", "process"] }
 # Builds the filter of system calls and turns it on.

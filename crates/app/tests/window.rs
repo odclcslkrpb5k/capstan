@@ -280,6 +280,18 @@ mod window {
         }
     }
 
+    /// The pointer is on another part of the screen all the time, as on a second monitor.
+    #[test]
+    fn the_controls_go_though_the_pointer_is_elsewhere() {
+        let screen = Screen::new("rest.ivf", &bytes(GREYS), &[]);
+        let (window, _) = screen.window();
+        let (_, height) = screen.size(window);
+        let is_there =
+            || screen.pixel(window, 3, height - 21) != screen.pixel(window, 3, height / 2);
+        wait_for("the controls", || is_there().then_some(()));
+        wait_for("the film alone", || (!is_there()).then_some(()));
+    }
+
     /// Whatever comes on the way, at rest it is the exact picture; and past the ends, the last ones.
     #[test]
     fn the_shuttle_is_dragged_through_the_film() {

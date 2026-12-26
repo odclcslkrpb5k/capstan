@@ -92,3 +92,4 @@ plant_near_is_later() { sed -i 's/let Some(latest) = self.sample(wanted).map(|ow
 plant_against_the_drag() { sed -i 's/if self.is_back { from > own.from } else { from < own.from };/if self.is_back { from < own.from } else { from > own.from };/' "$seek"; }
 plant_late_answer_taken() { sed -i 's/self.asked.take_if(|own| own.number == number)/self.asked.take_if(|own| own.number >= number)/' "$seek"; }
 plant_same_size_starts_over() { sed -i 's/match self.asked.filter(|own| own.size == size) {/match self.asked.filter(|own| own.size != size) {/' "$seek"; }
+plant_controls_stay() { sed -i 's/^const REST: Duration = Duration::from_secs(2);/const REST: Duration = Duration::from_secs(2000);/' "$player"; }
