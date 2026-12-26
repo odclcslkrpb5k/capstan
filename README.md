@@ -15,8 +15,9 @@ In priority order, it aims for:
    beginning or at any offset.
 4. **An interface that always answers,** whatever the file, the disk or the decoder is doing.
 
-**Status: begun.** The confined process that reads films works; there is no window yet. [The plan](docs/plan.md) has the design, the
-milestones, and what is still open.
+**Status: begun.** It shows one exact picture of an AV1 film in an IVF file, and does not play yet:
+`capstan [--at TIME] FILE`. [The plan](docs/plan.md) has the design, the milestones, and what is
+still open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is
 built on [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs) and

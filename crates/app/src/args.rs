@@ -1,18 +1,29 @@
 //! What the command line asks for.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::PathBuf;
 
 use capstan_time::Offset;
 
-pub(crate) const USAGE: &str = "usage: capstan [--at TIME] [--] FILE"; // Printed after an error.
+pub(crate) const USAGE: &str = "usage: capstan [--at TIME] [--decode auto|cpu|gpu] [--] FILE"; // Printed after an error.
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Request {
     /// As it was given: a file's name need not be text.
     pub(crate) file: PathBuf,
     pub(crate) at: Offset,
+    pub(crate) decode: Decode,
+}
+
+/// What decodes the film.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Decode {
+    /// Whatever does better. So far that is always the processor.
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -22,6 +33,8 @@ pub(crate) enum Error {
     NoTime,
     SecondTime,
     BadTime(capstan_time::Error),
+    NoDecode,
+    SecondDecode,
     Unknown(OsString),
 }
 
@@ -33,6 +46,8 @@ impl fmt::Display for Error {
             Self::NoTime => f.write_str("--at needs a time"),
             Self::SecondTime => f.write_str("--at is given twice"),
             Self::BadTime(error) => write!(f, "--at: {error}"),
+            Self::NoDecode => f.write_str("--decode needs auto, cpu or gpu"),
+            Self::SecondDecode => f.write_str("--decode is given twice"),
             // Escaped, as an argument can hold what a terminal obeys.
             Self::Unknown(option) => {
                 write!(f, "no such option: {}", option.to_string_lossy().escape_debug())
@@ -46,7 +61,7 @@ impl std::error::Error for Error {}
 /// Reads the arguments that follow the program's name.
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, Error> {
     let mut args = args.into_iter();
-    let (mut file, mut at) = (None, None);
+    let (mut file, mut at, mut decode) = (None, None, None);
     let mut options = true;
     while let Some(arg) = args.next() {
         if options && arg == "--" {
@@ -59,13 +74,27 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request,
             if at.replace(time).is_some() {
                 return Err(Error::SecondTime);
             }
+        } else if options && arg == "--decode" {
+            let own = match args.next().as_deref().and_then(OsStr::to_str) {
+                Some("auto") => Decode::Auto,
+                Some("cpu") => Decode::Cpu,
+                Some("gpu") => Decode::Gpu,
+                _ => return Err(Error::NoDecode),
+            };
+            if decode.replace(own).is_some() {
+                return Err(Error::SecondDecode);
+            }
         } else if options && arg.as_encoded_bytes().starts_with(b"-") {
             return Err(Error::Unknown(arg));
         } else if file.replace(PathBuf::from(arg)).is_some() {
             return Err(Error::SecondFile);
         }
     }
-    Ok(Request { file: file.ok_or(Error::NoFile)?, at: at.unwrap_or_default() })
+    Ok(Request {
+        file: file.ok_or(Error::NoFile)?,
+        at: at.unwrap_or_default(),
+        decode: decode.unwrap_or_default(),
+    })
 }
 
 #[cfg(test)]
@@ -79,7 +108,7 @@ mod tests {
     }
 
     fn request(file: &str, nanos: u64) -> Request {
-        Request { file: file.into(), at: Offset::from_nanos(nanos) }
+        Request { file: file.into(), at: Offset::from_nanos(nanos), decode: Decode::Auto }
     }
 
     #[test]
@@ -98,6 +127,13 @@ mod tests {
     }
 
     #[test]
+    fn what_decodes_can_be_chosen() {
+        for (word, decode) in [("auto", Decode::Auto), ("cpu", Decode::Cpu), ("gpu", Decode::Gpu)] {
+            assert_eq!(read(&["--decode", word, "a"]).map(|own| own.decode), Ok(decode));
+        }
+    }
+
+    #[test]
     fn anything_else_is_refused_with_its_reason() {
         for (args, reason) in [
             (&[][..], "no file is named"),
@@ -105,6 +141,9 @@ mod tests {
             (&["a", "--at"], "--at needs a time"),
             (&["a", "--at", "1", "--at", "1"], "--at is given twice"),
             (&["a", "--at", "soon"], "--at: a time is written as 83, 1:23 or 1:23:45.678"),
+            (&["a", "--decode"], "--decode needs auto, cpu or gpu"),
+            (&["--decode", "a"], "--decode needs auto, cpu or gpu"),
+            (&["a", "--decode", "cpu", "--decode", "cpu"], "--decode is given twice"),
             (&["a", "-x\u{1b}[2J"], "no such option: -x\\u{1b}[2J"),
         ] {
             assert_eq!(read(args).unwrap_err().to_string(), reason);

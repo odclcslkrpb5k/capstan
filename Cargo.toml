@@ -12,6 +12,8 @@ publish = false
 
 # Every version is an exact `=` pin (TC-3), and a member only inherits them: tools/structure.
 [workspace.dependencies]
+# The tests look at windows with it: the version that paranoid-ui has.
+x11rb = "=0.14.0"
 capstan-confine = { path = "crates/confine" }
 capstan-keeper = { path = "crates/keeper" }
 capstan-paint = { path = "crates/paint" }
@@ -22,6 +24,8 @@ libc = "=0.2.192"
 # Containers and codecs, all from one commit.
 paranoid-av1 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6", features = ["threads"] }
 paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
+# Windows.
+paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "37d03c66fe5354827d47c4dd3085ba2204977eca" }
 # System calls as safe functions.
 rustix = { version = "=1.1.6", features = ["event", "fs", "mm", "net", "process"] }
 # Builds the filter of system calls and turns it on.

@@ -13,14 +13,15 @@ mod cli {
     }
 
     #[test]
-    fn it_says_that_it_cannot_play_yet() {
-        let said = "capstan: cannot play yet: \"a\\u{1b}b.mp4\" at 0:01:23.5\n";
-        assert_eq!(run(&["a\u{1b}b.mp4", "--at", "1:23.5"]), (said.to_owned(), Some(1)));
+    fn the_graphics_processor_is_refused_and_not_replaced_unsaid() {
+        let said =
+            "capstan: decoding on the graphics processor is not there yet: --decode auto or cpu\n";
+        assert_eq!(run(&["a.mp4", "--decode", "gpu"]), (said.to_owned(), Some(1)));
     }
 
     #[test]
     fn a_bad_command_line_ends_the_program_with_a_reason() {
-        let said = "capstan: no file is named\nusage: capstan [--at TIME] [--] FILE\n";
+        let said = "capstan: no file is named\nusage: capstan [--at TIME] [--decode auto|cpu|gpu] [--] FILE\n";
         assert_eq!(run(&[]), (said.to_owned(), Some(1)));
     }
 }

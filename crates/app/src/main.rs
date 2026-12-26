@@ -1,21 +1,28 @@
-//! Capstan, a video player. So far it only reads its command line: docs/plan.md, section 9.
+//! Capstan, a video player. So far it shows one picture of a film: docs/plan.md, section 9.
 
 mod args;
+mod player;
+mod words;
 
 use std::env;
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let message = match args::parse(env::args_os().skip(1)) {
-        // Escaped, as a file's name can hold what a terminal obeys.
-        Ok(args::Request { file, at }) => {
-            let file = file.to_string_lossy();
-            format!("cannot play yet: \"{}\" at {at}", file.escape_debug())
+    let done = match args::parse(env::args_os().skip(1)) {
+        Ok(args::Request { decode: args::Decode::Gpu, .. }) => {
+            Err("decoding on the graphics processor is not there yet: --decode auto or cpu"
+                .to_owned())
         }
-        Err(error) => format!("{error}\n{}", args::USAGE),
+        Ok(request) => player::play(&request),
+        Err(error) => Err(format!("{error}\n{}", args::USAGE)),
     };
-    // If standard error is gone as well, the status still says it.
-    drop(writeln!(io::stderr(), "capstan: {message}"));
-    ExitCode::FAILURE
+    match done {
+        Ok(status) => status,
+        Err(message) => {
+            // If standard error is gone as well, the status still says it.
+            drop(writeln!(io::stderr(), "capstan: {message}"));
+            ExitCode::FAILURE
+        }
+    }
 }

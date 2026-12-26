@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 17, 2026-12-26. The helper gives any picture of an AV1 film in IVF; no window yet. Numbers marked *target* are
+Status: draft 18, 2026-12-26. One exact picture of an AV1 film in IVF is shown in a window. Numbers marked *target* are
 proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -260,8 +260,9 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   4. *Sound:* done 2026-12-26 but for the camera ([trials](trials.md)). The existing Rust client
      will do. The clock follows a line through many readings, as single ones are up to 22 ms off.
 - **M1, one frame.** `capstan FILE --at TIME` shows the exact frame of an AV1 film in MP4, through
-  the helper. Done 2026-12-26: the helper, on films in IVF. Still to come: the window, and MP4 as
-  paranoid-codecs brings it. The startup benchmark, with Cartouche's probe, which can time any program that shows
+  the helper. Done 2026-12-26: all of that on films in IVF. Still to come: MP4, as
+  paranoid-codecs brings it; windows that fit the screen and pictures that follow their size, for
+  which paranoid-ui has been asked. The startup benchmark, with Cartouche's probe, which can time any program that shows
   a still picture. The helper can be killed at any moment: stand-ins that abort, hang, answer
   nonsense and die in the middle of a frame are among its first tests.
 - **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test: a

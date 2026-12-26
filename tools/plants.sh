@@ -10,6 +10,8 @@ talk=crates/talk/src/lib.rs
 helper=crates/keeper/src/helper.rs
 filter=crates/confine/src/filter.rs
 
+player=crates/app/src/player.rs
+words=crates/app/src/words.rs
 helper_main=crates/helper/src/main.rs
 film=crates/helper/src/film.rs
 paint_colour=crates/paint/src/colour.rs
@@ -69,3 +71,8 @@ plant_darker_wraps() { sed -i 's/own.wrapping_shr(POINT).clamp(0, 255)/own.wrapp
 plant_colours_shifted() { sed -i 's/Some(true) => middle.saturating_sub(whole \/ 2) \/ 2,/Some(true) => (middle \/ 2).saturating_sub(whole \/ 2).max(0),/' "$paint_scale"; }
 plant_lines_flicker() { sed -i 's/from.checked_div(to).and_then(NonZeroUsize::new)/from.checked_div(to).and(NonZeroUsize::new(1))/' "$paint_scale"; }
 plant_panic_not_contained() { sed -i 's/panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Reason::Damaged))/panic::catch_unwind(AssertUnwindSafe(|| ())).map_or(Err(Reason::Damaged), |()| work())/' "$helper_main"; }
+plant_offset_forgotten() { sed -i 's/^            at: request.at,$/            at: Offset::from_nanos(request.at.nanos().min(1)),/' "$player"; }
+plant_window_of_any_size() { sed -i 's/return Size::new(side(width), side(height));/return Size::new(side(height), side(height));/' "$player"; }
+plant_failure_unsaid() { sed -i 's/^        drop(writeln!(io::stderr(), "capstan: {what}"));$/        drop(writeln!(io::sink(), "capstan: {what}"));/' "$player"; }
+plant_name_in_disguise() { sed -i 's/shown.extend(sign.escape_debug());/shown.extend(sign.to_lowercase());/' "$words"; }
+plant_gpu_ignored() { sed -i 's/Ok(args::Request { decode: args::Decode::Gpu, .. }) => {/Ok(args::Request { decode: args::Decode::Gpu, at, .. }) if at.nanos() > 0 => {/' "$main"; }
