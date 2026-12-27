@@ -9,7 +9,7 @@ use crate::words;
 const STEP: u8 = 5;
 
 /// As loud as the film has it. More would be cut off where the film is at its loudest.
-const ALL: u8 = 100;
+pub(crate) const ALL: u8 = 100;
 
 /// How loud the user wants it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,12 @@ impl Volume {
         } else {
             self.hundredths.saturating_sub(STEP)
         };
+    }
+
+    /// As the slider has it. Whoever moves that wants to hear it as well.
+    pub(crate) fn set(&mut self, hundredths: i64) {
+        self.is_muted = false;
+        self.hundredths = u8::try_from(hundredths.max(0)).unwrap_or(ALL).min(ALL);
     }
 
     pub(crate) fn mute(&mut self) {
@@ -64,7 +70,9 @@ pub(crate) enum Hearing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Said {
     pub(crate) play: &'static str,
-    pub(crate) sound: String,
+    pub(crate) sound: &'static str,
+    /// Where the slider is. None if there is nothing to make louder.
+    pub(crate) level: Option<i64>,
     /// Why nothing is heard, if there is something to say.
     pub(crate) note: Option<String>,
 }
@@ -72,20 +80,20 @@ pub(crate) struct Said {
 impl Said {
     pub(crate) fn new(is_on: bool, volume: Volume, hearing: Hearing) -> Self {
         let sound = match hearing {
-            Hearing::None(_) => "No sound".to_owned(),
-            Hearing::Unknown | Hearing::Sound | Hearing::Unheard if volume.is_muted => {
-                "Muted".to_owned()
-            }
-            Hearing::Unknown | Hearing::Sound | Hearing::Unheard => {
-                format!("Sound {} %", volume.hundredths)
-            }
+            Hearing::None(_) => "No sound",
+            Hearing::Unknown | Hearing::Sound | Hearing::Unheard if volume.is_muted => "Muted",
+            Hearing::Unknown | Hearing::Sound | Hearing::Unheard => "Sound",
+        };
+        let level = match hearing {
+            Hearing::None(_) => None,
+            Hearing::Unknown | Hearing::Sound | Hearing::Unheard => Some(volume.hundredths.into()),
         };
         let note = match hearing {
             Hearing::Unknown | Hearing::Sound | Hearing::None(Why::Said(Reason::NoFilm)) => None,
             Hearing::Unheard => Some("No sound server plays it".to_owned()),
             Hearing::None(why) => Some(format!("Sound: {}", words::why(why))),
         };
-        Self { play: if is_on { "Pause" } else { "Play" }, sound, note }
+        Self { play: if is_on { "Pause" } else { "Play" }, sound, level, note }
     }
 }
 
@@ -127,16 +135,29 @@ mod tests {
     }
 
     #[test]
+    fn the_slider_sets_it_and_is_heard() {
+        let mut own = Volume::default();
+        own.mute();
+        own.set(50);
+        assert!((own.share() - 0.125).abs() < 1e-6);
+        assert_eq!(Said::new(false, own, Hearing::Sound).level, Some(50));
+        for (to, wanted) in [(-1, 0), (0, 0), (100, 100), (101, 100), (i64::MAX, 100)] {
+            own.set(to);
+            assert_eq!(Said::new(false, own, Hearing::Sound).level, Some(wanted), "{to}");
+        }
+    }
+
+    #[test]
     fn why_nothing_is_heard_is_said() {
         let said = |hearing| Said::new(false, Volume::default(), hearing);
         for hearing in [Hearing::Unknown, Hearing::Sound] {
             let own = said(hearing);
-            assert_eq!((own.sound.as_str(), own.note), ("Sound 100 %", None));
+            assert_eq!((own.sound, own.level, own.note), ("Sound", Some(100), None));
         }
         assert!(said(Hearing::Unheard).note.unwrap().contains("No sound server"));
         // A film without sound is as it should be.
         let own = said(Hearing::None(Why::Said(Reason::NoFilm)));
-        assert_eq!((own.sound.as_str(), own.note), ("No sound", None));
+        assert_eq!((own.sound, own.level, own.note), ("No sound", None, None));
         let own = said(Hearing::None(Why::Said(Reason::Unsupported)));
         assert_eq!(own.sound, "No sound");
         assert!(own.note.unwrap().contains(words::why(Why::Said(Reason::Unsupported))));

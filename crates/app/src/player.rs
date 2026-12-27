@@ -23,7 +23,7 @@ use paranoid_ui::{
 };
 
 use crate::args::Request;
-use crate::loud::{Hearing, Said, Volume};
+use crate::loud::{ALL, Hearing, Said, Volume};
 use crate::pace::Pace;
 use crate::seek::{Asked, Came, Seeker, Way};
 use crate::words;
@@ -73,6 +73,8 @@ enum Message {
     Play,
     /// Louder, or softer.
     Volume(bool),
+    /// The slider for it.
+    Slide(Shuttling),
     Mute,
     Stills(Stills),
     /// To the picture beside, forwards or back.
@@ -106,6 +108,7 @@ struct Widgets {
     clock: Id<Label>,
     play: Id<Button<Message>>,
     sound: Id<Button<Message>>,
+    volume: Id<Shuttle<Message>>,
     /// Why nothing is heard.
     note: Id<Label>,
 }
@@ -289,6 +292,9 @@ fn key(own: Key) -> Option<Message> {
 }
 
 /// Fills the window.
+/// The slider for the volume is so wide at the least: with it, the row still fits in the smallest window.
+const NARROW: i32 = 50;
+
 fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     ui.set_margin(0);
     let twice =
@@ -310,7 +316,9 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     let row = ui.add(controls, Row::new())?;
     let play = ui.add(row, Button::new("", Message::Play))?;
     let sound = ui.add(row, Button::new("", Message::Mute))?;
-    let clock = ui.add(row, Label::new(words::clock(Offset::default())))?;
+    let volume = Shuttle::new(ALL.into()).on_move(Message::Slide);
+    let volume = ui.add_view(row, volume, Size::new(NARROW, 0))?;
+    let clock = ui.add_expanding(row, Label::new(words::clock(Offset::default())))?;
     let shuttle = Shuttle::new(0).on_move(Message::Shuttle).on_stills(Message::Stills);
     let shuttle = ui.add_view(controls, shuttle, Size::new(100, 0))?;
     ui.keep_from_keyboard(controls)?;
@@ -331,6 +339,7 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
         clock,
         play,
         sound,
+        volume,
         note,
     })
 }
@@ -395,7 +404,11 @@ impl Player {
             return Ok(());
         }
         ui.set_text(own.play, said.play)?;
-        ui.set_text(own.sound, &said.sound)?;
+        ui.set_text(own.sound, said.sound)?;
+        ui.set_visible(own.volume, said.level.is_some())?;
+        if let Some(level) = said.level {
+            ui.update_view(own.volume, |slider| slider.set_position(level))?;
+        }
         ui.set_text(own.note, said.note.as_deref().unwrap_or_default())?;
         ui.set_visible(own.note, said.note.is_some())?;
         self.said = Some(said);
@@ -734,6 +747,15 @@ impl Player {
                 self.volume.step(is_louder);
                 Ok(())
             }
+            Message::Slide(
+                Shuttling::Pressed(to)
+                | Shuttling::Dragged(to)
+                | Shuttling::Released(to)
+                | Shuttling::Stepped(to),
+            ) => {
+                self.volume.set(to);
+                Ok(())
+            }
             Message::Mute => {
                 self.volume.mute();
                 Ok(())
@@ -744,7 +766,9 @@ impl Player {
             }
             Message::Screen(news) => self.hear_screen(program, news),
             Message::Sound(news) => self.hear_sound(program, news),
-            Message::Late | Message::Shuttle(Shuttling::Cancelled) => Ok(()),
+            Message::Late
+            | Message::Shuttle(Shuttling::Cancelled)
+            | Message::Slide(Shuttling::Cancelled) => Ok(()),
             Message::Shuttle(
                 Shuttling::Pressed(to)
                 | Shuttling::Dragged(to)

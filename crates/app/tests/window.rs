@@ -435,6 +435,38 @@ mod window {
         recorder.wait().unwrap();
     }
 
+    /// Its left end is silence and its right end is all of it.
+    #[test]
+    fn the_slider_makes_a_film_silent_and_loud() {
+        let film = bytes(include_str!("../../helper/films/ac3.mp4.hex"));
+        let beside = |folder: &Path| Some(sound_server(folder));
+        let screen = Screen::with("800x600", "slid.mp4", &film, &[], beside);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 0);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        let (mut recorder, loud) = when_loud(&screen.folder, 0.001);
+        let (_, height) = screen.size(window);
+        let line = height - 62;
+        // In the smallest window it goes from 124 to 200. It is taken beside its thumb, and dragged past its ends.
+        screen.point(window, 150, line);
+        screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+        screen.point(window, 60, line);
+        screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+        screen.key(0x20);
+        wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
+        assert!(loud.try_recv().is_err());
+        screen.point(window, 150, line);
+        screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+        screen.point(window, 240, line);
+        screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+        // What the server has in hand is still silent, and then over.
+        sleep(Duration::from_millis(600));
+        screen.key(0x20);
+        loud.recv_timeout(LONG).unwrap();
+        recorder.kill().unwrap();
+        recorder.wait().unwrap();
+    }
+
     #[test]
     fn a_time_can_be_typed() {
         let screen = Screen::new("typed.ivf", &bytes(GREYS), &[]);

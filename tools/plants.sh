@@ -159,3 +159,4 @@ plant_volume_jumps() { sed -i 's/^const RAMP: f32 = 480.0;$/const RAMP: f32 = 1.
 plant_silence_unexplained() { sed -i 's/^            Hearing::None(why) => Some(format!("Sound: {}", words::why(why))),$/            Hearing::None(why) => Some(words::why(why).repeat(0)),/' "$loud"; }
 plant_opus_begins_too_late() { sed -i 's/^const LEAD_OF_OPUS: u32 = 24_000;$/const LEAD_OF_OPUS: u32 = 3_840;/' "$codecs_of_sound"; }
 plant_mp3_begins_too_late() { sed -i 's/^            Self::Mpeg(_) => paranoid_mpa::Decoder::LEAD_THREE,$/            Self::Mpeg(_) => 0,/' "$codecs_of_sound"; }
+plant_slider_does_nothing() { sed -i 's/^                self.volume.set(to);$/                self.volume.set(to.max(100));/' "$player"; }
