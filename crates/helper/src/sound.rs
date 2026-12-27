@@ -8,13 +8,14 @@ use std::fs::File;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::AtomicBool;
 
 use capstan_talk::{BLOCK, BLOCK_BYTES, LENGTH, Listen, Rate, Reason, Told};
 use paranoid_ac3::Place;
-use paranoid_film::{Kind, Reader, Shown, Track};
+use paranoid_film::{Kind, Track};
 
 use crate::contained;
-use crate::film::{load, open};
+use crate::index::{Index, Most};
 use crate::voice::{Heard, Voice};
 
 /// Left and right, at one moment.
@@ -32,6 +33,13 @@ const SPREAD: u32 = 12 << 20;
 /// before the first after a jump that makes 235. A file whose times make no sense gets silence, and not a helper that
 /// never answers.
 const PACKETS: u32 = 256;
+
+/// So often is the index of a long film read on for one packet: 256 KB or more each time, so that it is [`SPREAD`].
+const STEPS: u32 = 48;
+
+/// In a long film, a window begins at least so many seconds before what is wanted: more than all that leads to it, which is half
+/// a second of Opus, or 13 frames of others, whose longest have 72 ms.
+const BEFORE: i64 = 1;
 
 /// So many packets are decoded to learn how many samples a second there are. That an HE-AAC film has twice as many as
 /// its file says is told by the first frame that has high sounds: the first, or the one after.
@@ -54,9 +62,7 @@ impl Piece {
 }
 
 pub(crate) struct Sound<'a> {
-    file: &'a File,
-    length: u64,
-    reader: Reader,
+    index: Index<'a>,
     track: usize,
     rate: Rate,
     /// Units of time in a second, over so many.
@@ -82,23 +88,26 @@ pub(crate) struct Sound<'a> {
 impl<'a> Sound<'a> {
     /// Reads the index.
     pub(crate) fn read(file: &'a File, length: u64) -> Result<Self, Reason> {
-        let (reader, problem) = open(file, length)?;
-        let index = reader.film();
-        let (track, own, mut voice) = match chosen(index.tracks()) {
+        Self::read_most(file, length, Most::default())
+    }
+
+    /// The same, but it says how much of a film in packets is read.
+    fn read_most(file: &'a File, length: u64, most: Most) -> Result<Self, Reason> {
+        let (index, problem) = Index::open(file, length, most)?;
+        let tracks = index.film().tracks();
+        let (track, own, mut voice) = match chosen(tracks) {
             Ok(own) => own,
             Err(reason) => {
-                return Err(problem.filter(|_| index.tracks().is_empty()).unwrap_or(reason));
+                return Err(problem.filter(|_| tracks.is_empty()).unwrap_or(reason));
             }
         };
         let (second, starts, ends) = (own.second, own.starts, own.ends);
         let said = own.sound.map_or(0, |own| own.rate);
-        let rate = first_rate((file, length), &reader, track, &mut voice).or(Rate::new(said));
+        let rate = first_rate(&index, track, &mut voice).or(Rate::new(said));
         let rate = rate.ok_or(Reason::Unsupported)?;
         let heard = (place(starts, second, rate), ends.map(|own| place(own, second, rate)));
         let own = Self {
-            file,
-            length,
-            reader,
+            index,
             track,
             rate,
             second,
@@ -156,7 +165,7 @@ impl<'a> Sound<'a> {
         block.try_reserve_exact(BLOCK).map_err(|_error| Reason::TooMuch)?;
         block.resize(BLOCK, Both::default());
         if self.at != Some(from) {
-            self.go(from);
+            self.go(from)?;
         }
         self.at = Some(until);
         let mut packets = 0..PACKETS;
@@ -191,19 +200,27 @@ impl<'a> Sound<'a> {
     }
 
     /// Begins anew, some packets before a place: a decoder needs those for the first that is wanted.
-    fn go(&mut self, from: i64) {
+    fn go(&mut self, from: i64) -> Result<(), Reason> {
         self.voice.reset();
         (self.given, self.begun) = (0, VecDeque::new());
         self.ready.clear();
         self.end = None;
         let lead = self.voice.lead();
         let time = time(from.saturating_sub(lead.samples.into()), self.second, self.rate);
-        let own = match self.reader.film().at(self.track, time) {
-            Shown::Sample(own) => own,
-            Shown::Nothing | Shown::NotYet => 0,
+        let is_long = self.index.is_long();
+        let mut find = |time| {
+            let found = self.index.find(self.track, time, &AtomicBool::new(false), &|| ());
+            found.map(|own| own.0).map_err(|reason| reason.unwrap_or(Reason::Damaged))
         };
+        if is_long {
+            // The window has to have the packets before it too.
+            let second = i64::from(self.second.0).checked_div(self.second.1.into()).unwrap_or(0);
+            find(time.saturating_sub(second.saturating_mul(BEFORE)))?;
+        }
+        let own = find(time)?;
         // One more, as a time that was rounded may tell of the one after.
         self.next = own.saturating_sub(lead.packets.saturating_add(1));
+        Ok(())
     }
 
     /// When a frame is heard, if the file says it: of the first one that begins in a packet. The others follow it.
@@ -220,8 +237,15 @@ impl<'a> Sound<'a> {
     fn decode(&mut self) -> Result<bool, Reason> {
         let own = self.next;
         self.next = own.saturating_add(1);
-        let packet =
-            packet((self.file, self.length), &self.reader, self.track, own, &mut self.voice)?;
+        // As many as this one may be spread over. What is not found by then has silence, and is looked for with the next block.
+        let mut steps = 0..STEPS;
+        while self.index.film().sample(self.track, own).is_none() && self.index.read_on()? {
+            if steps.next().is_none() {
+                self.next = own;
+                return Ok(false);
+            }
+        }
+        let packet = packet(&self.index, self.track, own, &mut self.voice)?;
         let Some(Packet { shown, size, heard }) = packet else { return Ok(false) };
         self.begun.push_back((self.given, Some(shown)));
         self.given = self.given.saturating_add(size);
@@ -256,33 +280,28 @@ struct Packet {
 
 /// A packet, decoded. None where there is no such packet.
 fn packet(
-    (file, length): (&File, u64),
-    reader: &Reader,
+    index: &Index<'_>,
     track: usize,
     own: usize,
     voice: &mut Voice,
 ) -> Result<Option<Packet>, Reason> {
-    let Some(sample) = reader.film().sample(track, own) else { return Ok(None) };
-    let (index, shown) = (reader.film(), sample.shown);
+    let film = index.film();
+    let Some(sample) = film.sample(track, own) else { return Ok(None) };
+    let shown = sample.shown;
     let mut bytes = Vec::new();
-    if sample.size > if index.is_packed() { SPREAD } else { PACKET } {
+    if sample.size > if film.is_packed() { SPREAD } else { PACKET } {
         return Ok(Some(Packet { shown, size: 0, heard: Vec::new() }));
     }
-    load(file, length, index, (track, own), &mut bytes)?;
+    index.load(track, own, &mut bytes)?;
     // Where a film is in packets, frames go on from one into the next.
-    let ends = !index.is_packed() || own.saturating_add(1) >= index.count(track);
+    let ends = !film.is_packed() || (film.is_whole() && own.saturating_add(1) >= film.count(track));
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     Ok(Some(Packet { shown, size, heard: voice.decode(&bytes, ends)? }))
 }
 
 /// Samples a second, by the first frames. None where they do not tell.
-fn first_rate(
-    file: (&File, u64),
-    reader: &Reader,
-    track: usize,
-    voice: &mut Voice,
-) -> Option<Rate> {
-    let packets = (0..FIRST).map_while(|own| packet(file, reader, track, own, voice).ok()?);
+fn first_rate(index: &Index<'_>, track: usize, voice: &mut Voice) -> Option<Rate> {
+    let packets = (0..FIRST).map_while(|own| packet(index, track, own, voice).ok()?);
     Rate::new(packets.flat_map(|own| own.heard).map(|own| own.rate).max()?)
 }
 
@@ -429,5 +448,45 @@ mod tests {
         // Two programmes: the first.
         let two = Share::new(&[Place::Left, Place::Right], 0.5, 0.5, true);
         assert_eq!(two.mix_all(&[0.5, -0.25, 0.125, 1.0]), Ok(vec![[0.5, 0.5], [0.125, 0.125]]));
+    }
+
+    /// A film of a minute, whose packets are far apart, as they are in a large file.
+    fn slow() -> File {
+        let own = rustix::fs::memfd_create("film", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+        let mut file = File::from(own);
+        file.write_all(&crate::index::tests::slow()).unwrap();
+        file
+    }
+
+    #[test]
+    fn sound_of_a_long_film_is_the_same_as_of_a_short_one() {
+        let file = slow();
+        let length = file.metadata().unwrap().len();
+        let mut whole = Sound::read_most(&file, length, Most { short: u64::MAX, head: 0 }).unwrap();
+        let mut long = Sound::read_most(&file, length, Most { short: 0, head: 1 << 20 }).unwrap();
+        assert!(long.index.is_long() && !whole.index.is_long());
+        assert_eq!(long.rate(), whole.rate());
+        let block = u64::try_from(BLOCK).unwrap();
+        let second = u64::from(whole.rate().get());
+        for from in [0, 40, 41, 7, 55, 0, 23, 24] {
+            for next in 0..3 {
+                let at = from * second + 77 + next * block;
+                let [own, wanted] = [&mut long, &mut whole].map(|own| own.block(at).unwrap());
+                assert!(own == wanted, "{from} and {next}");
+                assert!(wanted.iter().any(|own| own[0].abs() > 0.05), "{from} is silent");
+            }
+        }
+        // Where a window begins there is nothing that leads to it, so that another is needed.
+        for from in [40, 30, 50] {
+            long.block(from * second).unwrap();
+            let first = long.index.film().sample(long.track, 0).unwrap().shown;
+            let units = u64::from(long.second.0) / u64::from(long.second.1);
+            let at = u64::try_from(first).unwrap() * second / units + 77;
+            assert!(at > second && at < from * second, "{from} has no window of its own");
+            let [own, wanted] = [&mut long, &mut whole].map(|own| own.block(at).unwrap());
+            assert!(own == wanted, "where the window for {from} begins");
+        }
+        // It ends as well.
+        assert!(long.block(70 * second).unwrap().iter().flatten().all(|own| own.to_bits() == 0));
     }
 }

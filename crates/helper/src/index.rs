@@ -1,0 +1,244 @@
+//! Where a film's samples are in its file. Most films say so in one place. Those in packets do not, and what they have is found by
+//! reading all of them: a short one is read whole, and of a long one only what is around the place that is wanted (its window),
+//! and it grows as the film goes on. A sample's number is only good for the window that it was found in.
+
+use std::fs::File;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use capstan_talk::Reason;
+use paranoid_film::{Film, Reader, Shown};
+
+use crate::film::{read, why_no_index};
+
+/// What is read at once where the index wants less, as it goes through a file from frame to frame.
+const AT_ONCE: u64 = 256 << 10;
+
+/// What a film in packets has at the most to be read whole: some 50 ms of work, and half a second of a slow disk.
+const SHORT: u64 = 32 << 20;
+
+/// So much of a long one is read from its beginning, to learn what tracks it has: a second of the fastest there are.
+const HEAD: u64 = 6 << 20;
+
+/// What is so many seconds later than all that is known is looked for in another place, and not come to by reading on.
+const FAR: i64 = 10;
+
+/// How much of a film in packets is read before it is looked at.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Most {
+    pub(crate) short: u64,
+    pub(crate) head: u64,
+}
+
+impl Default for Most {
+    fn default() -> Self {
+        Self { short: SHORT, head: HEAD }
+    }
+}
+
+pub(crate) struct Index<'a> {
+    file: &'a File,
+    length: u64,
+    /// All of the film, or what its beginning told of a long one.
+    head: Reader,
+    /// Around another place, if that is in use.
+    window: Option<Reader>,
+}
+
+impl<'a> Index<'a> {
+    /// Reads it as far as it goes, or enough of it; and says why it goes no further, if it is not whole for that.
+    pub(crate) fn open(
+        file: &'a File,
+        length: u64,
+        most: Most,
+    ) -> Result<(Self, Option<Reason>), Reason> {
+        let head = Reader::new(length, paranoid_film::Limits::default());
+        let mut own = Self { file, length, head, window: None };
+        let mut problem = None;
+        while let Some(wanted) = own.head.wants() {
+            let is_long = own.head.film().is_packed() && length > most.short;
+            if is_long && wanted.start >= most.head {
+                break;
+            }
+            problem = own.feed()?;
+        }
+        Ok((own, problem.map(why_no_index)))
+    }
+
+    /// What is known now.
+    pub(crate) fn film(&self) -> &Film {
+        self.window.as_ref().unwrap_or(&self.head).film()
+    }
+
+    /// Whether only a part of it is known at a time.
+    pub(crate) fn is_long(&self) -> bool {
+        self.window.is_some() || !self.head.film().is_whole()
+    }
+
+    /// Reads a sample of a track.
+    pub(crate) fn load(
+        &self,
+        track: usize,
+        number: usize,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), Reason> {
+        load((self.file, self.length), self.film(), (track, number), bytes)
+    }
+
+    /// Reads on by one step. What is wrong with the file ends what is known, and is said.
+    fn feed(&mut self) -> Result<Option<paranoid_film::Error>, Reason> {
+        feed((self.file, self.length), self.window.as_mut().unwrap_or(&mut self.head))
+    }
+
+    /// Reads on by one step. False if there is no more.
+    pub(crate) fn read_on(&mut self) -> Result<bool, Reason> {
+        if self.film().is_whole() {
+            return Ok(false);
+        }
+        self.feed()?;
+        Ok(true)
+    }
+
+    /// The number of the sample that is shown at a time, or of the first if that is later; and whether there is another window now, in
+    /// which all numbers are others. `sign` is called between the steps. An error with no reason is that it was told to stop.
+    pub(crate) fn find(
+        &mut self,
+        track: usize,
+        time: i64,
+        stop: &AtomicBool,
+        sign: &dyn Fn(),
+    ) -> Result<(usize, bool), Option<Reason>> {
+        let mut is_moved = false;
+        loop {
+            let film = self.film();
+            let shown = film.at(track, time);
+            let is_done = match shown {
+                // Until the next is known, it may be another that is shown.
+                Shown::Sample(own) => {
+                    film.is_whole()
+                        || film.sample(track, own).is_some_and(|own| own.until.is_some())
+                }
+                Shown::Nothing => is_moved || self.window.is_none(),
+                Shown::NotYet => film.is_whole(),
+            };
+            if is_done {
+                let number = if let Shown::Sample(own) = shown { own } else { 0 };
+                return Ok((number, is_moved));
+            }
+            if stop.load(Ordering::Acquire) {
+                return Err(None);
+            }
+            let is_elsewhere = shown == Shown::Nothing || is_far(film, track, time);
+            if !is_moved && is_elsewhere && self.go(track, time) {
+                is_moved = true;
+                continue;
+            }
+            sign();
+            self.read_on()?;
+        }
+    }
+
+    /// Takes another window. False if there is no way to find one.
+    fn go(&mut self, track: usize, time: i64) -> bool {
+        if self.window.is_some() && !is_far(self.head.film(), track, time) {
+            self.window = None;
+            return true;
+        }
+        let near = self.head.near(track, time);
+        let is_there = near.is_some();
+        if is_there {
+            self.window = near;
+        }
+        is_there
+    }
+
+    /// The film around a time, for one look at it: the window in use stays. None if that has the time already, or there is no
+    /// other. An error with no reason is that it was told to stop.
+    pub(crate) fn aside(
+        &self,
+        track: usize,
+        time: i64,
+        stop: &AtomicBool,
+    ) -> Result<Option<Reader>, Option<Reason>> {
+        if !self.is_long() || matches!(self.film().at(track, time), Shown::Sample(_)) {
+            return Ok(None);
+        }
+        let Some(mut near) = self.head.near(track, time) else { return Ok(None) };
+        while near.film().at(track, time) == Shown::NotYet && !near.film().is_whole() {
+            if stop.load(Ordering::Acquire) {
+                return Err(None);
+            }
+            feed((self.file, self.length), &mut near)?;
+        }
+        Ok(Some(near))
+    }
+
+    /// Reads a sample of what [`Self::aside`] found.
+    pub(crate) fn load_aside(
+        &self,
+        film: &Film,
+        track: usize,
+        number: usize,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), Reason> {
+        load((self.file, self.length), film, (track, number), bytes)
+    }
+}
+
+/// Whether a time is much later than all that is known of a track.
+fn is_far(film: &Film, track: usize, time: i64) -> bool {
+    let last = film.count(track).checked_sub(1).and_then(|own| film.sample(track, own));
+    let second = film.tracks().get(track).map_or((1, 1), |own| own.second);
+    let far = i64::from(second.0).saturating_mul(FAR).checked_div(second.1.into()).unwrap_or(0);
+    time.saturating_sub(last.map_or(0, |own| own.shown)) > far
+}
+
+/// Gives a reader what it wants next. What is wrong with the file is no error here: it is as whole then as it will be.
+fn feed(
+    (file, length): (&File, u64),
+    reader: &mut Reader,
+) -> Result<Option<paranoid_film::Error>, Reason> {
+    let Some(wanted) = reader.wants() else { return Ok(None) };
+    let end = wanted.end.max(wanted.start.saturating_add(AT_ONCE)).min(length);
+    let mut bytes = Vec::new();
+    read(file, wanted.start, end.saturating_sub(wanted.start), &mut bytes)?;
+    Ok(reader.give(&bytes).err())
+}
+
+/// Reads a sample of a track. It may lie past the end of a file that is cut off, and is then as long as there is of it.
+fn load(
+    (file, length): (&File, u64),
+    index: &Film,
+    (track, number): (usize, usize),
+    bytes: &mut Vec<u8>,
+) -> Result<(), Reason> {
+    let sample = index.sample(track, number).ok_or(Reason::Damaged)?;
+    let there = length.saturating_sub(sample.at).min(u64::from(sample.size));
+    if !index.is_packed() {
+        return read(file, sample.at, there, bytes);
+    }
+    // It lies in packets, among those of other tracks.
+    let mut packets = Vec::new();
+    read(file, sample.at, there, &mut packets)?;
+    bytes.clear();
+    match index.unpack(track, number, &packets, bytes) {
+        Ok(()) | Err(paranoid_film::Error::Truncated) => Ok(()),
+        Err(error) => Err(why_no_index(error)),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    /// So many packets with nothing in them after each of the film.
+    const EMPTY: usize = 60;
+
+    /// 60 greys, one a second, with a tone that rises; and as large as a film of that length may well be.
+    pub(crate) fn slow() -> Vec<u8> {
+        let film = include_str!("../films/slow.ts.hex");
+        let digits: Vec<_> = film.chars().filter_map(|own| own.to_digit(16)).collect();
+        let bytes: Vec<_> =
+            digits.chunks(2).map(|two| u8::try_from(two[0] << 4 | two[1]).unwrap()).collect();
+        let mut empty = [0xFF; 188];
+        empty[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
+        bytes.chunks(188).flat_map(|own| [own, &empty.repeat(EMPTY)].concat()).collect()
+    }
+}

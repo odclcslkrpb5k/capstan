@@ -7,6 +7,7 @@ mod codec;
 #[cfg(test)]
 mod drag;
 mod film;
+mod index;
 mod sound;
 mod voice;
 mod wishes;

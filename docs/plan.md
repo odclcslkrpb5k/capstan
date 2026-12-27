@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 37, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 38, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264 and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -346,16 +346,21 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; volume by keys, a slider or the wheel over it, and muting; saying why there is no
   sound. A film plays as it is opened (`--paused`: not).
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
-  there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound (in packets, `.mpg` and `.ts`, done 2026-12-27 for short films:
-  they have no index, and one is made of the whole file before anything is shown. 3.7 GB take some 6 s from
-  memory on a busy machine, which is more than the player waits. **Next:** to begin with what is known after the first
-  packets, near the time that is wanted. Pictures of two fields are shown as they are, with both in one); H.264 with AAC (in MP4 done 2026-12-27); HEVC; Matroska and WebM with
+  there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound (in packets, `.mpg` and `.ts`, done 2026-12-27:
+  they have no index. Of a film of up to 32 MB one is made by reading it all; of a longer one, only of what is around the place
+  that is wanted, found by the times in its packets, and it grows as the film goes on. A recording of 25 minutes and 3.9 GB, in 1920x1080 at 20 Mbit/s,
+  in the release build and from memory, on a desktop of 8 threads (Intel(R) Core(TM) i7-6700T CPU @ 2.80GHz) with a load of 5 to 9: it is open after 33 ms (median of 5; the longest 42), where an
+  index of all of it took some 6 s, more than the player waits; the first picture is there after 53 ms (p95 58), an exact one anywhere after 36 ms (n 40, p95 66),
+  the next one after 16 ms (n 480, p95 35), a still for the strip after 118 ms (n 40, p95 179), and sound elsewhere after 19 ms (n 40, p95 22). From a disk it was not measured. Pictures of two fields are shown as they are, with both in one); H.264 with AAC (in MP4 done 2026-12-27); HEVC; Matroska and WebM with
   VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus (in MP4 done 2026-12-27) come after AAC. So M3 is built with
   uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen, choosing tracks, subtitles (wanted, not critical), installing,
   releases.
 - **Stretch goals:** playlists and network streams. A stream brings its own hostile input, so it
-  will need a process of its own that talks to the network and to nothing else.
+  will need a process of its own that talks to the network and to nothing else. And files of sound
+  alone, as paranoid-codecs brings them, with pictures of the sound if they are wanted: its waveform and
+  its spectrum, drawn as measurements that can be read, with scales, as an editor of sound has them, and
+  not as decoration.
 - **M6, hardware.** Section 7, beginning with a trial: does the driver work under a filter at all,
   and which calls does it need? It can begin as soon as H.264 exists, before M5 is done.
 
@@ -392,4 +397,5 @@ analysis shows that a decoder always ends.
 4. Subtitles are wanted, and not critical.
 
 5. Three ways to decode, chosen on the command line: automatic, GPU always, CPU always.
-6. Playlists and network streams are stretch goals.
+6. Playlists and network streams are stretch goals, and so are files of sound alone, with accurate
+   waveforms and spectra (2026-12-27).

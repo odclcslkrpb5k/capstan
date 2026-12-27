@@ -17,6 +17,7 @@ words=crates/app/src/words.rs
 paint_turn=crates/paint/src/turn.rs
 helper_main=crates/helper/src/main.rs
 film=crates/helper/src/film.rs
+index=crates/helper/src/index.rs
 wishes=crates/helper/src/wishes.rs
 codec=crates/helper/src/codec.rs
 sound=crates/helper/src/sound.rs
@@ -162,9 +163,12 @@ plant_mp3_begins_too_late() { sed -i 's/^            Self::Mpeg(_) => paranoid_m
 plant_slider_does_nothing() { sed -i 's/^                self.volume.set(to);$/                self.volume.set(to.max(100));/' "$player"; }
 plant_always_opened_paused() { sed -i 's/^    pace.set_on(!request.is_paused);$/    pace.set_on(!request.is_paused \&\& request.at > Offset::from_nanos(u64::MAX - 1));/' "$player"; }
 plant_first_sound_missing() { sed -i 's/^            self.begin(line.film, line.seen);$/            self.begin(Offset::from_nanos(line.film.nanos().saturating_add(40_000_000)), line.seen);/' "$pace"; }
-plant_split_frames_lost() { sed -i 's/^    let ends = !index.is_packed() || .*;$/    let ends = !index.is_packed() || own < index.count(track);/' "$sound"; }
+plant_split_frames_lost() { sed -i 's/^    let ends = !film.is_packed() || .*;$/    let ends = !film.is_packed() || own < film.count(track);/' "$sound"; }
 plant_last_picture_by_file_order() { sed -i 's/^            let before = self.beside(number, true).and_then(|own| self.sample(own));$/            let before = number.checked_sub(1).and_then(|own| self.sample(own));/' "$film"; }
-plant_packets_not_taken_apart() { sed -i 's/^    if !index.is_packed() {$/    if !index.is_packed() || there > 0 {/' "$film"; }
+plant_packets_not_taken_apart() { sed -i 's/^    if !index.is_packed() {$/    if !index.is_packed() || there > 0 {/' "$index"; }
 plant_mpeg1_colours_aside() { sed -i 's/^    let across = across.map(|place| place != Place::Middle);$/    let across = across.map(|place| place != Place::Middle || size.0 > 0);/' crates/paint/src/lib.rs; }
 plant_wheel_does_nothing() { sed -i 's/^const NOTCH: i64 = 5;$/const NOTCH: i64 = 0;/' "$player"; }
 plant_loudspeaker_never_crossed_out() { sed -i 's/^        let is_silent = level.is_none() || volume.is_muted || volume.hundredths == 0;$/        let is_silent = level.is_none() \&\& volume.is_muted \&\& volume.hundredths == 0;/' "$loud"; }
+plant_window_from_elsewhere() { sed -i 's/^            self.stretches.clear();$/            self.stretches.truncate(64);/' "$film"; }
+plant_window_never_left() { sed -i 's/^            let is_elsewhere = shown == Shown::Nothing || is_far(film, track, time);$/            let is_elsewhere = shown == Shown::Nothing \&\& is_far(film, track, time);/' "$index"; }
+plant_window_begins_with_its_sound() { sed -i 's/^const BEFORE: i64 = 1;$/const BEFORE: i64 = 0;/' "$sound"; }
