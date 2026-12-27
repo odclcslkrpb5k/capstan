@@ -121,8 +121,9 @@ fn show(
     threads: NonZeroUsize,
 ) -> Answer {
     let (number, buffer, size) = (wish.number, wish.buffer, wish.size);
-    match put(wish, &found.picture, look, buffers, canvas, threads) {
-        Ok(()) => Answer::Shown { number, buffer, size, from: found.from, until: found.until },
+    let Found::Picture { picture, from, until } = found else { return Answer::Same { number } };
+    match put(wish, picture, look, buffers, canvas, threads) {
+        Ok(()) => Answer::Shown { number, buffer, size, from: *from, until: *until },
         Err(reason) => Answer::Failed { number, reason },
     }
 }

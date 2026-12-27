@@ -194,6 +194,18 @@ alternated with the old code, load 7 to 9: from 24 to 27 ms down to 13 to 24 on 
 18 down to 6 to 11 on four. Other sizes take as long as before. `crates/paint/examples/speed.rs`
 measures it.
 
-**Still open:** pictures that are painted again though they are shown, and the time to decode.
+**Then the picture that is shown was no longer made again.** That saves work, and hardly any time: a
+drag at 720p had needed no decoding for 2155 of 2273 answers, nearly all of them repeats. Both helpers
+twice in turn, two drags each, load 9 to 16; the range of the four medians, and of the four 95th
+percentiles. The distance is taken for each millisecond here, not for each answer as above, so the two
+tables do not compare.
+
+| | 720p, `68e3041` | 720p, no repeats | 1080p, `68e3041` | 1080p, no repeats |
+|---|---|---|---|---|
+| A new picture | 7 to 10, 32 to 41 | 5 to 11, 18 to 42 | 24 to 51, 68 to 81 | 17 to 49, 73 to 77 |
+| Film between screen and pointer | 77 to 85, 590 to 592 | 59 to 81, 570 to 592 | 103 to 109, 593 to 613 | 85 to 109, 615 to 617 |
+
+**Still open:** the time to decode, which decides the slow ones. Frames have to be decoded before they
+are wanted.
 
 `crates/helper/examples/measure.rs` measures it.

@@ -62,6 +62,11 @@ pub enum Event {
         /// When the next one follows.
         until: Offset,
     },
+    /// The picture of the last wish is the one that it says is shown.
+    Same {
+        /// The number of the wish.
+        number: u64,
+    },
     /// There is no picture for the last wish. The next one may do better.
     None {
         /// The number of the wish.

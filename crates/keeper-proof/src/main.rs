@@ -106,6 +106,7 @@ fn answer(case: &str, talk: &mut UnixStream, buffers: &[File; 4], wish: &Wish) -
             say(talk, shown(wish.number, wish.buffer.number() ^ 1, wish.size)?)?;
         }
         "another_size" => say(talk, shown(wish.number, wish.buffer.number(), small)?)?,
+        "same" => say(talk, Answer::Same { number: wish.number })?,
         "damaged" => {
             say(talk, Answer::Failed { number: wish.number, reason: Reason::Damaged })?;
         }

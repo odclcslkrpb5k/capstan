@@ -300,10 +300,10 @@ impl Player {
         let Some(own) = self.asked.or_else(|| self.free.last().copied()) else { return };
         let size = self.room.map_or(film, |room| fitted(film, room));
         let (Some(buffer), Some(size)) = (buffer_of(own), theirs(size)) else { return };
-        let Some(Asked { number, at, which, size }) = self.seeker.ask(size) else { return };
+        let Some(Asked { number, at, which, size, shown }) = self.seeker.ask(size) else { return };
         self.free.retain(|free| *free != own);
         self.asked = Some(own);
-        self.keeper.want(Wish { number, at, which, buffer, size });
+        self.keeper.want(Wish { number, at, which, buffer, size, shown });
     }
 
     /// Goes to a time.
@@ -322,6 +322,7 @@ impl Player {
         };
         if picture.size != fitted(film, room) {
             self.free.push(picture.buffer);
+            self.seeker.lost();
             self.want();
             return Ok(());
         }
@@ -351,6 +352,15 @@ impl Player {
                 }
                 self.say(program, None)?;
                 self.show(program, Showing { buffer, size: ours(size), not_before: None })
+            }
+            Event::Same { number } => {
+                if !self.seeker.is_same(number) {
+                    return Ok(());
+                }
+                self.free.extend(self.asked.take());
+                self.want();
+                self.say(program, None)?;
+                self.set_controls(program)
             }
             Event::None { number, why } => {
                 if !self.seeker.failed(number) {

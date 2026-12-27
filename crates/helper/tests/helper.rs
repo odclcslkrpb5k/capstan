@@ -61,7 +61,7 @@ impl Player {
     fn want(&self, number: u64, at: u64, which: Which, (width, height): (u32, u32)) {
         let buffer = Buffer::new(u8::try_from(number % 4).unwrap()).unwrap();
         let (at, size) = (Offset::from_nanos(at), Size::new(width, height).unwrap());
-        self.keeper.want(Wish { number, at, which, buffer, size });
+        self.keeper.want(Wish { number, at, which, buffer, size, shown: None });
     }
 
     /// The pixels of a picture, its times, and nothing else heard before it.
@@ -149,6 +149,29 @@ fn a_picture_near_by_says_its_own_time() {
         assert_eq!(from, begins(own));
         assert!(own == shown || own == wanted, "{own} for {wanted}");
     }
+}
+
+/// Not even its buffer is touched. Another picture comes as ever.
+#[test]
+fn the_picture_that_is_shown_is_not_made_again() {
+    let folder = Folder::new("same");
+    let player = Player::new(&folder.film("greys", &bytes(GREYS)));
+    player.hear();
+    let size = Size::new(64, 48).unwrap();
+    let buffer = Buffer::new(1).unwrap();
+    let want = |number, picture: u64, which, shown| {
+        let shown = Some(Offset::from_nanos(begins(shown)));
+        let at = Offset::from_nanos(begins(picture + 1) - 1);
+        player.keeper.want(Wish { number, at, which, buffer, size, shown });
+    };
+    want(1, 30, Which::Exact, 30);
+    assert_eq!(player.hear(), Event::Same { number: 1 });
+    // The 20th is where decoding begins, and so what is near.
+    want(2, 30, Which::Near, 20);
+    assert_eq!(player.hear(), Event::Same { number: 2 });
+    assert_eq!(player.buffers[1].metadata().unwrap().len(), 0);
+    want(5, 31, Which::Exact, 30);
+    assert_eq!(number_of(&player.picture(5, (64, 48)).0), 31);
 }
 
 /// Drags through the same places again find what was decoded there, whatever was shown in between.

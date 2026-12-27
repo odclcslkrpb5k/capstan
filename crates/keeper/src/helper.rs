@@ -182,6 +182,7 @@ impl<H: FnMut(Event)> Keeping<H> {
             // It says so once.
             Answer::Film { .. } => return Err(Broken::Nonsense),
             Answer::Shown { number, .. }
+            | Answer::Same { number }
             | Answer::Failed { number, .. }
             | Answer::Busy { number, .. } => number,
         };
@@ -198,6 +199,9 @@ impl<H: FnMut(Event)> Keeping<H> {
         course.since = Instant::now();
         let event = match answer {
             Answer::Film { .. } | Answer::Busy { .. } => return Ok(None),
+            // The same as what, if nothing is shown?
+            Answer::Same { .. } if wish.shown.is_none() => return Err(Broken::Nonsense),
+            Answer::Same { .. } => Event::Same { number },
             Answer::Failed { reason, .. } => Event::None { number, why: crate::Why::Said(reason) },
             Answer::Shown { buffer, size, from, until, .. } => {
                 if (buffer, size) != (wish.buffer, wish.size) {
@@ -224,7 +228,10 @@ impl<H: FnMut(Event)> Keeping<H> {
         let (size, length) = match answer {
             Answer::Film { size, length } => (size, length),
             Answer::Failed { number: 0, reason } => return Ok(Some(End::Said(reason))),
-            Answer::Failed { .. } | Answer::Shown { .. } | Answer::Busy { .. } => {
+            Answer::Failed { .. }
+            | Answer::Shown { .. }
+            | Answer::Same { .. }
+            | Answer::Busy { .. } => {
                 return Err(Broken::Nonsense);
             }
         };

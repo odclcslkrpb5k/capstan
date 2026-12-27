@@ -23,8 +23,10 @@ fn times() -> impl Strategy<Value = Offset> {
 
 fn wishes() -> impl Strategy<Value = Wish> {
     let which = prop_oneof![Just(Which::Exact), Just(Which::Near)];
-    (any::<u64>(), times(), which, buffers(), sizes())
-        .prop_map(|(number, at, which, buffer, size)| Wish { number, at, which, buffer, size })
+    let shown = prop::option::of(times());
+    (any::<u64>(), times(), which, buffers(), sizes(), shown).prop_map(
+        |(number, at, which, buffer, size, shown)| Wish { number, at, which, buffer, size, shown },
+    )
 }
 
 fn answers() -> impl Strategy<Value = Answer> {
@@ -44,6 +46,7 @@ fn answers() -> impl Strategy<Value = Answer> {
         }),
         (any::<u64>(), reason).prop_map(|(number, reason)| Answer::Failed { number, reason }),
         any::<(u64, u32)>().prop_map(|(number, left)| Answer::Busy { number, left }),
+        any::<u64>().prop_map(|number| Answer::Same { number }),
     ]
 }
 
@@ -114,7 +117,7 @@ fn what_is_out_of_bounds_is_refused() {
         assert_eq!(Size::new(width, height), None);
     }
     // The same in a message: the buffer, the width, and a byte behind the end.
-    for (at, value) in [(9, BUFFERS), (13, 1), (LENGTH - 1, 1), (0, 0), (0, 5)] {
+    for (at, value) in [(9, BUFFERS), (13, 1), (LENGTH - 1, 1), (0, 0), (0, 6)] {
         let mut bytes = shown(1, 2).write();
         bytes[at] = value;
         assert_eq!(Answer::read(&bytes), Err(Malformed), "byte {at}");

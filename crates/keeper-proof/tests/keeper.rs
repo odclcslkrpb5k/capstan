@@ -78,7 +78,7 @@ fn film() -> Event {
 fn wish(number: u64) -> Wish {
     let buffer = Buffer::new(u8::try_from(number % 4).unwrap()).unwrap();
     let (at, size) = (Offset::from_nanos(15), Size::new(8, 4).unwrap());
-    Wish { number, at, which: Which::Exact, buffer, size }
+    Wish { number, at, which: Which::Exact, buffer, size, shown: None }
 }
 
 fn shown(number: u64) -> Event {
@@ -103,6 +103,15 @@ fn a_wish_is_answered_in_its_buffer() {
         buffer.read_exact_at(&mut bytes, 0).unwrap();
         assert_eq!(u64::from_le_bytes(bytes), number);
     }
+    assert_eq!(player.helpers(), 1);
+}
+
+#[test]
+fn the_same_picture_is_believed_only_where_one_is_shown() {
+    let player = Player::with_film("same");
+    let shown = Some(Offset::from_nanos(10));
+    player.keeper.as_ref().unwrap().want(Wish { shown, ..wish(1) });
+    assert_eq!(player.hear(), Event::Same { number: 1 });
     assert_eq!(player.helpers(), 1);
 }
 
@@ -137,6 +146,7 @@ fn a_wish_that_breaks_every_helper_is_given_up_and_in_the_end_the_film() {
         ("a_wish_never_made", Broken::Nonsense),
         ("another_buffer", Broken::Nonsense),
         ("another_size", Broken::Nonsense),
+        ("same", Broken::Nonsense),
     ] {
         let player = Player::with_film(case);
         player.want(1);

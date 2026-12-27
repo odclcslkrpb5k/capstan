@@ -1,8 +1,9 @@
 //! Times the helper as the player would use it: `measure HELPER FILM WIDTH HEIGHT ROUNDS`. For each
 //! round, how long from starting a helper to its first picture, at the beginning and at an offset;
 //! then exact and near seeks to places spread over the film. Then drags back and forth, over the whole
-//! film and over ten seconds in its middle: how long from picture to picture, and how far each is from
-//! where the pointer was. Milliseconds: median, 95th percentile, most.
+//! film and over ten seconds in its middle, by a pointer that moves a thousand times a second: how long
+//! each new picture takes, and how far what is shown is from the pointer, for each millisecond.
+//! Milliseconds: median, 95th percentile, most.
 
 #![expect(clippy::print_stdout, reason = "an example that prints")]
 
@@ -46,6 +47,17 @@ impl Player {
 
     /// Waits for a picture: when it begins, and how long the film is, if that is said first.
     fn picture(&self, number: u64, at: u64, which: Which) -> Outcome<(u64, Option<u64>)> {
+        self.picture_after(number, at, which, None)
+    }
+
+    /// The same, where one is shown.
+    fn picture_after(
+        &self,
+        number: u64,
+        at: u64,
+        which: Which,
+        shown: Option<u64>,
+    ) -> Outcome<(u64, Option<u64>)> {
         let buffer = Buffer::new(0).ok_or("no buffer")?;
         self.keeper.want(Wish {
             number,
@@ -53,12 +65,14 @@ impl Player {
             which,
             buffer,
             size: self.size,
+            shown: shown.map(Offset::from_nanos),
         });
         let mut length = None;
         loop {
             match self.heard.recv_timeout(Duration::from_secs(60))? {
                 Event::Film { length: own, .. } => length = Some(own.nanos()),
                 Event::Shown { from, .. } => return Ok((from.nanos(), length)),
+                Event::Same { .. } => return Ok((shown.ok_or("the same as none")?, length)),
                 other @ (Event::None { .. } | Event::Over(_)) => {
                     return Err(format!("{other:?}").into());
                 }
@@ -80,7 +94,7 @@ fn report(what: &str, mut times: Vec<Duration>) {
 /// Drags between two times, each picture asked for where the pointer is as the one before comes.
 fn drag(what: &str, player: &Player, (low, high): (u64, u64)) -> Outcome<()> {
     let (mut times, mut far, mut seen) = (Vec::new(), Vec::new(), BTreeSet::new());
-    player.picture(1, low, Which::Exact)?;
+    let mut last = player.picture(1, low, Which::Exact)?.0;
     let start = Instant::now();
     let mut number = 1_u64;
     while start.elapsed() < DRAG {
@@ -91,12 +105,20 @@ fn drag(what: &str, player: &Player, (low, high): (u64, u64)) -> Outcome<()> {
         let on = Duration::from_nanos(high.saturating_sub(low)).mul_f64(place);
         let at = low.saturating_add(u64::try_from(on.as_nanos())?);
         number = number.saturating_add(1);
-        let (from, _) = player.picture(number, at, Which::Near)?;
-        times.push(began.elapsed());
-        far.push(Duration::from_nanos(at.abs_diff(from)));
+        let (from, _) = player.picture_after(number, at, Which::Near, Some(last))?;
+        if from == last {
+            // A mouse says no more often where it is.
+            std::thread::sleep(Duration::from_millis(1));
+        } else {
+            times.push(began.elapsed());
+        }
+        // For each millisecond until now, the picture before was on the screen.
+        let long = usize::try_from(began.elapsed().as_millis())?.max(1);
+        far.extend(std::iter::repeat_n(Duration::from_nanos(at.abs_diff(last)), long));
+        last = from;
         seen.insert(from);
     }
-    report(&format!("{what}, picture to picture"), times);
+    report(&format!("{what}, a new picture"), times);
     report(&format!("{what}, away from the pointer"), far);
     println!("{what}: {} different pictures", seen.len());
     Ok(())

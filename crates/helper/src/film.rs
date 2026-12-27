@@ -40,11 +40,12 @@ const AT_ONCE: u64 = 256 << 10;
 /// Nanoseconds in a second.
 const NANOS: u128 = 1_000_000_000;
 
-/// A picture that was found, and the time it is shown.
-pub(crate) struct Found {
-    pub(crate) picture: Picture,
-    pub(crate) from: Offset,
-    pub(crate) until: Offset,
+/// What was found for a wish.
+pub(crate) enum Found {
+    /// A picture, and the time it is shown.
+    Picture { picture: Picture, from: Offset, until: Offset },
+    /// The one that is shown already.
+    Same,
 }
 
 /// What the file says of how its pictures are to be seen.
@@ -212,6 +213,12 @@ impl<'a> Film<'a> {
             Which::Exact => wanted,
             Which::Near => self.near(&stretch, wanted),
         };
+        let sample = self.sample(number).ok_or(Reason::Damaged)?;
+        let (from, until) = self.times(number, &sample);
+        if wish.shown == Some(from) {
+            self.keep(stretch);
+            return Ok(Some(Found::Same));
+        }
         self.make_room();
         let own = number.saturating_sub(stretch.first);
         let left = stretch.run.needs(own).ok().flatten().map_or(0, |needs| needs.frames);
@@ -227,11 +234,7 @@ impl<'a> Film<'a> {
         let made = run.picture(own, give, stop);
         self.keep(stretch);
         match made {
-            Ok(Some(picture)) => {
-                let sample = self.sample(number).ok_or(Reason::Damaged)?;
-                let (from, until) = self.times(number, &sample);
-                Ok(Some(Found { picture, from, until }))
-            }
+            Ok(Some(picture)) => Ok(Some(Found::Picture { picture, from, until })),
             Ok(None) => Err(Reason::Damaged),
             Err(Error::Stopped) => Ok(None),
             Err(error) => Err(why(error)),

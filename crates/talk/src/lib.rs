@@ -93,6 +93,8 @@ pub struct Wish {
     pub buffer: Buffer,
     /// How large to make it.
     pub size: Size,
+    /// When the picture begins that is on the screen in that size, if one is. The same is not made again.
+    pub shown: Option<Offset>,
 }
 
 /// Why there is no picture.
@@ -132,6 +134,11 @@ pub enum Answer {
         from: Offset,
         /// When the next one follows: later than `from`.
         until: Offset,
+    },
+    /// The picture of a wish is the one that it says is shown. Its buffer was not touched.
+    Same {
+        /// The number of the wish.
+        number: u64,
     },
     /// There is no picture for a wish, or, with number 0, for any.
     Failed {
@@ -225,11 +232,13 @@ impl Wish {
             Which::Exact => 0,
             Which::Near => 1,
         };
+        let shown = self.shown.map(|own| own.nanos().to_le_bytes());
         message(&[
             &self.number.to_le_bytes(),
             &self.at.nanos().to_le_bytes(),
             &size_bytes(self.size),
-            &[self.buffer.0, which],
+            &[self.buffer.0, which, u8::from(shown.is_some())],
+            &shown.unwrap_or_default(),
         ])
     }
 
@@ -244,8 +253,13 @@ impl Wish {
             1 => Which::Near,
             _ => return Err(Malformed),
         };
+        let shown = match rest.byte()? {
+            0 => None,
+            1 => Some(rest.time()?),
+            _ => return Err(Malformed),
+        };
         rest.end()?;
-        Ok(Self { number, at, which, buffer, size })
+        Ok(Self { number, at, which, buffer, size, shown })
     }
 }
 
@@ -287,6 +301,7 @@ impl Answer {
             Self::Busy { number, left } => {
                 message(&[&[4], &number.to_le_bytes(), &left.to_le_bytes()])
             }
+            Self::Same { number } => message(&[&[5], &number.to_le_bytes()]),
         }
     }
 
@@ -310,6 +325,7 @@ impl Answer {
                 Self::Failed { number, reason: *reason }
             }
             4 => Self::Busy { number: rest.u64()?, left: rest.u32()? },
+            5 => Self::Same { number: rest.u64()? },
             _ => return Err(Malformed),
         };
         rest.end()?;

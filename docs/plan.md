@@ -124,6 +124,8 @@ capstan (player)                               capstan-helper (one per open file
   or the nearest keyframe before it. The helper never offers one after the wanted time, and the
   player does not show one that goes against the direction of the drag (Engineer). The picture before
   stays until the new one is whole.
+- **What is shown is not made again.** A wish says which picture is on the screen in its size, and the
+  helper may answer that it is the same. The player believes that only where it named one (Engineer).
 - **A frame near by is never given up for the next one.** The pointer moves more often than frames
   come, so a fast drag would show nothing otherwise. An exact one is given up at once, as it may take
   seconds. These rules are in `crates/app/src/seek.rs`, which knows of no window (Engineer).

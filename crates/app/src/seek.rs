@@ -7,6 +7,7 @@
 //!   movement replaced it, a fast drag would show nothing at all.
 //! - **One near by that goes against the drag is not shown.** The picture would jump back and forth.
 //! - **Each wish has a number, and so has its answer.** One that comes late is known by it and left out.
+//! - **A wish says which picture is shown,** so that the same one is not made again.
 //! - **A wish is for a time and a size.** Only another of either is worth starting over for.
 //! - **An exact one is given up at once** when another time is wanted. It may take seconds.
 
@@ -40,6 +41,8 @@ pub(crate) struct Asked {
     pub(crate) at: Offset,
     pub(crate) which: Which,
     pub(crate) size: Size,
+    /// When the picture begins that is shown in this size.
+    pub(crate) shown: Option<Offset>,
 }
 
 /// A picture, by when it is shown.
@@ -47,6 +50,7 @@ pub(crate) struct Asked {
 struct Span {
     from: Offset,
     until: Offset,
+    size: Size,
 }
 
 #[derive(Debug)]
@@ -139,7 +143,8 @@ impl Seeker {
             _ => Which::Exact,
         };
         self.number = self.number.saturating_add(1);
-        self.asked = Some(Asked { number: self.number, at: self.at, which, size });
+        let shown = self.shown.filter(|own| own.size == size).map(|own| own.from);
+        self.asked = Some(Asked { number: self.number, at: self.at, which, size, shown });
         self.asked
     }
 
@@ -152,11 +157,11 @@ impl Seeker {
 
     /// A picture came.
     pub(crate) fn came(&mut self, number: u64, from: Offset, until: Offset) -> Came {
-        let Some(Asked { at, which, .. }) = self.answered(number) else { return Came::Late };
+        let Some(Asked { at, which, size, .. }) = self.answered(number) else { return Came::Late };
         let is_against = |own: Span| if self.is_back { from > own.from } else { from < own.from };
         let is_wanted = which == Which::Exact || !self.shown.is_some_and(is_against);
         if is_wanted {
-            self.shown = Some(Span { from, until });
+            self.shown = Some(Span { from, until, size });
         }
         if at == self.at {
             // Before the first picture or past the last, the exact one may not be of that time.
@@ -166,6 +171,17 @@ impl Seeker {
             self.is_done = self.is_shown();
         }
         if is_wanted { Came::Wanted } else { Came::Against }
+    }
+
+    /// The picture for a wish is the one that is shown. False if that was an earlier wish.
+    pub(crate) fn is_same(&mut self, number: u64) -> bool {
+        let Some(Span { from, until, .. }) = self.shown else { return false };
+        self.came(number, from, until) != Came::Late
+    }
+
+    /// The last picture that came is not shown after all.
+    pub(crate) fn lost(&mut self) {
+        (self.shown, self.is_done) = (None, false);
     }
 
     /// None came, and none will for that time. False if that was an earlier wish.
@@ -365,6 +381,34 @@ mod tests {
         assert_eq!(own.came(second, time(550), time(560)), Came::Wanted);
         assert_eq!(own.came(second, time(550), time(560)), Came::Late);
         assert_eq!(own.ask(size(200)), None);
+    }
+
+    #[test]
+    fn a_wish_says_what_is_shown() {
+        let mut own = begun();
+        own.go(time(505), Way::Jump);
+        assert_eq!(own.ask(size(100)).unwrap().shown, Some(time(0)));
+        came(&mut own, time(500), time(504));
+        // The same comes again as the exact one, and that is the end of it.
+        let last = own.ask(size(100)).unwrap();
+        assert_eq!((last.which, last.shown), (Which::Exact, Some(time(500))));
+        assert!(!own.is_same(last.number - 1));
+        assert!(own.is_same(last.number));
+        assert_eq!((own.ask(size(100)), own.shown()), (None, Some(time(500))));
+        // In another size it is not shown.
+        assert_eq!(own.ask(size(200)).unwrap().shown, None);
+    }
+
+    /// As one that came in a size that is not wanted any more, though it is wanted again later.
+    #[test]
+    fn a_picture_that_was_not_shown_is_asked_for_again() {
+        let mut own = begun();
+        own.go(time(555), Way::Step);
+        own.ask(size(100)).unwrap();
+        came(&mut own, time(550), time(560));
+        own.lost();
+        let again = own.ask(size(100)).unwrap();
+        assert_eq!((again.at, again.shown), (time(555), None));
     }
 
     #[test]
