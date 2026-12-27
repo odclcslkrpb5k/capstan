@@ -13,7 +13,9 @@ use std::fmt;
 use capstan_time::Offset;
 
 pub use handover::{hand_over, take_over};
-pub use sound::{BLOCK, BLOCK_BYTES, CHANNELS, Language, Listen, Rate, SOUND, Told, Track};
+pub use sound::{
+    ABOUT, BLOCK, BLOCK_BYTES, CHANNELS, LONGEST_ABOUT, Language, Listen, Rate, SOUND, Told, Track,
+};
 
 /// The length of every message, in bytes: the longest, a [`Answer::Shown`], and some room.
 pub const LENGTH: usize = 48;

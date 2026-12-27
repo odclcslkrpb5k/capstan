@@ -17,9 +17,9 @@ In priority order, it aims for:
 
 **Status: begun.** It plays films in MP4, Matroska (`.mkv`, `.webm`) and MPEG's own files (`.mpg`, `.vob`, `.ts`): AV1, VP9, VP8, MPEG-1 and
 MPEG-2, and H.264 and HEVC if built for it, with sound in AC-3, E-AC-3 (Dolby
-Digital), MP2, MP3 or Opus, and AAC if built for it: `capstan [--at TIME] [--paused] FILE`. A film plays as
+Digital), MP2, MP3, Opus, Vorbis, FLAC, ALAC or not compressed at all, and AAC if built for it: `capstan [--at TIME] [--paused] FILE`. A film plays as
 it is opened, unless `--paused` is given. The space bar plays and stops. Drag the shuttle, or use the keys: left and right for five seconds, `,` and
-`.` for one picture, a wheel or two fingers over the picture (an inch is some 15 seconds, or a tenth of that with Shift; down or to the right is on), Home and End, up and down for louder and softer (or the slider; above 100% soft films get louder, and what is loud is not cut off), `m` to mute, `a` for another sound track, `f` for the whole screen, `r` and `R` to turn the film clockwise and back, and `q` to quit. To go to a time, type it, as in
+`.` for one picture, a wheel or two fingers over the picture (an inch is some 15 seconds, or a tenth of that with Shift; down or to the right is on), Home and End, up and down for louder and softer (or the slider; above 100% soft films get louder, and what is loud is not cut off), `m` to mute, `a` for another sound track, `f` for the whole screen, `r` and `R` to turn the film clockwise and back, `i` for all that is known of the film (its format, colours and bit rates, and what it says about itself, such as when, where and with what it was made: Ctrl+C copies the row that is selected), and `q` to quit. To go to a time, type it, as in
 `1:23:45.678`, and press Enter. [The plan](docs/plan.md) has the design, the milestones, and what is
 still open.
 

@@ -3,8 +3,8 @@
 #![expect(clippy::unwrap_used, reason = "in a test, a panic is the report")]
 
 use capstan_talk::{
-    Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_GLIMPSE, LONGEST_SIDE, Language, Listen,
-    Malformed, Message, Quarters, Rate, Reason, Size, Told, Track, Which, Wish,
+    Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_ABOUT, LONGEST_GLIMPSE, LONGEST_SIDE,
+    Language, Listen, Malformed, Message, Quarters, Rate, Reason, Size, Told, Track, Which, Wish,
 };
 use capstan_time::Offset;
 use proptest::prelude::*;
@@ -77,6 +77,7 @@ fn told() -> impl Strategy<Value = Told> {
         tracks().prop_map(Told::Sound),
         reasons().prop_map(Told::Nothing),
         any::<u64>().prop_map(|number| Told::Block { number }),
+        (0..=u32::try_from(LONGEST_ABOUT).unwrap()).prop_map(|bytes| Told::About { bytes }),
     ]
 }
 
@@ -209,6 +210,8 @@ fn what_is_out_of_bounds_is_refused() {
     let mut bytes = glimpse(LONGEST_GLIMPSE).unwrap().write();
     bytes[21] = 1;
     assert_eq!(Ask::read(&bytes), Err(Malformed));
+    let longest = u32::try_from(LONGEST_ABOUT).unwrap();
+    assert_eq!(Told::read(&Told::About { bytes: longest + 1 }.write()), Err(Malformed));
     // And how it is turned comes after that.
     let mut bytes = glimpse(1).unwrap().write();
     bytes[25] = 4;

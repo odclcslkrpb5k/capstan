@@ -4,6 +4,7 @@
 //! All of it happens on a thread of its own. The player's main thread only leaves a wish in a slot,
 //! which never waits for the helper, the file or a full socket.
 
+mod about;
 mod helper;
 mod listener;
 
@@ -20,6 +21,7 @@ use capstan_talk::{Answer, Buffer, Glimpse, Reason, Size, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
+pub use about::about;
 use helper::{End, Helper};
 pub use listener::Listener;
 

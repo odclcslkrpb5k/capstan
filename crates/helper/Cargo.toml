@@ -21,13 +21,17 @@ capstan-talk.workspace = true
 capstan-time.workspace = true
 paranoid-aac = { workspace = true, optional = true }
 paranoid-ac3.workspace = true
+paranoid-alac.workspace = true
 paranoid-av1.workspace = true
 paranoid-film.workspace = true
 paranoid-h264 = { workspace = true, optional = true }
 paranoid-hevc = { workspace = true, optional = true }
+paranoid-flac.workspace = true
 paranoid-mpa.workspace = true
+paranoid-vorbis.workspace = true
 paranoid-mpeg2.workspace = true
 paranoid-opus.workspace = true
+paranoid-pcm.workspace = true
 paranoid-vp8.workspace = true
 paranoid-vp9.workspace = true
 

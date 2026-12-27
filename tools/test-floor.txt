@@ -4,10 +4,12 @@ capstan-coded 7
 capstan-confine 2
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 38
-capstan-helper::bin/capstan-helper 18
+capstan-helper::about 3
+capstan-helper::bin/capstan-helper 23
 capstan-helper::helper 28
-capstan-helper::sound 14
+capstan-helper::sound 17
 capstan-keeper 0
+capstan-keeper-proof::about 1
 capstan-keeper-proof::bin/capstan-keeper-proof 0
 capstan-keeper-proof::keeper 16
 capstan-keeper-proof::listener 5
@@ -19,6 +21,6 @@ capstan-talk 0
 capstan-talk::messages 9
 capstan-time 0
 capstan-time::offset 8
-capstan::bin/capstan 42
+capstan::bin/capstan 44
 capstan::cli 2
-capstan::window 22
+capstan::window 23

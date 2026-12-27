@@ -1,0 +1,119 @@
+//! The real helper that says what is known of a film, behind the real watchdog.
+//!
+//! ffmpeg gave the films their notes; what they are was told to it, not read from here.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "in a test, a panic is the report"
+)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use capstan_keeper::{Why, about};
+use capstan_talk::Reason;
+
+/// A film in a file that is gone with the test.
+struct Film(PathBuf);
+
+impl Film {
+    fn new(name: &str, bytes: &[u8]) -> Self {
+        let own = std::env::temp_dir().join(format!("capstan-about-{}-{name}", std::process::id()));
+        fs::write(&own, bytes).unwrap();
+        Self(own)
+    }
+}
+
+impl Drop for Film {
+    fn drop(&mut self) {
+        fs::remove_file(&self.0).unwrap();
+    }
+}
+
+fn told(name: &str, bytes: &[u8]) -> Result<String, Why> {
+    let film = Film::new(name, bytes);
+    about(env!("CARGO_BIN_EXE_capstan-helper").as_ref(), &film.0, Duration::from_secs(10))
+}
+
+fn bytes(film: &str) -> Vec<u8> {
+    let digits: Vec<_> = film.chars().filter_map(|own| own.to_digit(16)).collect();
+    digits.chunks(2).map(|two| u8::try_from(two[0] * 16 + two[1]).unwrap()).collect()
+}
+
+/// The rows under a heading; those of the file have none.
+fn under<'a>(text: &'a str, head: &str) -> Vec<(&'a str, &'a str)> {
+    let mut now = "";
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        match line.split_once('\t') {
+            Some(row) if now == head => rows.push(row),
+            Some(_) => {}
+            None => now = line,
+        }
+    }
+    rows
+}
+
+fn has(text: &str, head: &str, wanted: &[(&str, &str)]) {
+    let rows = under(text, head);
+    for row in wanted {
+        assert!(rows.contains(row), "{row:?} is not in {rows:?}");
+    }
+}
+
+#[test]
+fn a_film_says_what_was_told_to_it() {
+    let text = told("notes.mp4", &bytes(include_str!("../films/notes.mp4.hex"))).unwrap();
+    has(&text, "", &[("Type", "MP4"), ("Brands", "isom, av01, dby1, iso2, mp41")]);
+    let place = "27.59160° N, 86.56400° E, 8850.0 m above the sea";
+    let own = [
+        ("Title", "A hill in the morning"),
+        ("Created", "2026-07-01 06:30:00 UTC"),
+        ("Location", place),
+        ("Comment", "two"),
+        ("", "lines"),
+    ];
+    has(&text, "What it says about itself", &own);
+    let picture = [
+        ("Format", "AV1 (av01)"),
+        ("Size", "64 × 48"),
+        ("Pictures", "60"),
+        ("Rate", "23.976 a second, all as long"),
+        ("Key pictures", "3, at the most 0.834 s apart"),
+    ];
+    has(&text, "Picture", &picture);
+    // 79 packets of 256 bytes, each for 1536 samples.
+    let sound = [
+        ("Format", "AC-3, Dolby Digital (ac-3)"),
+        ("Language", "eng"),
+        ("Channels", "2, stereo"),
+        ("Sample rate", "48,000 Hz"),
+        ("Bit rate", "64.000 kbit/s"),
+    ];
+    has(&text, "Sound", &sound);
+    // A number that means nothing for this codec.
+    assert!(under(&text, "Sound").iter().all(|own| own.0 != "Bits of a sample"));
+}
+
+#[test]
+fn a_film_in_matroska_says_as_much_and_what_nobody_knows_has_its_own_name() {
+    let text = told("notes.mkv", &bytes(include_str!("../films/notes.mkv.hex"))).unwrap();
+    has(&text, "", &[("Type", "Matroska (MKV)")]);
+    let own = [("Title", "A hill"), ("Artist", "Somebody"), ("X_OWN", "kept")];
+    has(&text, "What it says about itself", &own);
+    has(&text, "Picture", &[("Pictures", "60")]);
+}
+
+#[test]
+fn what_is_no_film_or_not_there_has_a_reason() {
+    assert_eq!(told("nothing", b"nothing at all"), Err(Why::Said(Reason::NoFilm)));
+    let own = about(
+        env!("CARGO_BIN_EXE_capstan-helper").as_ref(),
+        "/nowhere/at/all".as_ref(),
+        Duration::from_secs(10),
+    );
+    assert_eq!(own, Err(Why::Said(Reason::Unreadable)));
+}

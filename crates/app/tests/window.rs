@@ -136,6 +136,11 @@ mod window {
 
         /// The player's window, once it can be seen, and its title.
         fn window(&self) -> (u32, String) {
+            self.window_with("")
+        }
+
+        /// The first of its windows whose title has these words.
+        fn window_with(&self, words: &str) -> (u32, String) {
             wait_for("a window", || {
                 let children = self.x.query_tree(self.root).ok()?.reply().ok()?.children;
                 children.into_iter().find_map(|own| {
@@ -146,8 +151,10 @@ mod window {
                         Some(String::from_utf8_lossy(&own).into_owned())
                     };
                     let (title, class) = (text(AtomEnum::WM_NAME)?, text(AtomEnum::WM_CLASS)?);
-                    (state == MapState::VIEWABLE && class.contains("capstan"))
-                        .then_some((own, title))
+                    (state == MapState::VIEWABLE
+                        && class.contains("capstan")
+                        && title.contains(words))
+                    .then_some((own, title))
                 })
             })
         }
@@ -584,6 +591,28 @@ mod window {
         loud.recv_timeout(LONG).unwrap();
         recorder.kill().unwrap();
         recorder.wait().unwrap();
+    }
+
+    /// It opens beside a film that plays on, and the same key closes it.
+    #[test]
+    fn i_tells_what_is_known_of_the_film() {
+        let film = bytes(include_str!("../../helper/films/notes.mp4.hex"));
+        let screen = Screen::new("notes.mp4", &film, &[]);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 0);
+        for _ in 0..2 {
+            screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+            screen.key(0x69);
+            let (about, title) = screen.window_with("About");
+            assert_eq!(title, "About notes.mp4");
+            screen.x.set_input_focus(InputFocus::PARENT, about, x11rb::CURRENT_TIME).unwrap();
+            screen.key(0x69);
+            wait_for("its end", || {
+                let own = screen.x.get_window_attributes(about).unwrap().reply();
+                own.map_or(true, |own| own.map_state != MapState::VIEWABLE).then_some(())
+            });
+        }
+        see_picture(&screen, window, 0);
     }
 
     #[test]

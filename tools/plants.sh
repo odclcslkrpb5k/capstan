@@ -28,6 +28,9 @@ server=crates/sound/src/server.rs
 store=crates/sound/src/store.rs
 loud=crates/app/src/loud.rs
 listener=crates/keeper/src/listener.rs
+about_app=crates/app/src/about.rs
+about_helper=crates/helper/src/about.rs
+about_keeper=crates/keeper/src/about.rs
 talk_sound=crates/talk/src/sound.rs
 paint_colour=crates/paint/src/colour.rs
 paint_scale=crates/paint/src/scale.rs
@@ -146,7 +149,7 @@ plant_sound_time_multiplied() { sed -i 's/^    scaled(place, (second.0, 1), (sec
 plant_sound_too_loud_by_its_channels() { sed -i 's/^        let most = left.max(right).max(1.0);$/        let most = left.max(right).min(1.0);/' "$sound"; }
 plant_sound_not_made_harmless() { sed -i 's/ own.clamp(-1.0, 1.0) / own /' "$listener"; }
 plant_sound_believed_unlocked() { sed -i 's/^        if !helper.is_locked_in() {$/        if helper.is_locked_in() \&\& self.track.is_some() {/' "$listener"; }
-plant_sound_of_any_number() { sed -i 's/^        if Told::read(&hear(helper, self.patience)?) != Ok(Told::Block { number }) {$/        if Told::read(\&hear(helper, self.patience)?).is_err() {/' "$listener"; }
+plant_sound_of_any_number() { sed -i 's/^        if Told::read(&helper.hear(self.patience)?) != Ok(Told::Block { number }) {$/        if Told::read(\&helper.hear(self.patience)?).is_err() {/' "$listener"; }
 plant_sound_at_any_rate() { sed -i 's/^        RATES.contains(&rate).then_some(Self(rate))$/        (rate >= *RATES.start()).then_some(Self(rate))/' "$talk_sound"; }
 plant_dependency_without_a_reason() { sed -i '/^| .seccompiler. |/d' docs/dependencies.md; }
 plant_film_ahead_of_its_sound() { sed -i 's/^            self.sound = Sound::Awaited;$/            self.sound = Sound::Unheard;/' "$pace"; }
@@ -165,7 +168,7 @@ plant_aac_always_on() { sed -i 's/^aac = \["dep:paranoid-aac"\]$/default = ["aac
 plant_aac_begins_too_late() { sed -i 's/^const LEAD: usize = 12;$/const LEAD: usize = 1;/' "$codecs_of_sound"; }
 plant_rate_as_the_file_says() { sed -i 's/&mut voice).or(Rate::new(said));$/\&mut voice).and(Rate::new(said));/' "$sound"; }
 plant_two_programmes_as_one() { sed -i 's/^            return Self((0..places.len()).map(own).collect());$/            return Self((0..1).map(own).collect());/' "$sound"; }
-plant_sides_swapped() { sed -i 's/^\( \{16\}let places: Vec<_> = frame.places.iter()\)\(.map(|own| same(\*own)).collect();\)$/\1.rev()\2/' "$codecs_of_sound"; }
+plant_sides_swapped() { sed -i 's/^\( \{16\}let places: Vec<_> = frame.places.iter()\)\(.map(|own| of_aac(\*own)).collect();\)$/\1.rev()\2/' "$codecs_of_sound"; }
 plant_too_little_in_hand() { sed -i 's/^pub(crate) const BUFFER: Duration = Duration::from_millis(400);$/pub(crate) const BUFFER: Duration = Duration::from_millis(100);/' "$server"; }
 plant_mute_forgotten() { sed -i 's/^        self.is_muted = !self.is_muted;$/        self.is_muted = true;/' "$loud"; }
 plant_volume_not_heard() { sed -i 's/^            voice.set_share(self.volume.share());$/            voice.set_share(self.volume.share().max(1.0));/' "$player"; }
@@ -203,3 +206,12 @@ plant_bounds_not_looked_at() { sed -i 's/^        let is_right = |own: &i32| bou
 plant_blocks_behind_the_end() { sed -i 's/is_some_and(|end| end <= coded)/is_some_and(|end| end < !coded)/' "$coded"; }
 plant_field_that_is_gone() { sed -i 's/^        if !is_there || among.is_field/        if !is_there \&\& among.is_field/' "$coded"; }
 plant_early_key_for_tracks_is_lost() { sed -i 's/self.early = self.early.saturating_add(by);/self.early = self.early.min(by);/' "$player"; }
+plant_i_does_nothing() { sed -i "s/^        Key::Char('i') => Message::About,$/        Key::Char('I') => Message::About,/" "$player"; }
+plant_about_not_locked_in() { sed -i 's/^    if !helper.is_locked_in() {$/    if !helper.is_locked_in() \&\& patience.is_zero() {/' "$about_keeper"; }
+plant_about_longer_than_its_room() { sed -i 's/^                if usize::try_from(bytes).map_or(true, |own| own > LONGEST_ABOUT) {$/                if usize::try_from(bytes).map_or(true, |own| own > 2 * LONGEST_ABOUT) {/' "$talk_sound"; }
+plant_text_of_a_film_not_made_harmless() { sed -i 's/own.row(&words::harmless(name), &words::harmless(value));$/own.row(\&words::harmless(name), value);/' "$about_app"; }
+plant_row_of_a_film_makes_rows() { sed -i "s/if matches!(own, '\\\\t' | '\\\\n' | '\\\\r') {/if matches!(own, '\\\\n' | '\\\\r') {/" "$about_helper"; }
+plant_south_is_north() { sed -i 's/^    let north = if latitude < 0.0 /    let north = if latitude < -90.0 /' "$about_helper"; }
+plant_vorbis_without_the_one_before() { sed -i 's/^            Self::Vorbis(_) => LEAD_OF_VORBIS,$/            Self::Vorbis(_) => return Lead { packets: 0, samples: 0 },/' "$codecs_of_sound"; }
+plant_samples_of_24_bits_too_soft() { sed -i 's/^    let up = 32_u32.checked_sub(depth)/    let up = 31_u32.checked_sub(depth)/' "$codecs_of_sound"; }
+plant_which_byte_is_first_not_read() { sed -i 's/^                let setup = track.setup(\*b"pcmC").or_else(|| track.setup(\*b"enda"));$/                let setup = track.setup(*b"pcmC").filter(|own| own.is_empty());/' "$codecs_of_sound"; }

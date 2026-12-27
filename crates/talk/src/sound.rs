@@ -8,6 +8,12 @@ use crate::{Malformed, Message, Reader, Reason, message};
 /// What the helper is told after the name of the film, to be the one for sound. The number of a [`Track`] may follow.
 pub const SOUND: &str = "sound";
 
+/// What the helper is told after the name of the film, to say what is known of it, in words: [`Told::About`]. It is another that does only this.
+pub const ABOUT: &str = "about";
+
+/// The most bytes of those words: some thousands of rows, of which nobody reads more.
+pub const LONGEST_ABOUT: usize = 256 << 10;
+
 /// Channels of what is played: left and right. The helper makes two of however many there are.
 pub const CHANNELS: usize = 2;
 
@@ -112,6 +118,11 @@ pub enum Told {
         /// The number of the question.
         number: u64,
     },
+    /// The words about a film are where both can see them, in UTF-8.
+    About {
+        /// So many bytes, [`LONGEST_ABOUT`] at the most.
+        bytes: u32,
+    },
 }
 
 impl Told {
@@ -127,6 +138,7 @@ impl Told {
             ]),
             Self::Nothing(reason) => message(&[&[8], &[reason.number()]]),
             Self::Block { number } => message(&[&[9], &number.to_le_bytes()]),
+            Self::About { bytes } => message(&[&[10], &bytes.to_le_bytes()]),
         }
     }
 
@@ -147,6 +159,13 @@ impl Told {
             }
             8 => Self::Nothing(rest.reason()?),
             9 => Self::Block { number: rest.u64()? },
+            10 => {
+                let bytes = rest.u32()?;
+                if usize::try_from(bytes).map_or(true, |own| own > LONGEST_ABOUT) {
+                    return Err(Malformed);
+                }
+                Self::About { bytes }
+            }
             _ => return Err(Malformed),
         };
         rest.end()?;

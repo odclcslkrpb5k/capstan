@@ -104,6 +104,22 @@ impl Helper {
         Ok(whole)
     }
 
+    /// Waits for a whole message.
+    pub(crate) fn hear(&self, patience: Duration) -> Result<Message, Broken> {
+        let begun = Instant::now();
+        let mut part = Vec::new();
+        loop {
+            if let Some(message) = self.receive(&mut part)? {
+                return Ok(message);
+            }
+            let left = patience.saturating_sub(begun.elapsed());
+            if left.is_zero() {
+                return Err(Broken::Hung);
+            }
+            self.wait(left)?;
+        }
+    }
+
     /// Until something of it can be read, or the time is over.
     pub(crate) fn wait(&self, most: Duration) -> Result<(), Broken> {
         wait(&mut [PollFd::new(&self.talk, PollFlags::IN)], Some(most))

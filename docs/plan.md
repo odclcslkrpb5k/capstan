@@ -363,12 +363,17 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   (done 2026-12-27); Matroska and WebM with what is there already (done 2026-12-27: begun as long films in packets are, by the film's cues or by trying places;
   25 minutes and 3.8 GB, under the same conditions as the recording above and with a load of 6 to 9, are open after 5 ms with cues and 4 without (medians of 5),
   and an exact picture anywhere is there after 38 and 24 ms (n 40, p95 58 and 53), sound elsewhere after 2 and 4 ms (p95 3 and 6). What an encoder put after the end of the sound is still heard, some hundredths of a second); VP9 and
-  VP8; MPEG-4 part 2 and AVI. MP3 and Opus (in MP4 done 2026-12-27) come after AAC. So M3 is built with
+  VP8; MPEG-4 part 2 and AVI. MP3 and Opus (in MP4 done 2026-12-27) come after AAC; Vorbis, FLAC, ALAC and plain samples of every kind done 2026-12-27. So M3 is built with
   uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen (done), choosing tracks of sound (done 2026-12-27: a key, or a button where there are several, goes to the
   next one that can be played. The helper for sound is told its number and begins anew, and the film waits as after a jump), subtitles
   (wanted, not critical), installing (from a checkout done 2026-12-27, `tools/install`: the player and its helper are put in place as a pair, and
   the pair before stays for players that still run), releases. Whether a release has the formats under patents is the owner's to decide.
+  What is known of a film (done 2026-12-27: `i`): its format, sizes, colours, rates and times, and its own notes, with the place where it was made. A third
+  helper reads that when it is asked for, and ends with the answer (Eliminate: opening a film takes no longer for it, and whatever it breaks over, the film goes on).
+  It is text, of 256 KiB at the most, and it may be anybody's: the player checks that it is UTF-8 and shows signs that are invisible, turn the direction of writing or
+  command a terminal as their numbers (Engineer). What is left of the risk is that the toolkit lays out words that a stranger chose, as it does with the names of files. The place is
+  shown and copied, and sent nowhere.
 - **Stretch goals:** playlists and network streams. A stream brings its own hostile input, so it
   will need a process of its own that talks to the network and to nothing else. And files of sound
   alone, as paranoid-codecs brings them, with pictures of the sound if they are wanted: its waveform and

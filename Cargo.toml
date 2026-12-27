@@ -24,17 +24,21 @@ capstan-time = { path = "crates/time" }
 # Numbers of system calls and their flags, for the filter. Nothing of it is called.
 libc = "=0.2.192"
 # Containers and codecs, all from one commit.
-paranoid-av1 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d", features = ["threads"] }
-paranoid-aac = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d" }
-paranoid-ac3 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d" }
-paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d" }
-paranoid-h264 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d", features = ["threads"] }
-paranoid-hevc = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d", features = ["threads"] }
-paranoid-mpa = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d" }
-paranoid-mpeg2 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d", features = ["threads"] }
-paranoid-opus = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d" }
-paranoid-vp8 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d" }
-paranoid-vp9 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f2f972092fb0d52abb39e81809454576af1bc71d", features = ["threads"] }
+paranoid-av1 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc", features = ["threads"] }
+paranoid-aac = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-ac3 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-h264 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc", features = ["threads"] }
+paranoid-hevc = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc", features = ["threads"] }
+paranoid-mpa = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-mpeg2 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc", features = ["threads"] }
+paranoid-opus = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-alac = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-flac = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-pcm = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-vorbis = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-vp8 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc" }
+paranoid-vp9 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "dbe6942af83d4afd51597d4254eb0875c88a61dc", features = ["threads"] }
 # Windows.
 paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "b9fed8d517b0e67e3587ee2569772ca2d884fed2" }
 # The sound server, PipeWire or PulseAudio, over its socket.

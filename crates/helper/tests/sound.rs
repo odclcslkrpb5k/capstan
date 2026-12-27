@@ -184,6 +184,75 @@ fn sound_in_packets_is_where_the_film_has_it() {
     }
 }
 
+/// 4800 samples whose values are known: a tone of 1000 Hz from the 960th on, a quarter and an eighth of the loudest.
+#[test]
+fn sound_without_loss_is_as_it_was_to_the_last_sample() {
+    // Half of what its numbers are apart, and what a float is off. (Those of mu-law are 512 apart where they are
+    // as high as here: ITU-T G.711.)
+    let whole = 0.6 / 32_768.0;
+    for (name, film, most) in [
+        ("low-first", include_str!("../films/plain-low-first.mov.hex"), whole),
+        ("high-first", include_str!("../films/plain-high-first.mov.hex"), whole),
+        ("real", include_str!("../films/plain-real.mkv.hex"), 1e-6),
+        ("whole", include_str!("../films/plain-whole.mp4.hex"), whole),
+        ("law", include_str!("../films/plain-law.mov.hex"), 1.01 / 128.0),
+        ("flac", include_str!("../films/flac.mp4.hex"), whole),
+        ("alac", include_str!("../films/alac.mp4.hex"), whole),
+    ] {
+        let film = Film::new(name, &bytes(film));
+        let mut listener = film.listen();
+        let all = all(&mut listener);
+        let mut wave = [0_f32; 48];
+        for (at, own) in wave.iter_mut().enumerate() {
+            *own = (f32::from(u8::try_from(at).unwrap()) / 48.0 * std::f32::consts::TAU).sin();
+        }
+        for (at, both) in all.chunks(2).enumerate() {
+            let loud = if (960..4800).contains(&at) { wave[at % 48] } else { 0.0 };
+            for (own, wanted) in both.iter().zip([loud / 4.0, loud / 8.0]) {
+                assert!((own - wanted).abs() <= most, "{name}: {own}, not {wanted}, at {at}");
+            }
+        }
+        // And from the middle on. Matroska counts in thousandths of a second, of which this is half of one.
+        let off = if name == "real" { 24 } else { 0 };
+        for from in [1000, 3001] {
+            let own = listener.block(from).unwrap();
+            let at = usize::try_from(from).unwrap();
+            let is_there = |at: usize| own[..1500] == all[at * 2..at * 2 + 1500];
+            assert!((at - off..=at + off).any(is_there), "{name} from {from}");
+        }
+    }
+}
+
+/// ffmpeg hears the tone of Vorbis at 48,145 as well, by the times that the film has: its first packet has nothing to be heard, and the
+/// next begins after 3 ms.
+#[test]
+fn flac_and_vorbis_are_where_the_film_has_them() {
+    has_the_tone("flac-long", FLAC[0], [0.25, 0.125], 48_000);
+    has_the_tone("flac-six", FLAC[1], [0.25 * SHARE; 2], 48_000);
+    has_the_tone("vorbis", VORBIS[0], [0.25, 0.125], 48_145);
+    has_the_tone("vorbis-six", VORBIS[1], [0.25 * SHARE; 2], 48_145);
+}
+
+/// But for the thousandths of a second that Matroska counts in: the tone goes on as it does in the whole film, and nothing is missing.
+#[test]
+fn vorbis_is_the_same_from_wherever_it_begins() {
+    let film = Film::new("vorbis-from", &bytes(VORBIS[0]));
+    let mut listener = film.listen();
+    let all = all(&mut listener);
+    for from in [50_000_u64, 61_003, 72_500, 80_000, 99_999] {
+        let own = listener.block(from).unwrap();
+        let at = usize::try_from(from).unwrap();
+        // Half a thousandth of a second, for the place of the packet and for that in the whole film.
+        let is_there = |at: usize| own[..1500] == all[at * 2..at * 2 + 1500];
+        assert!((at - 48..=at + 48).any(is_there), "from {from}");
+    }
+}
+
+const FLAC: [&str; 2] =
+    [include_str!("../films/flac.mkv.hex"), include_str!("../films/flac-six.mkv.hex")];
+const VORBIS: [&str; 2] =
+    [include_str!("../films/vorbis.webm.hex"), include_str!("../films/vorbis-six.webm.hex")];
+
 /// It says itself what it is there, and no other box does.
 #[cfg(feature = "aac")]
 #[test]
@@ -279,7 +348,7 @@ fn damage_is_heard_only_where_it_is() {
     assert!((1..=1536 * 2 * 6).contains(&other), "{other}");
 }
 
-/// Four tracks: a tone in English; one in FLAC, which is not there yet; silence in German, which is the one that is meant for all; and
+/// Four tracks: a tone in English; one of a kind that nobody knows; silence in German, which is the one that is meant for all; and
 /// a tone in no language, whose right side is the louder one.
 #[test]
 fn each_track_can_be_heard_that_can_be_played() {

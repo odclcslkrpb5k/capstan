@@ -9,9 +9,9 @@ use std::os::fd::AsFd as _;
 use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use capstan_talk::{BLOCK_BYTES, Listen, Message, SOUND, Told, Track};
+use capstan_talk::{BLOCK_BYTES, Listen, SOUND, Told, Track};
 use rustix::fs::MemfdFlags;
 
 use crate::helper::Helper;
@@ -115,7 +115,7 @@ impl Listener {
         told.extend(wanted.as_deref());
         let helper = Helper::start(&self.program, &told, &[self.shared.as_fd()])
             .map_err(|_error| Lost::Over(Why::NotStarted))?;
-        let told = hear(&helper, self.patience)?;
+        let told = helper.hear(self.patience)?;
         if !helper.is_locked_in() {
             return Err(Lost::Helper(Broken::NotLockedIn));
         }
@@ -124,7 +124,9 @@ impl Listener {
             Told::Nothing(reason) if self.track.is_none() => {
                 return Err(Lost::Over(Why::Said(reason)));
             }
-            Told::Nothing(_) | Told::Block { .. } => return Err(Broken::Nonsense.into()),
+            Told::Nothing(_) | Told::Block { .. } | Told::About { .. } => {
+                return Err(Broken::Nonsense.into());
+            }
         };
         if self.track.is_some_and(|own| own != track) {
             return Err(Broken::Nonsense.into());
@@ -142,7 +144,7 @@ impl Listener {
             return Err(Broken::Hung);
         }
         // A second answer to the last question would be taken here, and is wrong.
-        if Told::read(&hear(helper, self.patience)?) != Ok(Told::Block { number }) {
+        if Told::read(&helper.hear(self.patience)?) != Ok(Told::Block { number }) {
             return Err(Broken::Nonsense);
         }
         // It is copied first: the helper could still change what is there.
@@ -161,22 +163,6 @@ enum Lost {
 impl From<Broken> for Lost {
     fn from(how: Broken) -> Self {
         Self::Helper(how)
-    }
-}
-
-/// Waits for a whole message.
-fn hear(helper: &Helper, patience: Duration) -> Result<Message, Broken> {
-    let begun = Instant::now();
-    let mut part = Vec::new();
-    loop {
-        if let Some(message) = helper.receive(&mut part)? {
-            return Ok(message);
-        }
-        let left = patience.saturating_sub(begun.elapsed());
-        if left.is_zero() {
-            return Err(Broken::Hung);
-        }
-        helper.wait(left)?;
     }
 }
 

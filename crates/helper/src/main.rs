@@ -1,8 +1,10 @@
 //! Capstan's helper: the only program that reads a film. `capstan-helper FILM` makes pictures of it, and
 //! `capstan-helper FILM sound [NUMBER]` sound: two processes, so that neither waits for the other or ends with it.
+//! `capstan-helper FILM about` says what is known of it, in words, and does nothing else.
 //! The player starts both, with a socket to it as standard input. Each locks itself in before it reads
 //! a byte, and then answers until the player goes away: `docs/plan.md`, section 3.
 
+mod about;
 mod codec;
 #[cfg(test)]
 mod drag;
@@ -27,7 +29,10 @@ use std::{env, panic, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Turn, paint};
-use capstan_talk::{Answer, BLOCK_BYTES, LONGEST_SIDE, Reason, SOUND, Size, Told, Wish, take_over};
+use capstan_talk::{
+    ABOUT, Answer, BLOCK_BYTES, LONGEST_ABOUT, LONGEST_SIDE, Reason, SOUND, Size, Told, Wish,
+    take_over,
+};
 use capstan_time::Offset;
 
 use codec::Picture;
@@ -37,7 +42,7 @@ use wishes::Wishes;
 /// Address space: for the frames of [`film::Room`], what is made of them, and each thread's stack.
 const MEMORY: u64 = 4 << 30;
 
-/// Address space of the helper for sound: for the index, which is 64 MiB at the most and for a moment twice that,
+/// Address space of the helpers for sound and for words: for the index, which is 64 MiB at the most and for a moment twice that,
 /// and little else.
 const MEMORY_OF_SOUND: u64 = 512 << 20;
 
@@ -56,6 +61,7 @@ fn main() -> ExitCode {
             // What is no number is as none: the player hears which it is.
             listen(&path, wanted.and_then(|own| own.to_str()?.parse().ok()))
         }
+        (Some(path), Some(what), None) if what == ABOUT => tell(&path),
         _ => return ExitCode::FAILURE,
     };
     match done {
@@ -102,6 +108,28 @@ fn listen(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
     talk.write_all(&Told::Sound(sound.track()).write())?;
     let [shared] = shared;
     sound.serve(&mut talk, &shared)
+}
+
+/// The helper that says what is known of a film. Ends well when the player closes the socket: until then it stays, as the player wants to see
+/// that it is locked in.
+fn tell(path: &OsStr) -> Result<(), Box<dyn Error>> {
+    let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let shared = take_over(&talk)?.map(File::from);
+    let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(LONGEST_ABOUT)? };
+    let film = lock(path, &talk, &shared, limits)?;
+    let [shared] = shared;
+    let own = film.as_ref().ok_or(Reason::Unreadable);
+    let told = match own.and_then(|(file, length)| contained(|| about::text(file, *length))) {
+        Ok(text) => {
+            shared.write_all_at(text.as_bytes(), 0)?;
+            Told::About { bytes: u32::try_from(text.len())? }
+        }
+        Err(reason) => Told::Nothing(reason),
+    };
+    talk.write_all(&told.write())?;
+    // Nothing more is said to it, so that this is its end.
+    io::copy(&mut talk, &mut io::sink())?;
+    Ok(())
 }
 
 /// The helper for pictures. Ends well when the player closes the socket.

@@ -17,11 +17,12 @@ use capstan_sound::{News, Voice, users_server};
 use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Track, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
-    App, Buffer, Buffers, Button, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key, Label,
+    App, Buffer, Buffers, Button, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key, Label, Moment,
     MouseButton, Options, Panel, Program, Row, Showing, Shuttle, Shuttling, Size, Stills, Surface,
     Time, Ui, UiError, Window, WindowId, run,
 };
 
+use crate::about::{self, Facts};
 use crate::args::Request;
 use crate::loud::{Hearing, MOST, Said, Volume};
 use crate::pace::Pace;
@@ -37,6 +38,9 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// The same for its sound. A block takes some milliseconds, so what takes this long is a disk. It is less than the
 /// seconds of sound that are decoded ahead.
 const PATIENCE_FOR_SOUND: Duration = Duration::from_secs(3);
+
+/// And how long the one may take that says what is known of the film: it may have to go through half a gigabyte, on a slow disk.
+const PATIENCE_FOR_WORDS: Duration = Duration::from_secs(20);
 
 /// After this the window comes without a picture.
 const LATE: Duration = Duration::from_millis(250);
@@ -107,6 +111,14 @@ enum Message {
     Fullscreen,
     /// Clockwise, or back.
     Turn(bool),
+    /// What is known of the film: to see it, or not any more.
+    About,
+    /// It is there. With the key that asked for it.
+    Known(Result<String, capstan_keeper::Why>, Option<Moment>),
+    /// To have the value on the clipboard that is selected there.
+    Copy,
+    /// Its window is gone.
+    AboutGone,
     Quit,
     Rest(bool),
 }
@@ -186,6 +198,7 @@ struct Player {
     waiting: Option<Showing>,
     /// The window and what is in it.
     shown: Option<(WindowId, Widgets)>,
+    about: about::Page<Message>,
     /// Until there is a window.
     alive: Option<KeepAlive>,
     /// Whether anything went wrong, for the status at the end.
@@ -237,6 +250,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             free: Buffer::ALL.to_vec(),
             waiting: None,
             shown: None,
+            about: about::Page::Closed,
             alive: Some(program.keep_alive()),
             failed: Rc::clone(&failed),
         })
@@ -320,6 +334,7 @@ fn key(own: Key) -> Option<Message> {
         Key::Char('r') => Message::Turn(false),
         Key::Char('R') => Message::Turn(true),
         Key::Char('g') => Message::Ask(None),
+        Key::Char('i') => Message::About,
         Key::Char(own) if own.is_ascii_digit() => Message::Ask(Some(own)),
         Key::Escape => Message::Leave,
         Key::Char(_)
@@ -552,6 +567,46 @@ impl Player {
         self.free.retain(|free| *free != own);
         self.asked = Some(own);
         self.keeper.want(Wish { number, at, which, buffer, size, turn: self.turn, shown });
+    }
+
+    /// Looks for what is known of the film, on a thread as it takes its time; or closes the window with it.
+    fn ask_about(&mut self, program: &mut Program<Message>) {
+        match self.about {
+            about::Page::Open(window, _) => program.close(window),
+            about::Page::Coming => {}
+            about::Page::Closed => {
+                let (helper, film) = self.source.clone();
+                let (proxy, moment) = (program.proxy(), program.moment());
+                let look = move || {
+                    let own = capstan_keeper::about(&helper, &film, PATIENCE_FOR_WORDS);
+                    proxy.send(Message::Known(own, moment)).unwrap_or_default();
+                };
+                if thread::Builder::new().name("about".into()).spawn(look).is_ok() {
+                    self.about = about::Page::Coming;
+                }
+            }
+        }
+    }
+
+    fn show_about(
+        &mut self,
+        program: &mut Program<Message>,
+        told: &Result<String, capstan_keeper::Why>,
+        moment: Option<Moment>,
+    ) -> Result<(), UiError> {
+        self.about = about::Page::Closed;
+        let Some((film, _)) = self.shown else { return Ok(()) };
+        let facts = Facts::new(&self.source.1, told.as_deref().map_err(|why| *why));
+        let window = Window::new(format!("About {}", self.name)).follows(film).answers(moment);
+        let window = window.on_closed(Message::AboutGone);
+        let own = program.open(window, |ui| {
+            ui.on_key(|own, held| about_key(own, held.ctrl));
+            about::build(ui, facts)
+        })?;
+        if let Some((window, sheet)) = own {
+            self.about = about::Page::Open(window, sheet);
+        }
+        Ok(())
     }
 
     /// Turns the film by a quarter, within the window as it is. What was made for the other way is of no use.
@@ -849,6 +904,15 @@ fn buffer_of(buffer: Buffer) -> Option<capstan_talk::Buffer> {
     capstan_talk::Buffer::new(u8::try_from(buffer.number()).ok()?)
 }
 
+/// The keys of the window with what is known of the film.
+fn about_key(own: Key, is_with_ctrl: bool) -> Option<Message> {
+    if own == Key::Char('c') && is_with_ctrl {
+        Some(Message::Copy)
+    } else {
+        matches!(own, Key::Escape | Key::Char('i' | 'q')).then_some(Message::About)
+    }
+}
+
 impl App for Player {
     type Message = Message;
 
@@ -878,6 +942,19 @@ impl Player {
         match message {
             Message::Play => self.play(program),
             Message::Turn(is_back) => self.turn(program, is_back),
+            Message::About => {
+                self.ask_about(program);
+                Ok(())
+            }
+            Message::Known(told, moment) => self.show_about(program, &told, moment),
+            Message::Copy => {
+                let about::Page::Open(window, sheet) = self.about else { return Ok(()) };
+                program.window(window).map_or(Ok(()), |ui| about::copy(ui, sheet))
+            }
+            Message::AboutGone => {
+                self.about = about::Page::Closed;
+                Ok(())
+            }
             Message::Quit => {
                 // As if the user had closed it.
                 if let Some((window, _)) = self.shown {

@@ -28,6 +28,11 @@ pub(crate) enum Voice {
     /// MP2 and MP3.
     Mpeg(Box<paranoid_mpa::Decoder>),
     Opus(Box<paranoid_opus::Decoder>),
+    Vorbis(Box<paranoid_vorbis::Decoder>),
+    Flac(Box<paranoid_flac::Decoder>),
+    Alac(Box<paranoid_alac::Decoder>),
+    /// Plain samples, with what the film says of how many there are in a second. Those of discs say it themselves.
+    Plain(Box<paranoid_pcm::Decoder>, u32),
     #[cfg(feature = "aac")]
     Aac(Box<paranoid_aac::Decoder>),
     /// AAC whose packets say themselves what they are, as in MPEG's streams.
@@ -45,6 +50,18 @@ impl Voice {
                 let own = paranoid_opus::Decoder::new(track.setup(*b"dOps")?).ok()?;
                 Some(Self::Opus(Box::new(own)))
             }
+            b"vorb" => {
+                let own = paranoid_vorbis::Decoder::new(track.setup(*b"priv")?).ok()?;
+                Some(Self::Vorbis(Box::new(own)))
+            }
+            b"fLaC" => {
+                let own = paranoid_flac::Decoder::new(track.setup(*b"dfLa")?).ok()?;
+                Some(Self::Flac(Box::new(own)))
+            }
+            b"alac" => {
+                let own = paranoid_alac::Decoder::new(track.setup(*b"alac")?).ok()?;
+                Some(Self::Alac(Box::new(own)))
+            }
             #[cfg(feature = "aac")]
             b"mp4a" => {
                 let own = paranoid_aac::Decoder::new(track.setup(*b"esds")?).ok()?;
@@ -52,7 +69,14 @@ impl Voice {
             }
             #[cfg(feature = "aac")]
             b"adts" | b"latm" => Some(Self::AacStream(Box::new(paranoid_aac::Stream::new()))),
-            _ => None,
+            _ => {
+                let said = track.sound?;
+                // `QuickTime` says in a box of its own which byte comes first.
+                let setup = track.setup(*b"pcmC").or_else(|| track.setup(*b"enda"));
+                let kind = paranoid_pcm::Kind::of(track.codec, said.bits, setup)?;
+                let own = paranoid_pcm::Decoder::new(kind, said.channels).ok()?;
+                Some(Self::Plain(Box::new(own), said.rate))
+            }
         }
     }
 
@@ -62,6 +86,9 @@ impl Voice {
             // Which of both it is, is told by its frames. MP2 would do with less.
             Self::Mpeg(_) => paranoid_mpa::Decoder::LEAD_THREE,
             Self::Opus(_) => return Lead { packets: 0, samples: LEAD_OF_OPUS },
+            Self::Vorbis(_) => LEAD_OF_VORBIS,
+            // Each packet has all that it needs.
+            Self::Flac(_) | Self::Alac(_) | Self::Plain(..) => 0,
             #[cfg(feature = "aac")]
             Self::Aac(_) | Self::AacStream(_) => LEAD,
         };
@@ -73,6 +100,9 @@ impl Voice {
             Self::Ac3(own) => own.reset(),
             Self::Mpeg(own) => own.reset(),
             Self::Opus(own) => own.reset(),
+            Self::Vorbis(own) => own.reset(),
+            Self::Plain(own, _) => own.reset(),
+            Self::Flac(_) | Self::Alac(_) => {}
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
             #[cfg(feature = "aac")]
@@ -113,14 +143,59 @@ impl Voice {
             }
             Self::Opus(own) => {
                 let frame = own.frame(bytes);
-                let places: Vec<_> = frame.places.iter().map(|own| same_as_opus(*own)).collect();
+                let places: Vec<_> = frame.places.iter().map(|own| of_opus(*own)).collect();
                 let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
                 heard.push(Heard { rate: paranoid_opus::RATE, all, at: None });
+            }
+            Self::Vorbis(own) => {
+                let rate = own.rate();
+                let frame = own.frame(bytes);
+                let places: Vec<_> = frame.places.iter().map(|own| of_vorbis(*own)).collect();
+                let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
+                // The first one after a reset has nothing to be heard, so that its time is no place for the next.
+                if !all.is_empty() {
+                    heard.push(Heard { rate, all, at: None });
+                }
+            }
+            Self::Flac(own) => {
+                let mut rest = bytes;
+                while !rest.is_empty() {
+                    let frame = own.frame(rest).map_err(|_error| Reason::TooMuch)?;
+                    let places: Vec<_> = frame.places.iter().map(|own| of_flac(*own)).collect();
+                    let samples = parts(frame.samples, frame.depth)?;
+                    let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
+                    heard.push(Heard { rate: frame.rate, all, at: None });
+                    rest = match rest.get(frame.bytes..) {
+                        Some(own) if frame.bytes > 0 => own,
+                        _ => break,
+                    };
+                }
+            }
+            Self::Alac(own) => {
+                let (rate, depth) = (own.info().rate, own.info().depth);
+                let frame = own.frame(bytes);
+                let places: Vec<_> = frame.places.iter().map(|own| of_alac(*own)).collect();
+                let samples = parts(frame.samples, depth)?;
+                let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
+                heard.push(Heard { rate, all, at: None });
+            }
+            Self::Plain(own, rate) => {
+                let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+                let places: Vec<_> = frame.places.iter().map(|own| of_plain(*own)).collect();
+                let share = Share::new(&places, SIDE, SIDE, false);
+                let all = match frame.samples {
+                    paranoid_pcm::Samples::Whole { depth, own } => {
+                        share.mix_all(&parts(own, depth)?)?
+                    }
+                    paranoid_pcm::Samples::Real(own) => share.mix_all(own)?,
+                    _ => return Err(Reason::Unsupported),
+                };
+                heard.push(Heard { rate: frame.rate.unwrap_or(*rate), all, at: None });
             }
             #[cfg(feature = "aac")]
             Self::Aac(own) => {
                 let frame = own.frame(bytes);
-                let places: Vec<_> = frame.places.iter().map(|own| same(*own)).collect();
+                let places: Vec<_> = frame.places.iter().map(|own| of_aac(*own)).collect();
                 let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
                 heard.push(Heard { rate: frame.rate, all, at: None });
             }
@@ -131,7 +206,7 @@ impl Voice {
                     own.finish();
                 }
                 while let Some(frame) = own.frame().map_err(|_error| Reason::TooMuch)? {
-                    let places: Vec<_> = frame.places.iter().map(|own| same(*own)).collect();
+                    let places: Vec<_> = frame.places.iter().map(|own| of_aac(*own)).collect();
                     let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
                     heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
                 }
@@ -158,21 +233,23 @@ const _: () = assert!(LEAD >= paranoid_aac::Decoder::LEAD, "it needs so many at 
 /// is what ITU-R BS.775 has for it.
 const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
-/// Each decoder has names of its own for where a speaker is.
-fn same_as_opus(own: paranoid_opus::Place) -> Place {
-    use paranoid_opus::Place as From;
-    match own {
-        From::Left => Place::Left,
-        From::Right => Place::Right,
-        From::Center => Place::Center,
-        From::Low => Place::Low,
-        From::BackLeft => Place::BackLeft,
-        From::BackRight => Place::BackRight,
-        From::BackCenter => Place::BackCenter,
-        From::SideLeft => Place::SideLeft,
-        From::SideRight => Place::SideRight,
-        From::Further(own) => further(own),
-    }
+/// How many packets of Vorbis come before the first that is wanted: each is heard together with the one before.
+const LEAD_OF_VORBIS: usize = 1;
+const _: () = assert!(paranoid_vorbis::LEAD == 1, "it needs so many");
+
+/// Whole numbers of so many bits as parts of the loudest there is, which is 1.
+fn parts(own: &[i32], depth: u32) -> Result<Vec<f32>, Reason> {
+    let up = 32_u32.checked_sub(depth).filter(|own| *own < 32).ok_or(Reason::Damaged)?;
+    let mut all = Vec::new();
+    all.try_reserve_exact(own.len()).map_err(|_error| Reason::TooMuch)?;
+    all.extend(own.iter().map(|own| {
+        // As two halves, of which a float has every value: so it is rounded once, where they are added.
+        let [first, second, third, fourth] = own.wrapping_shl(up).to_be_bytes();
+        let high = f32::from(i16::from_be_bytes([first, second])) / 32_768.0;
+        let low = f32::from(u16::from_be_bytes([third, fourth])) / 32_768.0 / 65_536.0;
+        high + low
+    }));
+    Ok(all)
 }
 
 /// Nobody says where these are. They come in pairs mostly, and are to be heard.
@@ -180,25 +257,57 @@ fn further(own: u8) -> Place {
     if own.is_multiple_of(2) { Place::SideLeft } else { Place::SideRight }
 }
 
-/// See [`same_as_opus`].
+/// Each decoder has names of its own for where a speaker is. Most are the same in all.
+macro_rules! places {
+    ($name:ident, $theirs:ident, [$($same:ident),*], $($other:pat => $ours:expr),*) => {
+        fn $name(own: $theirs::Place) -> Place {
+            use $theirs::Place as From;
+            match own {
+                From::Left => Place::Left,
+                From::Right => Place::Right,
+                From::Center => Place::Center,
+                From::Low => Place::Low,
+                From::BackLeft => Place::BackLeft,
+                From::BackRight => Place::BackRight,
+                From::BackCenter => Place::BackCenter,
+                $(From::$same => Place::$same,)*
+                $($other => $ours,)*
+            }
+        }
+    };
+}
+
+places!(of_opus, paranoid_opus, [SideLeft, SideRight], From::Further(own) => further(own));
+places!(of_vorbis, paranoid_vorbis, [SideLeft, SideRight], From::Further(own) => further(own));
+places!(of_plain, paranoid_pcm, [SideLeft, SideRight], From::Further(own) => further(own));
+places!(of_flac, paranoid_flac, [SideLeft, SideRight],);
+places!(
+    of_alac, paranoid_alac, [],
+    From::NearLeft => Place::LeftOfCenter,
+    From::NearRight => Place::RightOfCenter
+);
 #[cfg(feature = "aac")]
-fn same(own: paranoid_aac::Place) -> Place {
-    use paranoid_aac::Place as From;
-    match own {
-        From::Left => Place::Left,
-        From::Right => Place::Right,
-        From::Center => Place::Center,
-        From::Low => Place::Low,
-        From::BackLeft => Place::BackLeft,
-        From::BackRight => Place::BackRight,
-        From::LeftOfCenter => Place::LeftOfCenter,
-        From::RightOfCenter => Place::RightOfCenter,
-        From::BackCenter => Place::BackCenter,
-        From::SideLeft => Place::SideLeft,
-        From::TopFrontLeft => Place::TopFrontLeft,
-        From::TopFrontRight => Place::TopFrontRight,
-        From::SecondLow => Place::SecondLow,
-        From::SideRight => Place::SideRight,
-        From::Further(own) => further(own),
+places!(
+    of_aac, paranoid_aac,
+    [SideLeft, SideRight, LeftOfCenter, RightOfCenter, TopFrontLeft, TopFrontRight, SecondLow],
+    From::Further(own) => further(own)
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_numbers_are_parts_of_the_loudest() {
+        for (depth, most) in [(8, 127), (16, 32_767), (24, 8_388_607), (32, i32::MAX)] {
+            let own = parts(&[0, -most - 1, most, (most / 2) + 1, -1], depth).unwrap();
+            assert_eq!(own[..2], [0.0, -1.0], "{depth}");
+            // The loudest has less than 1 below it, and as a float of 24 bits may be rounded to it.
+            assert!(own[2] > 0.99 && own[2] <= 1.0, "{depth}: {}", own[2]);
+            assert_eq!(own[3].to_bits(), 0.5_f32.to_bits(), "{depth}");
+            assert!(own[4] < 0.0 && own[4] >= -1.0 / 128.0, "{depth}: {}", own[4]);
+        }
+        assert_eq!(parts(&[1], 0), Err(Reason::Damaged));
+        assert_eq!(parts(&[1], 33), Err(Reason::Damaged));
     }
 }

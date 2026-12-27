@@ -13,16 +13,23 @@ const LONGEST: usize = 120;
 /// invisible, turns the direction of writing or is obeyed by a terminal shown as its number.
 pub(crate) fn name(file: &Path) -> String {
     let own = file.file_name().unwrap_or(file.as_os_str()).to_string_lossy();
+    let first: String = own.chars().take(LONGEST).collect();
+    let mut shown = harmless(&first);
+    if own.chars().nth(LONGEST).is_some() {
+        shown.push('…');
+    }
+    shown
+}
+
+/// Text of anybody's, with everything in it that is invisible, turns the direction of writing or is obeyed by a terminal shown as its number.
+pub(crate) fn harmless(own: &str) -> String {
     let mut shown = String::new();
-    for sign in own.chars().take(LONGEST) {
+    for sign in own.chars() {
         if matches!(sign, '\'' | '"' | '\\') {
             shown.push(sign);
         } else {
             shown.extend(sign.escape_debug());
         }
-    }
-    if own.chars().nth(LONGEST).is_some() {
-        shown.push('…');
     }
     shown
 }

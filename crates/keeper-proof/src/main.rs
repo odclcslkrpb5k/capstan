@@ -13,8 +13,8 @@ use std::{env, process, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_talk::{
-    Answer, Ask, BLOCK_BYTES, Buffer, Glimpse, LENGTH, Listen, Rate, Reason, SOUND, Size, Told,
-    Track, Wish, take_over,
+    ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, Glimpse, LENGTH, LONGEST_ABOUT, Listen, Rate, Reason,
+    SOUND, Size, Told, Track, Wish, take_over,
 };
 use capstan_time::Offset;
 
@@ -47,6 +47,9 @@ fn main() -> Done {
     let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     if env::args_os().nth(2).is_some_and(|own| own == SOUND) {
         return sound(&case, &path, &mut talk, first);
+    }
+    if env::args_os().nth(2).is_some_and(|own| own == ABOUT) {
+        return about(&case, &path, &mut talk);
     }
     let buffers = take_over(&talk)?.map(File::from);
     let film = open_film(&path)?;
@@ -130,6 +133,37 @@ fn sound(case: &str, path: &Path, talk: &mut UnixStream, first: bool) -> Done {
             }
         }
     }
+}
+
+/// What is said of a film, by a helper that nobody can trust.
+fn about(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
+    let [shared] = take_over(talk)?.map(File::from);
+    let film = open_film(path)?;
+    if case != "not_locked_in" {
+        let own = [shared.as_fd()];
+        let reach = Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &own, device: None };
+        lock_in(&reach, LIMITS)?;
+    }
+    let text: &[u8] = if case == "no_text" { &[b'a', 0xff, b'b'] } else { b"Head\nName\tValue\n" };
+    shared.write_all_at(text, 0)?;
+    let bytes = u32::try_from(text.len())?;
+    let message = match case {
+        "aborts" => process::abort(),
+        "ends" => return Ok(()),
+        "hangs" => {
+            thread::sleep(FOR_EVER);
+            return Ok(());
+        }
+        "no_film" => Told::Nothing(Reason::NoFilm).write(),
+        "nonsense" => [0xff; LENGTH],
+        "a_block" => Told::Block { number: 1 }.write(),
+        // More than was ever written there.
+        "longer_than_it_is" => Told::About { bytes: u32::try_from(LONGEST_ABOUT)? }.write(),
+        _ => Told::About { bytes }.write(),
+    };
+    talk.write_all(&message)?;
+    thread::sleep(FOR_EVER);
+    Ok(())
 }
 
 fn say(talk: &mut UnixStream, answer: Answer) -> io::Result<()> {

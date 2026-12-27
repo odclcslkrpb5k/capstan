@@ -21,9 +21,10 @@ use crate::voice::{Heard, Voice};
 /// Left and right, at one moment.
 pub(crate) type Both = [f32; 2];
 
-/// The most bytes that are decoded at once. The largest frames of these codecs, with all that belongs to
-/// them, have some 36 KB. What a file has beyond that is no sound.
-const PACKET: u32 = 64 << 10;
+/// The most bytes that are decoded at once. The largest are of what is not compressed or without loss: 65,535 samples, which is all that
+/// a frame of FLAC can have, of 8 channels with 4 bytes each, make 2 MB. (Of the others none has more than some 36 KB.) What a file has
+/// beyond that is no sound.
+const PACKET: u32 = 2 << 20;
 
 /// And where a film is in packets, the most that they are spread over, with those of the pictures between them: a second of
 /// the fastest there are, Blu-ray's 48 Mbit/s and as much again.
