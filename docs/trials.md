@@ -422,3 +422,39 @@ sound, three runs each:
   was heard, until it was given up to wait. That is left so: it needs a device of 10 ms and a server without its priority.
 
 **Not answered:** a real desktop under load.
+
+## The driver of the graphics processor (2026-12-27)
+
+**Question:** can a driver decode H.264 from numbers that we read, does it make the same pictures, and does it work under a filter?
+
+**Answer: yes, all three.** The integrated graphics of an Intel(R) Core(TM) i7-6700T, Intel's driver iHD 25.2.3 for VA-API 1.22 in a container,
+`cros-libva` 0.0.13, paranoid-codecs `e37181e`; a program for the trial only, with no `unsafe` of its own. It hands the driver what `Run::coded` says of each
+picture, and compares each sample of brightness and colour with our own decoder's.
+
+| Film | Pictures | That differ |
+|---|---|---|
+| 1920x1080, 26 Mbit a second, 131 slices with weights and 18 made of two lists | 150 | 0 |
+| 720x576, interlaced (each pair of macroblocks chooses its lines), 48 slices made of two lists | 75 | 0 |
+
+At 1080p, with a load of 5 (n 150):
+
+| | Median | p95 |
+|---|---|---|
+| Reading headers | 0.02 ms | 1.96 ms |
+| Handing it over | 0.30 ms | 0.50 ms |
+| Waiting for the picture | 1.05 ms | 6.24 ms |
+| Copying it into memory of ours | 1.94 ms | 2.21 ms |
+| Our decoder instead, on one thread | 23.4 ms | 126.8 ms |
+
+All 150 took 385 ms without the copy, 2.6 ms each. Starting the driver took 5 to 19 ms.
+
+- **A picture can be copied back.** At 2 ms there is no need to share the graphics processor's memory with the player: pictures go
+  the way that those of the first helper go. What is given up is the 2 ms, and at 4K about four times that.
+- **The filter** was turned on once the driver had started, and before the first picture. From there on it made only 10 kinds of `ioctl`, all
+  on the one open device: `GEM_CREATE`, `GEM_CLOSE`, `GEM_BUSY`, `GEM_WAIT`, `GEM_MADVISE`, `GEM_MMAP_OFFSET`, `GEM_SET_DOMAIN`,
+  `GEM_SET_TILING`, `GEM_EXECBUFFER2` and `GET_RESET_STATS`. `mmap` of that device was the only other thing beyond what the first helper may do. It
+  opened no file and made no thread. Tidying up at its end needs `GEM_CONTEXT_DESTROY`, and the filter killed it there: a helper just ends.
+- **What this driver decodes:** MPEG-2, H.264, HEVC with 8 bits, VP8 and JPEG, and neither VP9, AV1 nor HEVC with 10 bits.
+
+**Not answered:** HEVC; fields that are pictures of their own; drivers of other makers, whose `ioctl`s are others; damaged films; what a second program that
+uses the graphics processor does to these times; 4K.

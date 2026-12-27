@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 43, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 44, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -370,7 +370,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   its spectrum, drawn as measurements that can be read, with scales, as an editor of sound has them, and
   not as decoration.
 - **M6, hardware.** Section 7, beginning with a trial: does the driver work under a filter at all,
-  and which calls does it need? It can begin as soon as H.264 exists, before M5 is done.
+  and which calls does it need? It can begin as soon as H.264 exists, before M5 is done. **The trial is done
+  (2026-12-27, `docs/trials.md`), and the answer is yes:** all 225 pictures of H.264 are ours to the bit, the driver needs 10 kinds of `ioctl` once it has started,
+  and 1080p takes 2.6 ms a picture. Pictures are copied back, 2 ms at 1080p, so that no memory of the graphics processor is shared. Next: the helper itself, first for
+  H.264 on Intel's driver.
 
 M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at all.
 
