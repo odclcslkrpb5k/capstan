@@ -160,3 +160,5 @@ plant_silence_unexplained() { sed -i 's/^            Hearing::None(why) => Some(
 plant_opus_begins_too_late() { sed -i 's/^const LEAD_OF_OPUS: u32 = 24_000;$/const LEAD_OF_OPUS: u32 = 3_840;/' "$codecs_of_sound"; }
 plant_mp3_begins_too_late() { sed -i 's/^            Self::Mpeg(_) => paranoid_mpa::Decoder::LEAD_THREE,$/            Self::Mpeg(_) => 0,/' "$codecs_of_sound"; }
 plant_slider_does_nothing() { sed -i 's/^                self.volume.set(to);$/                self.volume.set(to.max(100));/' "$player"; }
+plant_always_opened_paused() { sed -i 's/^    pace.set_on(!request.is_paused);$/    pace.set_on(!request.is_paused \&\& request.at > Offset::from_nanos(u64::MAX - 1));/' "$player"; }
+plant_first_sound_missing() { sed -i 's/^            self.begin(line.film, line.seen);$/            self.begin(Offset::from_nanos(line.film.nanos().saturating_add(40_000_000)), line.seen);/' "$pace"; }

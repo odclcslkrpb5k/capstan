@@ -3,7 +3,8 @@
 //! - **A line joins the system's clock and the film's.** It begins with the first picture that is there, so
 //!   that the time it took to come is not missing from the film. Where there is sound, it is asked to
 //!   begin with that picture too, and the line begins as it is heard: a device can take two
-//!   seconds. If it is said that nothing is heard, the film goes on without.
+//!   seconds. If it is said that nothing is heard, the film goes on without. As long as it is not known whether there
+//!   is sound, the film waits with its first picture: else its first sound would be missing, and it would stop for that.
 //! - **A picture that comes late is shown at once, and those that it made late are left out.** So the film
 //!   catches up.
 //! - **What is too late to catch up begins another line.** Where decoding is slower than the film, leaving out
@@ -27,8 +28,10 @@ const CLOSE: u64 = 4_000_000;
 /// What there is to hear of the film that plays.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Sound {
-    /// Nothing: the film has none, or it is not known yet.
+    /// It is not known yet whether there is any, and the film waits for that.
     #[default]
+    Sought,
+    /// Nothing: the film has none.
     None,
     /// It was asked for, and the film waits for it.
     Awaited,
@@ -74,15 +77,17 @@ impl Pace {
         self.line = None;
     }
 
-    /// The film has sound. If it plays already, both begin anew with the next picture.
+    /// The film has sound. If its first picture is there already, the sound begins with that.
     pub(crate) fn find_sound(&mut self) {
         self.sound = Sound::Unheard;
-        self.begin_anew();
+        if let Some(line) = self.line {
+            self.begin(line.film, line.seen);
+        }
     }
 
     /// There is no more sound.
     pub(crate) fn end_sound(&mut self, now: u64) {
-        self.hear_nothing(now);
+        self.go_on(now);
         self.sound = Sound::None;
     }
 
@@ -105,16 +110,26 @@ impl Pace {
 
     /// Nothing is heard. The film goes on by the system's clock.
     pub(crate) fn hear_nothing(&mut self, now: u64) {
-        if self.sound == Sound::Awaited {
-            self.line = self.line.map(|own| Line { seen: now, ..own });
-        }
+        self.go_on(now);
         if self.has_sound() {
             self.sound = Sound::Unheard;
         }
     }
 
+    /// Whether the film stands at its first picture for the sake of its sound.
+    fn waits(&self) -> bool {
+        matches!(self.sound, Sound::Sought | Sound::Awaited)
+    }
+
+    /// If it waited, it did so until now.
+    fn go_on(&mut self, now: u64) {
+        if self.waits() {
+            self.line = self.line.map(|own| Line { seen: now, ..own });
+        }
+    }
+
     fn has_sound(&self) -> bool {
-        self.sound != Sound::None
+        !matches!(self.sound, Sound::Sought | Sound::None)
     }
 
     fn begin(&mut self, film: Offset, now: u64) -> Line {
@@ -134,7 +149,7 @@ impl Pace {
     /// When a picture is to be seen that is there now. None as long as the film waits for its sound.
     pub(crate) fn due(&mut self, from: Offset, now: u64) -> Option<u64> {
         let line = self.line(from, now);
-        if self.sound == Sound::Awaited {
+        if self.waits() {
             // The one that it begins with is seen meanwhile.
             return (from <= line.film).then_some(now);
         }
@@ -175,8 +190,32 @@ mod tests {
 
     fn playing() -> Pace {
         let mut own = Pace::default();
+        own.end_sound(0);
         own.set_on(true);
         own
+    }
+
+    #[test]
+    fn a_film_waits_until_it_is_known_whether_it_has_sound() {
+        let mut own = Pace::default();
+        own.set_on(true);
+        // Its first picture is seen at once.
+        assert_eq!(due(&mut own, 5000, 70), 70);
+        assert_eq!(own.due(film(5040), 200 * MS), None);
+        assert_eq!(own.sound(), None);
+        let mut silent = own;
+        // If it has, that begins with the first picture as well, and not with the next.
+        let mut own = Pace::default();
+        own.set_on(true);
+        due(&mut own, 5000, 70);
+        own.find_sound();
+        assert_eq!(own.sound().unwrap().from, film(5000));
+        assert_eq!(own.due(film(5040), 210 * MS), None);
+        heard(&mut own, 5000, 300);
+        assert_eq!(due(&mut own, 5040, 310), 340);
+        // If not, it goes on from there.
+        silent.end_sound(250 * MS);
+        assert_eq!(due(&mut silent, 5040, 260), 290);
     }
 
     #[test]

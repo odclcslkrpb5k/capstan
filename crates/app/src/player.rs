@@ -176,6 +176,8 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
     let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or_default())
         .map_err(|error| format!("the film cannot be read: {error}"))?;
     let failed = Rc::new(Cell::new(false));
+    let mut pace = Pace::default();
+    pace.set_on(!request.is_paused);
     let player = |program: &mut Program<Message>| {
         forward(program, heard)?;
         Ok(Player {
@@ -191,7 +193,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             film: None,
             room: None,
             asked: None,
-            pace: Pace::default(),
+            pace,
             coming: None,
             next: None,
             strip: Strip::default(),
@@ -654,6 +656,9 @@ impl Player {
         let hear = move |news| proxy.send(Message::Sound(news)).unwrap_or_default();
         // With no thread to be had, the film is silent.
         self.voice = Voice::start(open, users_server, hear).ok();
+        if self.voice.is_none() {
+            self.pace.end_sound(Time::now().nanos());
+        }
     }
 
     fn hear_sound(&mut self, program: &mut Program<Message>, news: News) -> Result<(), UiError> {

@@ -78,8 +78,19 @@ mod window {
             Self::with(size, name, film, more, |_| None)
         }
 
-        /// With whatever else is to run beside the player, in the folder of the test.
+        /// With whatever else is to run beside the player, in the folder of the test. The film waits to be played.
         fn with(
+            size: &str,
+            name: &str,
+            film: &[u8],
+            more: &[&str],
+            beside: impl FnOnce(&Path) -> Option<Child>,
+        ) -> Self {
+            Self::playing(size, name, film, &[&["--paused"], more].concat(), beside)
+        }
+
+        /// As a user opens it, unless `more` says otherwise.
+        fn playing(
             size: &str,
             name: &str,
             film: &[u8],
@@ -431,6 +442,39 @@ mod window {
         sleep(Duration::from_millis(600));
         screen.key(0x20);
         loud.recv_timeout(LONG).unwrap();
+        recorder.kill().unwrap();
+        recorder.wait().unwrap();
+    }
+
+    /// With sound or none, and with a server for it or none, it goes to its end by itself.
+    #[test]
+    fn a_film_plays_as_it_is_opened() {
+        let begun = Instant::now();
+        let screen = Screen::playing("800x600", "opened.ivf", &bytes(GREYS), &[], |_| None);
+        let (window, _) = screen.window();
+        wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
+        // 60 pictures of 41.7 ms, but for the last.
+        assert!(begun.elapsed() > Duration::from_millis(2400), "{:?}", begun.elapsed());
+        let film = bytes(include_str!("../../helper/films/ac3.mp4.hex"));
+        let screen = Screen::playing("800x600", "unheard.mp4", &film, &[], |_| None);
+        let (window, _) = screen.window();
+        wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
+    }
+
+    #[test]
+    fn a_film_is_heard_as_it_is_opened() {
+        let film = bytes(include_str!("../../helper/films/ac3.mp4.hex"));
+        let mut recorder = None;
+        let beside = |folder: &Path| {
+            let server = sound_server(folder);
+            recorder = Some(when_loud(folder, 0.05));
+            Some(server)
+        };
+        let screen = Screen::playing("800x600", "heard.mp4", &film, &[], beside);
+        let (window, _) = screen.window();
+        let (mut recorder, loud) = recorder.unwrap();
+        loud.recv_timeout(LONG).unwrap();
+        wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
         recorder.kill().unwrap();
         recorder.wait().unwrap();
     }

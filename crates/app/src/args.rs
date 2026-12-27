@@ -6,13 +6,16 @@ use std::path::PathBuf;
 
 use capstan_time::Offset;
 
-pub(crate) const USAGE: &str = "usage: capstan [--at TIME] [--decode auto|cpu|gpu] [--] FILE"; // Printed after an error.
+pub(crate) const USAGE: &str =
+    "usage: capstan [--at TIME] [--paused] [--decode auto|cpu|gpu] [--] FILE"; // Printed after an error.
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Request {
     /// As it was given: a file's name need not be text.
     pub(crate) file: PathBuf,
     pub(crate) at: Offset,
+    /// It shows its first picture and waits, instead of playing at once.
+    pub(crate) is_paused: bool,
     pub(crate) decode: Decode,
 }
 
@@ -62,7 +65,7 @@ impl std::error::Error for Error {}
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, Error> {
     let mut args = args.into_iter();
     let (mut file, mut at, mut decode) = (None, None, None);
-    let mut options = true;
+    let (mut options, mut is_paused) = (true, false);
     while let Some(arg) = args.next() {
         if options && arg == "--" {
             options = false;
@@ -74,6 +77,9 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request,
             if at.replace(time).is_some() {
                 return Err(Error::SecondTime);
             }
+        } else if options && arg == "--paused" {
+            // Twice says no more than once.
+            is_paused = true;
         } else if options && arg == "--decode" {
             let own = match args.next().as_deref().and_then(OsStr::to_str) {
                 Some("auto") => Decode::Auto,
@@ -93,6 +99,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request,
     Ok(Request {
         file: file.ok_or(Error::NoFile)?,
         at: at.unwrap_or_default(),
+        is_paused,
         decode: decode.unwrap_or_default(),
     })
 }
@@ -108,7 +115,8 @@ mod tests {
     }
 
     fn request(file: &str, nanos: u64) -> Request {
-        Request { file: file.into(), at: Offset::from_nanos(nanos), decode: Decode::Auto }
+        let at = Offset::from_nanos(nanos);
+        Request { file: file.into(), at, is_paused: false, decode: Decode::Auto }
     }
 
     #[test]
@@ -124,6 +132,15 @@ mod tests {
         assert_eq!(read(&["--", "--"]), Ok(request("--", 0)));
         let name = OsString::from_vec(b"\xff.mp4".to_vec());
         assert_eq!(parse([name.clone()]).map(|own| own.file), Ok(name.into()));
+    }
+
+    #[test]
+    fn a_film_can_be_opened_paused() {
+        let is_paused = |args: &[&str]| read(args).map(|own| own.is_paused);
+        assert_eq!(is_paused(&["a"]), Ok(false));
+        assert_eq!(is_paused(&["--paused", "a"]), Ok(true));
+        assert_eq!(is_paused(&["a", "--paused", "--paused"]), Ok(true));
+        assert_eq!(is_paused(&["--", "--paused"]), Ok(false));
     }
 
     #[test]

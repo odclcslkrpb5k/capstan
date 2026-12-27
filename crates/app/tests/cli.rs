@@ -21,7 +21,7 @@ mod cli {
 
     #[test]
     fn a_bad_command_line_ends_the_program_with_a_reason() {
-        let said = "capstan: no file is named\nusage: capstan [--at TIME] [--decode auto|cpu|gpu] [--] FILE\n";
+        let said = "capstan: no file is named\nusage: capstan [--at TIME] [--paused] [--decode auto|cpu|gpu] [--] FILE\n";
         assert_eq!(run(&[]), (said.to_owned(), Some(1)));
     }
 }
