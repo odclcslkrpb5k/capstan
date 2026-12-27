@@ -276,6 +276,33 @@ load 3. Milliseconds:
 
 At 1080p that drag comes past 60 pictures a second, which is about all that can be decoded.
 
+## H.264 beside AV1 (2026-12-27)
+
+**Question:** do seeking and dragging hold up with H.264?
+
+**Answer: exact seeks take less than half the time of AV1. Drags stay farther from the pointer: a little at 720p
+while the machine has time, clearly at 1080p.** The same desktop on four threads, load 3 to 5 from other work, the same two minutes of
+moving test pattern with grain and a key picture every 5 s, by x264 (`medium`, 2.9 and 6.3 Mbit/s) and by SVT-AV1.
+The helper alone; 6 seeks and one drag of 8 s a run, two runs. Milliseconds:
+
+| | 720p H.264 | 720p AV1 | 1080p H.264 | 1080p AV1 |
+|---|---|---|---|---|
+| Start to first picture, at 0, median | 19, 20 | 30, 64 | 40, 44 | 50, 51 |
+| Exact seek, median | 108, 144 | 365, 441 | 303, 329 | 682, 678 |
+| Drag over 10 s, away from the pointer, median | 47, 144 | 30, 33 | 226, 198 | 88, 146 |
+| The same, p95 | 316, 2440 | 241, 222 | 840, 849 | 667, 671 |
+
+The second drag at 720p fell behind. Of five more, three were as the first (p95 353 to 413) and two were not (1984 and
+2767), as other work took the processors. The counted clock says the same without that: with 5 or 9 ms for a frame
+the fast drag's median is 56 and 78 ms and its p95 333 and 408; with 20 ms the p95 is 1281.
+
+**Why a drag is harder:** by its headers, a frame may be made of any that is held, so about half of a group has to
+be decoded for its last pictures. A drag that begins late in a group takes that long to catch up.
+
+**A fault of ours that this found:** work ahead stops after a few frames, and we counted frames by how often the
+decoder asked for data. This one asks several times for each, and for some early, so the work was ended before
+a frame was made: 720p was 1000 ms from the pointer at the median. The jitter test now runs on H.264 too.
+
 ## Playing in silence (2026-12-27)
 
 **Question:** does each picture come to the screen when it is due?

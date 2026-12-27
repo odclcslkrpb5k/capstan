@@ -1,9 +1,8 @@
 //! Making planes smaller and larger.
 
-use std::borrow::Cow;
 use std::num::NonZeroUsize;
 
-use crate::{Error, Plane};
+use crate::{Error, Plane, Samples};
 
 /// Bits behind the point of a place between two samples, and so of a weight.
 const POINT: u32 = 7;
@@ -64,11 +63,17 @@ fn double(x: usize, last: usize) -> Tap {
     Tap { at, next, weight: if is_between { WHOLE / 2 } else { 0 } }
 }
 
+/// Samples that are borrowed, or were made.
+enum Kept<'a> {
+    Theirs(Samples<'a>),
+    Made(Vec<u16>),
+}
+
 /// A plane that is borrowed or was made.
 pub(crate) struct Own<'a> {
     pub(crate) width: usize,
     pub(crate) height: usize,
-    samples: Cow<'a, [u16]>,
+    samples: Kept<'a>,
 }
 
 /// How many samples fall on one pixel, whole ones only.
@@ -81,23 +86,35 @@ pub(crate) fn smaller<'a>(
     plane: &Plane<'a>,
     block: (NonZeroUsize, NonZeroUsize),
 ) -> Result<Own<'a>, Error> {
-    let whole =
-        Own { width: plane.width, height: plane.height, samples: Cow::Borrowed(plane.samples) };
+    let (width, height) = (plane.width, plane.height);
     let block = (block.0.get(), block.1.get());
     if block == (1, 1) {
-        return Ok(whole);
+        return Ok(Own { width, height, samples: Kept::Theirs(plane.samples) });
     }
-    let (width, height) = (plane.width.div_ceil(block.0), plane.height.div_ceil(block.1));
+    let made = match plane.samples {
+        Samples::Narrow(own) => averages(own, (width, height), block),
+        Samples::Wide(own) => averages(own, (width, height), block),
+    };
+    let (width, height) = (width.div_ceil(block.0), height.div_ceil(block.1));
+    Ok(Own { width, height, samples: Kept::Made(made?) })
+}
+
+fn averages<T: Copy + Into<u64>>(
+    plane: &[T],
+    size: (usize, usize),
+    block: (usize, usize),
+) -> Result<Vec<u16>, Error> {
+    let (width, height) = (size.0.div_ceil(block.0), size.1.div_ceil(block.1));
     let mut samples = Vec::new();
     samples.try_reserve_exact(width.saturating_mul(height)).map_err(|_error| Error::Memory)?;
     let mut sums: Vec<(u64, u64)> = Vec::new();
     sums.try_reserve_exact(width).map_err(|_error| Error::Memory)?;
-    for rows in plane.samples.chunks(plane.width.saturating_mul(block.1).max(1)) {
+    for rows in plane.chunks(size.0.saturating_mul(block.1).max(1)) {
         sums.clear();
         sums.resize(width, (0, 0));
-        for row in rows.chunks(plane.width.max(1)) {
+        for row in rows.chunks(size.0.max(1)) {
             for (sum, own) in sums.iter_mut().zip(row.chunks(block.0)) {
-                let all = own.iter().fold(0_u64, |all, one| all.wrapping_add(u64::from(*one)));
+                let all = own.iter().fold(0_u64, |all, one| all.wrapping_add((*one).into()));
                 sum.0 = sum.0.wrapping_add(all);
                 sum.1 = sum.1.wrapping_add(u64::try_from(own.len()).unwrap_or(1));
             }
@@ -108,7 +125,7 @@ pub(crate) fn smaller<'a>(
         };
         samples.extend(sums.iter().map(average));
     }
-    Ok(Own { width, height, samples: Cow::Owned(samples) })
+    Ok(samples)
 }
 
 /// For each of `to` pixels, where it lies among `count` samples of a plane, whose light has `light` of
@@ -153,23 +170,30 @@ fn between(first: i32, second: i32, weight: i32) -> i32 {
 }
 
 impl Own<'_> {
-    fn whole_row(&self, number: usize) -> &[u16] {
-        let from = number.saturating_mul(self.width);
-        self.samples.get(from..from.saturating_add(self.width)).unwrap_or(&[])
-    }
-
     /// A row between two rows.
     pub(crate) fn row(&self, tap: Tap, out: &mut [i32]) {
-        let first = self.whole_row(tap.at);
-        if tap.weight == 0 {
-            for (to, from) in out.iter_mut().zip(first) {
-                *to = i32::from(*from);
-            }
-            return;
+        match &self.samples {
+            Kept::Theirs(Samples::Narrow(own)) => row(own, self.width, tap, out),
+            Kept::Theirs(Samples::Wide(own)) => row(own, self.width, tap, out),
+            Kept::Made(own) => row(own, self.width, tap, out),
         }
-        for ((to, one), other) in out.iter_mut().zip(first).zip(self.whole_row(tap.next)) {
-            *to = between(i32::from(*one), i32::from(*other), tap.weight);
+    }
+}
+
+fn row<T: Copy + Into<i32>>(samples: &[T], width: usize, tap: Tap, out: &mut [i32]) {
+    let whole = |number: usize| {
+        let from = number.saturating_mul(width);
+        samples.get(from..from.saturating_add(width)).unwrap_or(&[])
+    };
+    let first = whole(tap.at);
+    if tap.weight == 0 {
+        for (to, from) in out.iter_mut().zip(first) {
+            *to = (*from).into();
         }
+        return;
+    }
+    for ((to, one), other) in out.iter_mut().zip(first).zip(whole(tap.next)) {
+        *to = between((*one).into(), (*other).into(), tap.weight);
     }
 }
 

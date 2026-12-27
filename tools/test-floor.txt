@@ -3,13 +3,13 @@
 capstan-confine 0
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 37
-capstan-helper::bin/capstan-helper 8
-capstan-helper::helper 15
+capstan-helper::bin/capstan-helper 10
+capstan-helper::helper 19
 capstan-keeper 0
 capstan-keeper-proof::bin/capstan-keeper-proof 0
 capstan-keeper-proof::keeper 16
 capstan-paint 2
-capstan-paint::paint 13
+capstan-paint::paint 14
 capstan-talk 0
 capstan-talk::messages 8
 capstan-time 0

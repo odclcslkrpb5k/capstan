@@ -9,13 +9,13 @@
 
 use std::num::NonZeroUsize;
 
-use capstan_paint::{Error, PIXEL, Picture, Place, Plane, Turn, paint};
+use capstan_paint::{Error, PIXEL, Picture, Place, Plane, Samples, Turn, paint};
 use proptest::prelude::*;
 
 const ONE: NonZeroUsize = NonZeroUsize::MIN;
 
 fn plane(width: usize, height: usize, samples: &[u16]) -> Plane<'_> {
-    Plane { width, height, samples }
+    Plane { width, height, samples: Samples::Wide(samples) }
 }
 
 /// One pixel of these three numbers.
@@ -279,5 +279,35 @@ proptest! {
         paint(&picture, to, &mut one, ONE).unwrap();
         paint(&picture, to, &mut many, NonZeroUsize::new(threads).unwrap()).unwrap();
         prop_assert_eq!(one, many);
+    }
+}
+
+/// However a decoder stores samples of 8 bits, they are painted the same, at any size.
+#[test]
+fn bytes_are_painted_as_numbers_are() {
+    let bytes: Vec<u8> =
+        (0..24_u32 * 18).map(|own| u8::try_from(own * 7919 % 251).unwrap()).collect();
+    let numbers: Vec<u16> = bytes.iter().map(|own| u16::from(*own)).collect();
+    let painted = |samples: [Samples<'_>; 3], size: (usize, usize)| {
+        let [light, blue, red] = samples;
+        let small = |samples| Plane { width: 12, height: 9, samples };
+        let picture = Picture {
+            light: Plane { width: 24, height: 18, samples: light },
+            colours: Some([small(blue), small(red)]),
+            halved: (true, true),
+            depth: 8,
+            matrix: 1,
+            full: false,
+            place: Place::Left,
+        };
+        let mut out = vec![0; size.0 * size.1 * PIXEL];
+        paint(&picture, size, &mut out, ONE).unwrap();
+        out
+    };
+    // Its own size, larger, smaller, and so small that blocks are averaged.
+    for size in [(24, 18), (50, 31), (17, 13), (7, 5), (3, 9), (1, 1)] {
+        let narrow = [&bytes[..], &bytes[..108], &bytes[200..308]].map(Samples::Narrow);
+        let wide = [&numbers[..], &numbers[..108], &numbers[200..308]].map(Samples::Wide);
+        assert_eq!(painted(narrow, size), painted(wide, size), "{size:?}");
     }
 }

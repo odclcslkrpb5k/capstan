@@ -1,5 +1,5 @@
 //! Times painting: `speed ROUNDS`. A 1080p picture with halved colours, at its own size and at others,
-//! on one thread and on four. Milliseconds: least, median and 95th percentile. Other
+//! on one thread and on four, from samples of 16 bits and of 8. Milliseconds: least, median and 95th percentile. Other
 //! programs disturb the first of these least.
 
 #![expect(clippy::print_stdout, reason = "an example that prints")]
@@ -8,20 +8,28 @@ use std::error::Error;
 use std::num::NonZeroUsize;
 use std::time::Instant;
 
-use capstan_paint::{PIXEL, Picture, Place, Plane, paint};
+use capstan_paint::{PIXEL, Picture, Place, Plane, Samples, paint};
 
 /// Samples that differ from each to the next.
-fn samples(count: usize) -> Vec<u16> {
-    (0..count).map(|own| u16::try_from(own.wrapping_mul(7919) % 220).unwrap_or(0)).collect()
+fn samples(count: usize) -> Vec<u8> {
+    (0..count).map(|own| u8::try_from(own.wrapping_mul(7919) % 220).unwrap_or(0)).collect()
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let rounds: usize = std::env::args().nth(1).ok_or("speed ROUNDS")?.parse()?;
     let (light, blue, red) = (samples(1920 * 1080), samples(960 * 540), samples(960 * 540));
+    println!("from 8 bits");
+    time([&light, &blue, &red].map(|own| Samples::Narrow(own)), rounds)?;
+    let wide = [light, blue, red].map(|own| own.into_iter().map(u16::from).collect::<Vec<_>>());
+    println!("from 16 bits");
+    time(wide.each_ref().map(|own| Samples::Wide(own)), rounds)
+}
+
+fn time([light, blue, red]: [Samples<'_>; 3], rounds: usize) -> Result<(), Box<dyn Error>> {
     let small = |samples| Plane { width: 960, height: 540, samples };
     let picture = Picture {
-        light: Plane { width: 1920, height: 1080, samples: &light },
-        colours: Some([small(&blue), small(&red)]),
+        light: Plane { width: 1920, height: 1080, samples: light },
+        colours: Some([small(blue), small(red)]),
         halved: (true, true),
         depth: 8,
         matrix: 1,

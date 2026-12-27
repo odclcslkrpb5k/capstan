@@ -2,6 +2,7 @@
 //! player, with a socket to it as standard input. It locks itself in before it reads a byte, and then
 //! answers wishes for pictures until the player goes away: `docs/plan.md`, section 3.
 
+mod codec;
 #[cfg(test)]
 mod drag;
 mod film;
@@ -21,11 +22,11 @@ use std::process::ExitCode;
 use std::{env, panic, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
-use capstan_paint::{PIXEL, Place, Plane, Turn, paint};
+use capstan_paint::{PIXEL, Turn, paint};
 use capstan_talk::{Answer, Ask, Glimpse, LONGEST_SIDE, Reason, Size, Wish, take_over};
 use capstan_time::Offset;
-use paranoid_av1::Picture;
 
+use codec::Picture;
 use film::{Film, Found, Look};
 use wishes::Wishes;
 
@@ -220,26 +221,7 @@ fn put(
     room(canvas, length)?;
     // It is painted as it lies in the film, and turned after.
     let lying = if look.turn.is_sideways() { (size.1, size.0) } else { size };
-    let plane = |own: &'_ paranoid_av1::Layer| (own.width, own.height);
-    let layer = |own| {
-        let (width, height) = plane(own);
-        Plane { width, height, samples: own.samples.as_slice() }
-    };
-    let format = picture.format;
-    let (light, colours) = match picture.planes.as_slice() {
-        [light] => (light, None),
-        [light, blue, red] => (light, Some([layer(blue), layer(red)])),
-        _ => return Err(Reason::Damaged),
-    };
-    let own = capstan_paint::Picture {
-        light: layer(light),
-        colours,
-        halved: format.halved,
-        depth: format.depth,
-        matrix: look.matrix(format.matrix),
-        full: format.full,
-        place: if format.place == 2 { Place::Corner } else { Place::Left },
-    };
+    let own = picture.to_paint(|own| look.matrix(own))?;
     paint(&own, lying, canvas, threads).map_err(|error| match error {
         capstan_paint::Error::Memory => Reason::TooMuch,
         capstan_paint::Error::Picture | capstan_paint::Error::Room => Reason::Damaged,

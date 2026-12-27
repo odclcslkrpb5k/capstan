@@ -21,6 +21,24 @@ pub use turn::Turn;
 /// Bytes of a pixel that is painted: blue, green, red, and one that is 0.
 pub const PIXEL: usize = 4;
 
+/// Samples of a plane, as decoders have them: in bytes where 8 bits are all there is.
+#[derive(Debug, Clone, Copy)]
+pub enum Samples<'a> {
+    /// Of 8 bits.
+    Narrow(&'a [u8]),
+    /// Of any depth.
+    Wide(&'a [u16]),
+}
+
+impl Samples<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Narrow(own) => own.len(),
+            Self::Wide(own) => own.len(),
+        }
+    }
+}
+
 /// One plane of a picture: rows from the top, each from the left, with nothing in between.
 #[derive(Debug, Clone, Copy)]
 pub struct Plane<'a> {
@@ -29,7 +47,7 @@ pub struct Plane<'a> {
     /// Rows.
     pub height: usize,
     /// `width * height` of them.
-    pub samples: &'a [u16],
+    pub samples: Samples<'a>,
 }
 
 /// Where the samples of the colours lie, if there are fewer of them than of light.
@@ -152,7 +170,7 @@ pub fn paint(
 fn check(picture: &Picture<'_>) -> Result<(), Error> {
     let fits = |plane: &Plane<'_>| {
         plane.width.checked_mul(plane.height) == Some(plane.samples.len())
-            && !plane.samples.is_empty()
+            && plane.samples.len() > 0
     };
     let light = &picture.light;
     let part = |own: usize, halved: bool| if halved { own.div_ceil(2) } else { own };

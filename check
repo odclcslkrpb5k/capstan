@@ -20,7 +20,7 @@ step() {
 # `-D warnings` does not reach what cargo says about a manifest, nor clippy about its settings.
 # shellcheck disable=SC2329 # step calls it by name
 clippy() {
-  cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee .cache/clippy.log
+  cargo clippy --workspace --all-targets --all-features --locked -- -D warnings 2>&1 | tee .cache/clippy.log
   if grep '^warning' .cache/clippy.log; then return 1; fi
 }
 
@@ -41,9 +41,10 @@ step "plants still apply" prove-checks --applies-only
 step "format" cargo fmt --all --check
 step "clippy" clippy
 step "dependencies" tools/deny
-step "release build" cargo build --workspace --release --locked
-step "tests" cargo nextest run --workspace --locked --no-fail-fast
-step "test floor" rust-checks test-floor --workspace
+step "release build" cargo build --workspace --release --all-features --locked
+step "tests" cargo nextest run --workspace --all-features --locked --no-fail-fast
+step "test floor" rust-checks test-floor --workspace --all-features
+step "without build options" tools/without-options
 # After the tests: a planted bug often adds or removes a panic, and would stop here before its test.
 step "panic sites" panic-sites --check
 printf '\n== all checks passed\n'

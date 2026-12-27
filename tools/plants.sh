@@ -18,6 +18,7 @@ paint_turn=crates/paint/src/turn.rs
 helper_main=crates/helper/src/main.rs
 film=crates/helper/src/film.rs
 wishes=crates/helper/src/wishes.rs
+codec=crates/helper/src/codec.rs
 paint_colour=crates/paint/src/colour.rs
 paint_scale=crates/paint/src/scale.rs
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
@@ -67,9 +68,9 @@ plant_hang_unnoticed() { sed -i 's/if busy \&\& left.is_zero() {/if !busy \&\& l
 plant_wish_forgotten() { sed -i 's/unsent: again.is_some(),/unsent: false,/' "$helper"; }
 plant_helper_left_running() { sed -i 's/drop(child.kill());/drop(child.try_wait());/' "$helper"; }
 plant_picture_before() { sed -i 's/let nanos = over.div_ceil(\(.*\));$/let nanos = over.checked_div(\1).unwrap_or(0);/' "$film"; }
-plant_stretch_kept_too_long() { sed -i 's/filter(|own| own.first <= wanted)/filter(|own| own.first < usize::MAX)/' "$film"; }
+plant_stretch_kept_too_long() { sed -i 's/^        first <= wanted \&\& shown(first) <= shown(wanted)$/        shown(first) <= shown(wanted).max(Some(i64::MAX))/' "$film"; }
 plant_near_says_wanted() { sed -i 's/^        let sample = self.sample(number).ok_or(/        let sample = self.sample(number.max(wanted)).ok_or(/' "$film"; }
-plant_any_codec() { sed -i 's/own.codec.eq_ignore_ascii_case(b"AV01"))/own.codec.is_ascii())/' "$film"; }
+plant_any_codec() { sed -i 's/^            _ => None,$/            _ => name.is_ascii().then_some(Self::Av1),/' "$codec"; }
 plant_wide_colours_as_narrow() { sed -i 's/9 | 10 => (2627, 593)/9 | 10 => (2125, 722)/' "$paint_colour"; }
 plant_darker_wraps() { sed -i 's/own.wrapping_shr(POINT).clamp(0, 255)/own.wrapping_shr(POINT) \& 255/' "$paint_colour"; }
 plant_colours_shifted() { sed -i 's/Some(true) => middle.saturating_sub(whole \/ 2) \/ 2,/Some(true) => (middle \/ 2).saturating_sub(whole \/ 2).max(0),/' "$paint_scale"; }
@@ -112,3 +113,8 @@ plant_work_ahead_starved() { sed -i 's/^const LOOK: usize = 512;/const LOOK: usi
 plant_near_frames_go_first() { sed -i 's/u64::MAX.saturating_sub(sample.shown.abs_diff(self.at))/sample.shown.abs_diff(self.at)/' "$film"; }
 plant_plays_too_fast() { sed -i 's/let not_before = due.map(Time::from_nanos);/let not_before = due.map(Time::from_nanos).filter(|_| false);/' "$player"; }
 plant_late_ones_not_left_out() { sed -i 's/until.max(Offset::from_nanos(film))/until.min(Offset::from_nanos(film)).max(until)/' "$pace"; }
+plant_open_group_entered_late() { sed -i 's/filter(|_| !self.can_begin(own, wanted));/filter(|_| !self.can_begin(own, own));/' "$film"; }
+plant_frames_counted_twice() { sed -i 's/find(|had| had.0 == own)/find(|had| had.0 == usize::MAX)/' "$codec"; }
+plant_settings_not_looked_at() { sed -i 's/^        own.new_run()?;$/        drop(own.new_run());/' "$film"; }
+plant_bytes_averaged_otherwise() { sed -i 's/Samples::Narrow(own) => averages(own, (width, height), block),/Samples::Narrow(own) => averages(own, (width, height), (block.1, block.0)),/' "$paint_scale"; }
+plant_option_always_on() { sed -i 's/^h264 = \["dep:paranoid-h264"\]/default = ["h264"]\n&/' crates/helper/Cargo.toml; }

@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# H.264 films. It is under patents, so it is only built in when that is asked for: docs/plan.md, section 8.
+h264 = ["dep:paranoid-h264"]
+
 [dependencies]
 capstan-confine.workspace = true
 capstan-paint.workspace = true
@@ -14,6 +18,7 @@ capstan-talk.workspace = true
 capstan-time.workspace = true
 paranoid-av1.workspace = true
 paranoid-film.workspace = true
+paranoid-h264 = { workspace = true, optional = true }
 
 [dev-dependencies]
 capstan-keeper.workspace = true

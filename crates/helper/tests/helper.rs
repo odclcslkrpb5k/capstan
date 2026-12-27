@@ -439,3 +439,94 @@ fn an_mp4_that_is_cut_off_plays_as_far_as_it_goes() {
     player.want(3, begins(4), Which::Exact, (64, 48));
     assert_eq!(number_of(&player.picture(3, (64, 48)).0), 4);
 }
+
+/// A film of a codec that was not built in is no broken film, and the player says so.
+#[test]
+#[cfg(not(feature = "h264"))]
+fn a_codec_that_was_left_out_is_said_to_be_missing() {
+    let folder = Folder::new("h264-none");
+    let film = include_str!("../films/h264.mp4.hex");
+    let player = Player::new(&folder.film("h264", &bytes(film)));
+    assert_eq!(player.hear(), Event::Over(Why::Said(Reason::Unsupported)));
+}
+
+/// Pictures that are made of later ones. In the second film, those before a key picture are made of pictures
+/// on both sides of it: decoded from there, they would be others.
+#[test]
+#[cfg(feature = "h264")]
+fn films_in_h264_are_as_exact() {
+    let folder = Folder::new("h264");
+    for (name, film) in [
+        ("closed", include_str!("../films/h264.mp4.hex")),
+        ("open", include_str!("../films/h264-open.mp4.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let size = Size::new(64, 48).unwrap();
+        assert_eq!(player.hear(), Event::Film { size, length: Offset::from_nanos(begins(60)) });
+        // Into a group and then before its key picture; on over it; and then all, forwards and back.
+        let some = [21, 17, 19, 20, 18, 41, 39, 37, 59, 0, 58, 38];
+        let wanted = some.into_iter().chain(0..60).chain((0..60).rev());
+        for (number, picture) in (1..).zip(wanted) {
+            player.want(number, begins(picture), Which::Exact, (64, 48));
+            let (pixels, from, until) = player.picture(number, (64, 48));
+            assert_eq!(number_of(&pixels), picture, "{name}");
+            assert_eq!((from, until), (begins(picture), begins(picture + 1)), "{name}");
+        }
+    }
+}
+
+/// While the shuttle is dragged, what comes is the picture of the time that is said, over key pictures too.
+#[test]
+#[cfg(feature = "h264")]
+fn a_drag_over_an_open_group_shows_no_false_picture() {
+    let folder = Folder::new("h264-drag");
+    let film = include_str!("../films/h264-open.mp4.hex");
+    let player = Player::new(&folder.film("open", &bytes(film)));
+    player.hear();
+    for (number, wanted) in (1..).zip((12..48).rev().chain(12..48).chain((0..60).step_by(7))) {
+        player.want(number, begins(wanted), Which::Near, (64, 48));
+        let (pixels, from, _) = player.picture(number, (64, 48));
+        let own = number_of(&pixels);
+        assert_eq!(from, begins(own));
+        assert!(own <= wanted, "{own} for {wanted}");
+    }
+}
+
+/// Colours in their places, from samples of 8 bits; and a film of 10.
+#[test]
+#[cfg(feature = "h264")]
+fn colours_and_depths_of_h264_are_kept() {
+    let folder = Folder::new("h264-colours");
+    let film = include_str!("../films/h264-quarters.mp4.hex");
+    let player = Player::new(&folder.film("quarters", &bytes(film)));
+    player.hear();
+    player.want(1, 0, Which::Exact, (64, 48));
+    let (pixels, ..) = player.picture(1, (64, 48));
+    for (x, y, wanted) in [
+        (16, 12, [0, 0, 255]),
+        (48, 12, [0, 255, 0]),
+        (16, 36, [255, 0, 0]),
+        (48, 36, [255, 255, 255]),
+    ] {
+        let at = (y * 64 + x) * 4;
+        let own = &pixels[at..at + 3];
+        assert!(own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 12), "{own:?} at {x}, {y}");
+    }
+    let film = include_str!("../films/h264-ten.mp4.hex");
+    let player = Player::new(&folder.film("ten", &bytes(film)));
+    player.hear();
+    player.want(1, begins(7), Which::Exact, (64, 48));
+    assert_eq!(number_of(&player.picture(1, (64, 48)).0), 7);
+}
+
+/// Without its settings no picture can be had, and that is said before one is wanted.
+#[test]
+#[cfg(feature = "h264")]
+fn h264_without_its_settings_is_said_to_be_damaged() {
+    let folder = Folder::new("h264-bare");
+    let mut film = bytes(include_str!("../films/h264.mp4.hex"));
+    let at = film.windows(4).position(|own| own == b"avcC").unwrap();
+    film[at..at + 4].copy_from_slice(b"free");
+    let player = Player::new(&folder.film("bare", &film));
+    assert_eq!(player.hear(), Event::Over(Why::Said(Reason::Damaged)));
+}

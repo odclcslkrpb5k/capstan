@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use capstan_paint::Turn;
 use capstan_talk::{Reason, Size, Which, Wish};
 use capstan_time::Offset;
-use paranoid_av1::{Error, Picture, Run};
 use paranoid_film::{Kind, Reader, Sample, Shown, Track};
 
+use crate::codec::{Codec, Picture, Run};
 use crate::wishes::{Aim, Still};
 
 /// How many pixels of decoded frames are held. Each takes some 3 bytes.
@@ -30,10 +30,6 @@ pub(crate) struct Room {
 /// At 1080p: 120 frames, 36 and 24. At 4K: 30, 9 and 6. It is some 750 MB, and for a
 /// moment a third more while a neighbour is decoded ahead.
 const ROOM: Room = Room { all: 250_000_000, next: 75_000_000, others: 50_000_000 };
-
-/// How many frames the one in use needs at least: the 8 that AV1 lets one be made of, and that one. Where
-/// they are so large that the rest is less, there is no [`Room::next`].
-const LEAST: u64 = 9;
 
 /// The most pictures that are decoded before they are wanted: about a second of a slow drag. No more than
 /// half of [`Room::all`], or they would drive each other out.
@@ -62,10 +58,6 @@ const STRETCHES: usize = 64;
 /// encoders commonly put between key pictures. A drag that begins farther from one than this reaches would
 /// stop the work ahead with every wish. Each look takes a little work for every frame before it.
 const LOOK: usize = 512;
-
-/// The most work for one picture, in about a nanosecond each: ten minutes on one thread. A wish that
-/// replaces this one ends it sooner.
-const WORK: u64 = 600_000_000_000;
 
 /// The most bytes of samples that are held, of all stretches together.
 const HELD: usize = 512 << 20;
@@ -137,25 +129,25 @@ impl Stretch {
 
     /// How many frames are still to be decoded for the picture of a sample. None if it has none.
     fn left(&self, number: usize) -> Option<usize> {
-        let needs = self.run.needs(number.saturating_sub(self.first));
-        needs.ok().flatten().map(|needs| needs.frames)
+        self.run.needs(number.saturating_sub(self.first)).map(|needs| needs.frames)
     }
 
-    /// The picture of a sample, counted from the first one here. `each` is called before each frame.
+    /// The picture of a sample, counted from the first one here. `each` is called once for each
+    /// frame, before it is made.
     fn picture(
         &mut self,
         own: usize,
         stop: &AtomicBool,
         worth: impl Fn(usize) -> u64,
         each: impl Fn(),
-    ) -> Result<Option<Picture>, Error> {
+    ) -> Result<Picture, Option<Reason>> {
         let Self { run, data, .. } = self;
         let data = &*data;
         let give = |own: usize| {
             each();
             data.get(own).map_or(&[][..], Vec::as_slice)
         };
-        run.picture_by(own, give, stop, worth)
+        run.picture(own, give, stop, worth)
     }
 }
 
@@ -164,6 +156,7 @@ pub(crate) struct Film<'a> {
     /// Done with reading; it holds the index.
     reader: Reader,
     track: usize,
+    codec: Codec,
     /// Units of time in a second, over so many.
     second: (u32, u32),
     /// The first moment that is shown, and the first after the film if the file says.
@@ -196,7 +189,7 @@ impl<'a> Film<'a> {
             }
         }
         let index = reader.film();
-        let (track, own) = match chosen(index.tracks()) {
+        let (track, codec, own) = match chosen(index.tracks()) {
             Ok(own) => own,
             // Why there are no tracks says more than that there are none.
             Err(reason) => {
@@ -215,10 +208,11 @@ impl<'a> Film<'a> {
         let (second, shown) = (own.second, (own.starts, own.ends));
         let stretches = VecDeque::new();
         let (room, at) = (ROOM, Offset::default());
-        Ok(Self {
+        let own = Self {
             file,
             reader,
             track,
+            codec,
             second,
             shown,
             size,
@@ -228,7 +222,10 @@ impl<'a> Film<'a> {
             stretches,
             room,
             at,
-        })
+        };
+        // What is wrong with the film as a whole is said at once, and not of each picture.
+        own.new_run()?;
+        Ok(own)
     }
 
     pub(crate) fn size(&self) -> Size {
@@ -343,10 +340,9 @@ impl<'a> Film<'a> {
         );
         self.keep(stretch);
         match made {
-            Ok(Some(picture)) => Ok(Some(Found::Picture { picture, from, until })),
-            Ok(None) => Err(Reason::Damaged),
-            Err(Error::Stopped) => Ok(None),
-            Err(error) => Err(why(error)),
+            Ok(picture) => Ok(Some(Found::Picture { picture, from, until })),
+            Err(None) => Ok(None),
+            Err(Some(reason)) => Err(reason),
         }
     }
 
@@ -362,7 +358,7 @@ impl<'a> Film<'a> {
             let Some(before) = self.beside(number, true) else { break };
             let Some(sample) = self.sample(before) else { break };
             let times = self.times(before, &sample);
-            let own = self.stretches.iter().find(|own| own.has(before));
+            let own = self.stretches.iter().find(|own| self.is_in(own, before));
             let left = own.and_then(|own| own.left(before));
             if left == Some(1) {
                 still.quick.push(times);
@@ -377,7 +373,8 @@ impl<'a> Film<'a> {
         let mut number = self.shown_at(self.units(shown.0));
         // Half, so that the one that is shown is among those that would be looked through.
         for _ in 0..LOOK / 2 {
-            let Some(next) = self.beside(number, false).filter(|own| stretch.has(*own)) else {
+            let Some(next) = self.beside(number, false).filter(|own| self.is_in(stretch, *own))
+            else {
                 break;
             };
             let Some(sample) = self.sample(next) else { break };
@@ -435,8 +432,9 @@ impl<'a> Film<'a> {
         between: &dyn Fn(bool),
     ) -> Result<bool, Option<Reason>> {
         let mut stretch = self.stretch(*among.end(), stop)?;
-        let all = among.map(|own| own.saturating_sub(stretch.first));
-        let all = all.filter_map(|own| Some((stretch.run.needs(own).ok().flatten()?, own)));
+        let all = among.filter(|own| self.is_in(&stretch, *own));
+        let all = all.map(|own| own.saturating_sub(stretch.first));
+        let all = all.filter_map(|own| Some((stretch.run.needs(own)?, own)));
         let least = all.min_by_key(|(needs, _)| (needs.frames, needs.pixels));
         let (needs, own) = least.unwrap_or_default();
         let is_in_use = stretch.first == in_use;
@@ -462,8 +460,8 @@ impl<'a> Film<'a> {
         );
         self.keep(stretch);
         match made {
-            Ok(_) | Err(Error::Stopped) => Ok(true),
-            Err(error) => Err(Some(why(error))),
+            Ok(_) | Err(None) => Ok(true),
+            Err(reason) => Err(reason),
         }
     }
 
@@ -549,14 +547,9 @@ impl<'a> Film<'a> {
         let sample = self.sample(first).filter(is_seen).ok_or(Reason::Damaged)?;
         let mut bytes = Vec::new();
         self.load(&sample, &mut bytes)?;
-        let mut run = Self::new_run().on_threads(self.threads);
-        run.push(&bytes).map_err(why)?;
-        match run.picture(0, |_| bytes.as_slice(), stop) {
-            Ok(Some(picture)) => Ok(picture),
-            Ok(None) => Err(Some(Reason::Damaged)),
-            Err(Error::Stopped) => Err(None),
-            Err(error) => Err(Some(why(error))),
-        }
+        let mut run = self.new_run()?;
+        run.push(&bytes);
+        run.picture(0, |_| bytes.as_slice(), stop, |_| 0)
     }
 
     /// The stretch that a sample is in, read as far as that. An error with no reason is a wish that is
@@ -565,9 +558,10 @@ impl<'a> Film<'a> {
         let first = self.home(wanted)?;
         // It is taken out, and put back by whoever is done with it.
         let place = self.stretches.iter().position(|own| own.first == first);
-        let mut own = place
-            .and_then(|at| self.stretches.remove(at))
-            .unwrap_or_else(|| self.new_stretch(first));
+        let mut own = match place.and_then(|at| self.stretches.remove(at)) {
+            Some(own) => own,
+            None => Stretch { first, run: self.new_run()?, data: Vec::new(), bytes: 0 },
+        };
         match self.go_on(&mut own, wanted, stop) {
             Ok(()) => Ok(own),
             Err(reason) => {
@@ -582,7 +576,7 @@ impl<'a> Film<'a> {
 
     /// Where the stretch begins that a sample is in, or would be.
     fn home(&self, wanted: usize) -> Result<usize, Reason> {
-        let begun = self.stretches.iter().filter(|own| own.first <= wanted);
+        let begun = self.stretches.iter().filter(|own| self.can_begin(own.first, wanted));
         let Some(nearest) = begun.max_by_key(|own| own.first) else { return self.begin(wanted, 0) };
         if nearest.has(wanted) {
             return Ok(nearest.first);
@@ -590,6 +584,19 @@ impl<'a> Film<'a> {
         // Unless another begins between its end and the sample, it goes on.
         let end = nearest.end();
         Ok(Some(self.begin(wanted, end)?).filter(|first| *first >= end).unwrap_or(nearest.first))
+    }
+
+    /// Whether a sample can be decoded from another where decoding can begin: an earlier one, or itself. A picture that comes after
+    /// that one in the file but is shown before it may be made of others before both ("open" groups): from
+    /// there it would be another picture, with nothing said of it.
+    fn can_begin(&self, first: usize, wanted: usize) -> bool {
+        let shown = |own| self.sample(own).map(|own| own.shown);
+        first <= wanted && shown(first) <= shown(wanted)
+    }
+
+    /// Whether a stretch has a sample, and what it is made of.
+    fn is_in(&self, own: &Stretch, number: usize) -> bool {
+        own.has(number) && self.can_begin(own.first, number)
     }
 
     /// Puts a stretch with the others, as the one that was used last.
@@ -633,22 +640,21 @@ impl<'a> Film<'a> {
     /// What the stretch may have that was used last before the one in use.
     fn next_room(&self) -> u64 {
         let rest = self.room.all.saturating_sub(self.room.next).saturating_sub(self.room.others);
-        if self.pixels().saturating_mul(LEAST) > rest { 0 } else { self.room.next }
+        if self.pixels().saturating_mul(self.codec.frames()) > rest { 0 } else { self.room.next }
     }
 
-    fn new_stretch(&self, first: usize) -> Stretch {
-        Stretch { first, run: Self::new_run().on_threads(self.threads), data: Vec::new(), bytes: 0 }
-    }
-
-    fn new_run() -> Run {
-        let side = capstan_talk::LONGEST_SIDE;
-        Run::new(paranoid_av1::Limits { max_side: side, max_pixels: ROOM.all, max_work: WORK })
+    fn new_run(&self) -> Result<Run, Reason> {
+        let track = self.reader.film().tracks().get(self.track).ok_or(Reason::Damaged)?;
+        self.codec.run(track, ROOM.all, self.threads)
     }
 
     /// The last sample up to one where decoding can begin. One below `least` is not looked for: then
     /// it is the one before `least`, or the first of all.
     fn begin(&self, wanted: usize, least: usize) -> Result<usize, Reason> {
-        if let Some(first) = self.reader.film().begin(self.track, wanted) {
+        let begins = |own| self.reader.film().begin(self.track, own);
+        if let Some(own) = begins(wanted) {
+            let before = own.checked_sub(1).filter(|_| !self.can_begin(own, wanted));
+            let first = before.and_then(begins).unwrap_or(own);
             return Ok(if first < least { least.saturating_sub(1) } else { first });
         }
         // The file does not say, but the codec does.
@@ -659,7 +665,7 @@ impl<'a> Film<'a> {
                 begins
             } else {
                 self.load(&sample, &mut bytes)?;
-                Self::new_run().push(&bytes).is_ok_and(|said| said.begins)
+                self.new_run()?.push(&bytes) == Some(true)
             };
             if begins {
                 return Ok(number);
@@ -690,7 +696,7 @@ impl<'a> Film<'a> {
             }
             // What is wrong with one sample may not matter to the one that is wanted. But one that was not
             // counted would give each picture after it another's number.
-            let is_read = stretch.run.push(&bytes).is_ok();
+            let is_read = stretch.run.push(&bytes).is_some();
             if !is_read && stretch.run.len() != stretch.data.len().saturating_add(1) {
                 return Err(Some(Reason::TooMuch));
             }
@@ -731,11 +737,11 @@ fn halfway(first: Offset, second: Offset) -> Offset {
 }
 
 /// The track to be shown: one that is meant to be before others, of those that can be.
-fn chosen(tracks: &[Track]) -> Result<(usize, &Track), Reason> {
+fn chosen(tracks: &[Track]) -> Result<(usize, Codec, &Track), Reason> {
     let pictures = || tracks.iter().enumerate().filter(|(_, own)| own.kind == Kind::Picture);
-    let known = || pictures().filter(|(_, own)| own.codec.eq_ignore_ascii_case(b"AV01"));
+    let known = || pictures().filter_map(|(at, own)| Some((at, Codec::of(own.codec)?, own)));
     let nothing = if pictures().next().is_some() { Reason::Unsupported } else { Reason::NoFilm };
-    known().find(|(_, own)| own.is_default).or_else(|| known().next()).ok_or(nothing)
+    known().find(|(_, _, own)| own.is_default).or_else(|| known().next()).ok_or(nothing)
 }
 
 /// How large pictures are to be seen: with square pixels, and turned.
@@ -773,14 +779,6 @@ fn why_no_index(error: paranoid_film::Error) -> Reason {
         paranoid_film::Error::Unknown => Reason::NoFilm,
         paranoid_film::Error::Truncated | paranoid_film::Error::Invalid(_) => Reason::Damaged,
         paranoid_film::Error::TooLarge | paranoid_film::Error::OutOfMemory => Reason::TooMuch,
-    }
-}
-
-fn why(error: Error) -> Reason {
-    match error {
-        Error::Unsupported(_) => Reason::Unsupported,
-        Error::Truncated | Error::Corrupt(_) | Error::Stopped => Reason::Damaged,
-        Error::TooLarge { .. } | Error::WorkLimit | Error::OutOfMemory => Reason::TooMuch,
     }
 }
 

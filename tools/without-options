@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# What a plain `cargo build` makes: the helper without H.264, which is under patents and only there
+# when it is asked for (docs/plan.md, section 8). It must have none of it, compile unwarned, and pass its tests.
+{
+set -euo pipefail
+IFS=$'\n\t'
+
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/.cache/target}
+crates() {
+  cargo tree --workspace --locked --edges normal,build --target x86_64-unknown-linux-gnu \
+    --prefix none "$@"
+}
+plain=$(crates)
+all=$(crates --all-features)
+# It is there when asked for, or its name is another, and nothing would be found below.
+if ! grep -q '^paranoid-h264 v' <<<"$all"; then
+  printf 'no paranoid-h264 with all options on\n'
+  exit 1
+fi
+if grep '^paranoid-h264 ' <<<"$plain"; then
+  printf 'H.264 is built in though nobody asked for it\n'
+  exit 1
+fi
+cargo clippy --package capstan-helper --all-targets --locked -- -D warnings
+cargo nextest run --package capstan-helper --locked --no-fail-fast
+exit
+}

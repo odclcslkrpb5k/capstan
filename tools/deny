@@ -18,17 +18,17 @@ for manifest in "$copy"/crates/*/Cargo.toml; do
   touch "$(dirname "$manifest")/src/lib.rs"
   sed -i "s/^\[dev-dependencies\]$/[target.'cfg(all())'.dependencies]/" "$manifest"
 done
-built=$(cargo tree --workspace --locked --target x86_64-unknown-linux-gnu \
+built=$(cargo tree --workspace --all-features --locked --target x86_64-unknown-linux-gnu \
     --edges normal,build,dev --prefix none --format '{p}' |
   sed -nE 's/^([^ ]+) v([^ ]+).*/\1@\2/p' | sort -u)
-seen=$(cargo deny --manifest-path "$copy/Cargo.toml" --offline --locked list --format human |
+seen=$(cargo deny --manifest-path "$copy/Cargo.toml" --all-features --offline --locked list --format human |
   sed -E 's/^[^:]*: //' | tr ',' '\n' | sed -E 's/^ +//' | grep -v '^$' | sort -u)
 if [[ "$seen" != "$built" ]]; then
   printf 'cargo-deny did not see the packages that cargo builds (< built, > seen):\n'
   diff <(printf '%s\n' "$built") <(printf '%s\n' "$seen") || true
   exit 1
 fi
-cargo deny --manifest-path "$copy/Cargo.toml" --offline --locked check bans licenses sources
+cargo deny --manifest-path "$copy/Cargo.toml" --all-features --offline --locked check bans licenses sources
 printf '%s packages\n' "$(wc -l <<<"$built")"
 exit
 }

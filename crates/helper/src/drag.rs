@@ -150,10 +150,7 @@ fn replay(film: &mut Film<'_>, drag: Drag, costs: Costs) -> Seen {
             }
         }
     }
-    // The first picture is from before the drag.
-    let mut seen = own.seen.into_inner();
-    seen.far.drain(..200);
-    seen
+    own.seen.into_inner()
 }
 
 /// 60 pictures as an IVF; decoding can begin at each 20th.
@@ -197,32 +194,74 @@ fn drag(film: &Film<'_>, aside: u64, wide: u64, period: u64) -> Drag {
     Drag { low: middle - wide, high: middle + wide, period, long: 8_000 }
 }
 
+/// How wide a drag is; then how far the picture may be from the pointer, in milliseconds of film, how long one may
+/// wait for it, and how long one may stay: half the time, nearly always, and ever.
+struct Bounds {
+    wide: u64,
+    far: [u64; 3],
+    waits: [u64; 3],
+    stays: [u64; 3],
+}
+
 /// Goal 2. Where a frame takes as long as at 720p, and there is room for as many as at 1080p.
-#[test]
-fn a_drag_is_smooth() {
-    let file = long_film();
+/// The first milliseconds are left out, in which the way to the first picture is decoded.
+fn is_smooth(name: &str, file: &File, threads: usize, first: usize, bounds: [Bounds; 2]) {
     let costs = Costs { frame: 9, paint: 4 };
-    // How wide it is; then how far the picture may be from the pointer, in milliseconds of film, how long one may
-    // wait for it, and how long one may stay: half the time, nearly always, and ever.
-    for (wide, far, waits, stays) in [
-        (1_500, [22, 50, 60], [4, 4, 13], [30, 30, 60]),
-        (5_000, [150, 450, 650], [4, 13, 13], [11, 80, 150]),
-    ] {
+    for Bounds { wide, far, waits, stays } in bounds {
         let length = file.metadata().unwrap().len();
-        let mut playing = Film::read(&file, length, NonZeroUsize::MIN).unwrap();
+        let mut playing = Film::read(file, length, NonZeroUsize::new(threads).unwrap()).unwrap();
         let picture = 64 * 48;
         playing.room = Room { all: 120 * picture, next: 36 * picture, others: 24 * picture };
         // It begins far into a group, where what is near is seconds away.
         let own = drag(&playing, 700, wide, 4_000);
-        let seen = replay(&mut playing, own, costs);
+        let mut seen = replay(&mut playing, own, costs);
+        seen.far.drain(..first);
         let own =
             [sum_up(seen.far).map(|own| own / 1_000_000), sum_up(seen.waits), sum_up(seen.stays)];
         let is_within = |own: [u64; 3], most: [u64; 3]| own.iter().zip(most).all(|(a, b)| *a <= b);
         assert!(
             is_within(own[0], far) && is_within(own[1], waits) && is_within(own[2], stays),
-            "{wide}: {own:?}"
+            "{name}, {wide}: {own:?}"
         );
     }
+}
+
+#[test]
+fn a_drag_is_smooth() {
+    let slow = Bounds { wide: 1_500, far: [22, 50, 60], waits: [4, 4, 13], stays: [30, 30, 60] };
+    let fast =
+        Bounds { wide: 5_000, far: [150, 450, 650], waits: [4, 13, 13], stays: [11, 80, 150] };
+    is_smooth("AV1", &long_film(), 1, 200, [slow, fast]);
+}
+
+/// Its pictures are not stored in the order they are shown, and its decoder reads some at once on threads. By its
+/// headers, half of the frames in a group may be needed for the last ones of it: 48 here, which take 432 ms.
+#[cfg(feature = "h264")]
+fn is_smooth_in_h264(threads: usize) {
+    const FILM: &str = include_str!("../films/h264-long.mp4.hex");
+    let digits: Vec<_> = FILM.chars().filter_map(|own| own.to_digit(16)).collect();
+    let bytes: Vec<_> =
+        digits.chunks(2).map(|two| u8::try_from(two[0] * 16 + two[1]).unwrap()).collect();
+    let own = rustix::fs::memfd_create("film", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+    let mut file = File::from(own);
+    file.write_all(&bytes).unwrap();
+    let slow = Bounds { wide: 1_500, far: [22, 50, 60], waits: [4, 4, 13], stays: [30, 45, 60] };
+    // The most is that of four threads, where frames that are read early count as made. On one it is 760 and 145.
+    let fast =
+        Bounds { wide: 5_000, far: [150, 450, 1_250], waits: [4, 13, 13], stays: [18, 80, 240] };
+    is_smooth(&format!("H.264 on {threads}"), &file, threads, 600, [slow, fast]);
+}
+
+#[test]
+#[cfg(feature = "h264")]
+fn a_drag_through_h264_is_smooth() {
+    is_smooth_in_h264(1);
+}
+
+#[test]
+#[cfg(feature = "h264")]
+fn a_drag_through_h264_on_threads_is_smooth() {
+    is_smooth_in_h264(4);
 }
 
 /// `DRAG_FILM=FILE,FRAME,PAINT cargo test --release drag::measure -- --ignored --nocapture`: what drags in the middle of
@@ -246,7 +285,8 @@ fn measure() {
     ] {
         let mut playing = Film::read(&file, length, NonZeroUsize::new(4).unwrap()).unwrap();
         let own = drag(&playing, aside, wide, period);
-        let seen = replay(&mut playing, own, costs);
+        let mut seen = replay(&mut playing, own, costs);
+        seen.far.drain(..200);
         let count = seen.waits.len();
         let far = sum_up(seen.far).map(|own| own / 1_000_000);
         let (waits, stays) = (sum_up(seen.waits), sum_up(seen.stays));
