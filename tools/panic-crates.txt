@@ -5,6 +5,7 @@ capstan-confine
 # not listed: capstan-confine-proof which only the tests run
 capstan-talk
 capstan-keeper
+capstan-sound
 # not listed: capstan-keeper-proof which only the tests run
 capstan-paint
 capstan-helper bin=capstan-helper features=h264

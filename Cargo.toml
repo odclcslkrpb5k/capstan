@@ -17,6 +17,7 @@ x11rb = { version = "=0.14.0", features = ["xtest"] }
 capstan-confine = { path = "crates/confine" }
 capstan-keeper = { path = "crates/keeper" }
 capstan-paint = { path = "crates/paint" }
+capstan-sound = { path = "crates/sound" }
 capstan-talk = { path = "crates/talk" }
 capstan-time = { path = "crates/time" }
 # Numbers of system calls and their flags, for the filter. Nothing of it is called.
@@ -28,8 +29,10 @@ paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev 
 paranoid-h264 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "5c15c5fce26c724907ed03e0f6737cc081b5a13d", features = ["threads"] }
 # Windows.
 paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "fde25dd3b440d68ff3b2aa8bf1bb4d98e3fc5b54" }
+# The sound server, PipeWire or PulseAudio, over its socket.
+pulseaudio = "=0.3.2"
 # System calls as safe functions.
-rustix = { version = "=1.1.6", features = ["event", "fs", "mm", "net", "process"] }
+rustix = { version = "=1.1.6", features = ["event", "fs", "mm", "net", "process", "time"] }
 # Builds the filter of system calls and turns it on.
 seccompiler = "=0.5.0"
 # Tests only: properties of every parser (TS-16).

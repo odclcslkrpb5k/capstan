@@ -340,3 +340,26 @@ takes longer at an offset: one with 5 s between them 360 ms at 720p and 740 at 1
 the helper alone).
 
 `crates/app/examples/startup.rs` measures it.
+
+## Sound and picture (2026-12-27)
+
+**Question:** does what is heard go with what is seen?
+
+**Answer: within 9 to 25 ms, as far as that can be told without a real screen and loudspeaker.** The player
+as a whole, on a virtual X server and with PulseAudio 17 and a device that nobody hears. A film has a tone from
+1.0 s on, and its 24th picture 1 ms after that. The screen was asked every 5 ms, and the device was recorded with
+20 ms of delay. Seven runs: 9, 14, 14, 18, 21, 25 ms and one not written down; the sound was first each time.
+`what_is_heard_goes_with_what_is_seen` keeps it below 120 ms.
+
+What is said to be heard at a time, and what the device was given then, are 0 to 8 ms apart
+(`the_time_that_is_said_is_the_time_it_is_heard`, which allows 25). That does not show that the device's own delay is
+counted: the recorder gets the sound before it, and makes it short. A bug planted there went unnoticed. The sum has a
+test of its own now, but only a real device can show that what it says of itself is true.
+
+- The first version let the pictures begin at once and guessed that sound takes 100 ms. The device took almost
+  two seconds, and the pictures were as far ahead. So now they wait for it.
+- That device takes 1.8 to 1.9 s each time that sound begins, also 0.1 s after the last (10 starts). If real ones do
+  the same, a seek while the film plays is as slow, and a stream of silence has to keep them awake.
+- PulseAudio hangs up on a client whose cookie has not 256 bytes; PipeWire does not mind.
+
+**Not answered:** how soon a real device begins, a real device's delay, a real screen, PipeWire with this version, and Bluetooth.

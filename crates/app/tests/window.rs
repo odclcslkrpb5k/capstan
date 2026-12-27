@@ -6,9 +6,10 @@
 mod window {
     use std::fs;
     use std::io::{BufRead as _, BufReader, Read as _};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
-    use std::thread::sleep;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::thread::{self, sleep};
     use std::time::{Duration, Instant};
 
     use x11rb::connection::Connection as _;
@@ -22,6 +23,9 @@ mod window {
 
     /// Far longer than anything here takes, on a loaded machine too.
     const LONG: Duration = Duration::from_secs(20);
+
+    /// Where the sound server is, if there is one, in the folder of a test.
+    const SOCKET: &str = "sound";
 
     const GREYS: &str = include_str!("../../helper/films/greys.hex");
     const QUARTERS: &str = include_str!("../../helper/films/quarters.hex");
@@ -48,6 +52,7 @@ mod window {
     struct Screen {
         server: Child,
         player: Child,
+        beside: Option<Child>,
         x: RustConnection,
         root: u32,
         folder: PathBuf,
@@ -55,7 +60,8 @@ mod window {
 
     impl Drop for Screen {
         fn drop(&mut self) {
-            for child in [&mut self.player, &mut self.server] {
+            let all = [Some(&mut self.player), Some(&mut self.server), self.beside.as_mut()];
+            for child in all.into_iter().flatten() {
                 drop(child.kill());
                 drop(child.wait());
             }
@@ -69,9 +75,21 @@ mod window {
         }
 
         fn of_size(size: &str, name: &str, film: &[u8], more: &[&str]) -> Self {
+            Self::with(size, name, film, more, |_| None)
+        }
+
+        /// With whatever else is to run beside the player, in the folder of the test.
+        fn with(
+            size: &str,
+            name: &str,
+            film: &[u8],
+            more: &[&str],
+            beside: impl FnOnce(&Path) -> Option<Child>,
+        ) -> Self {
             let folder =
                 std::env::temp_dir().join(format!("capstan-{}-{name}", std::process::id()));
             fs::create_dir(&folder).unwrap();
+            let beside = beside(&folder);
             fs::write(folder.join(name), film).unwrap();
             let mut server = Command::new("Xvfb")
                 .args([
@@ -98,10 +116,11 @@ mod window {
                 .args(more)
                 .env("DISPLAY", &display)
                 .env("XDG_CACHE_HOME", &folder)
+                .env("PULSE_SERVER", format!("unix:{}", folder.join(SOCKET).display()))
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
-            Self { server, player, x, root, folder }
+            Self { server, player, beside, x, root, folder }
         }
 
         /// The player's window, once it can be seen, and its title.
@@ -312,6 +331,78 @@ mod window {
         let own = picture(&screen, window);
         sleep(Duration::from_millis(300));
         assert_eq!(picture(&screen, window), own);
+    }
+
+    /// A sound server with a device that nobody hears.
+    fn sound_server(folder: &Path) -> Child {
+        let socket = folder.join(SOCKET);
+        let unix = format!("--load=module-native-protocol-unix socket={}", socket.display());
+        let child = Command::new("pulseaudio")
+            .args(["-n", "--daemonize=no", "--use-pid-file=no", "--exit-idle-time=-1"])
+            .args(["--disable-shm=yes", "--log-level=error"])
+            .arg(format!("{unix} auth-anonymous=1"))
+            .arg("--load=module-null-sink sink_name=none format=float32le rate=48000 channels=2")
+            .env("HOME", folder)
+            .env("XDG_RUNTIME_DIR", folder)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        wait_for("the sound server", || socket.exists().then_some(()));
+        child
+    }
+
+    /// Records what the device is given, and says when it first is as loud as this.
+    fn when_loud(folder: &Path, least: f32) -> (Child, Receiver<Instant>) {
+        let mut child = Command::new("parec")
+            .args(["--device=none.monitor", "--format=float32le", "--rate=48000", "--channels=2"])
+            .args(["--latency-msec=10", "--raw"])
+            .env("PULSE_SERVER", format!("unix:{}", folder.join(SOCKET).display()))
+            .env("HOME", folder)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut from = child.stdout.take().unwrap();
+        let (say, heard) = channel();
+        thread::spawn(move || {
+            let mut bytes = [0; 4];
+            while from.read_exact(&mut bytes).is_ok() {
+                if f32::from_le_bytes(bytes).abs() > least {
+                    return say.send(Instant::now()).unwrap_or(());
+                }
+            }
+        });
+        (child, heard)
+    }
+
+    /// The film has a tone from its first second on, and its 24th picture is there a thousandth after that.
+    #[test]
+    fn what_is_heard_goes_with_what_is_seen() {
+        let film = bytes(include_str!("../../helper/films/ac3.mp4.hex"));
+        let beside = |folder: &Path| Some(sound_server(folder));
+        let screen = Screen::with("800x600", "sound.mp4", &film, &[], beside);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 0);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        let (mut recorder, loud) = when_loud(&screen.folder, 0.1);
+        let space = 0x20;
+        for from in ["the beginning", "the end"] {
+            let begun = Instant::now();
+            screen.key(space);
+            let seen = wait_for("the 24th", || {
+                (24..40).contains(&picture(&screen, window)).then(Instant::now)
+            });
+            if from == "the beginning" {
+                let heard = loud.recv_timeout(LONG).unwrap();
+                let off = seen.max(heard).duration_since(seen.min(heard));
+                assert!(off < Duration::from_millis(120), "{off:?}");
+            }
+            assert!(begun.elapsed() > Duration::from_millis(1000));
+            wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
+            // It is heard to its end, and is over then.
+            sleep(Duration::from_millis(400));
+        }
+        recorder.kill().unwrap();
+        recorder.wait().unwrap();
     }
 
     #[test]

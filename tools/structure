@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What no tool checks about the manifests: every outside version is an exact pin (TC-3), a git
-# dependency names a full commit, and a member only inherits what the root pins. And no crate is
-# missing from the panic inventory unnoticed (AD-2).
+# dependency names a full commit, and a member only inherits what the root pins. No crate is
+# missing from the panic inventory unnoticed (AD-2), and no dependency is without its reasons (TC-7).
 {
 set -euo pipefail
 IFS=$'\n\t'
@@ -35,7 +35,15 @@ for manifest in crates/*/Cargo.toml; do
     bad=1
   fi
 done
+# The names of what comes from outside: neither ours nor of the family.
+while IFS= read -r name; do
+  if ! grep -q "^| \`$name\` |" docs/dependencies.md; then
+    printf 'docs/dependencies.md: say why there is %s\n' "$name"
+    bad=1
+  fi
+done < <(sed -n '/^\[workspace\.dependencies\]/,/^\[workspace\.lints/s/^\([A-Za-z0-9_-]*\) *=.*/\1/p' Cargo.toml |
+  grep -vE '^(capstan|paranoid)-')
 if ((bad)); then exit 1; fi
-printf 'every version is pinned, and every crate accounted for\n'
+printf 'every version is pinned, and every crate and dependency accounted for\n'
 exit
 }

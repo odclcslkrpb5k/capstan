@@ -12,7 +12,8 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use std::{env, thread};
 
-use capstan_keeper::{Event, Keeper, Setup};
+use capstan_keeper::{Event, Keeper, Listener, Setup};
+use capstan_sound::{News, Voice, users_server};
 use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
@@ -31,6 +32,10 @@ const HELPER: &str = "capstan-helper";
 
 /// How long the helper may be silent while it has something to do.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+/// The same for its sound. A block takes some milliseconds, so what takes this long is a disk. It is less than the
+/// seconds of sound that are decoded ahead.
+const PATIENCE_FOR_SOUND: Duration = Duration::from_secs(3);
 
 /// After this the window comes without a picture.
 const LATE: Duration = Duration::from_millis(250);
@@ -60,6 +65,7 @@ const LEAP: u64 = 5_000_000_000;
 enum Message {
     Helper(Event),
     Screen(FilmNews),
+    Sound(News),
     Late,
     Shuttle(Shuttling),
     /// Play, or stop.
@@ -109,6 +115,9 @@ struct Strip {
 
 struct Player {
     keeper: Keeper,
+    /// The film and what reads its sound, until the first picture is there: nothing is to keep that waiting.
+    silent: Option<(PathBuf, PathBuf)>,
+    voice: Option<Voice>,
     buffers: Buffers,
     name: String,
     seeker: Seeker,
@@ -120,8 +129,9 @@ struct Player {
     pace: Pace,
     /// The one that the window has and that is not on the screen yet.
     coming: Option<Buffer>,
-    /// The one after that, while the film plays: the window takes only one at a time.
-    next: Option<Showing>,
+    /// The one after that, while the film plays, and where it is in the film: the window takes only one at a time,
+    /// and it may have to wait for the sound.
+    next: Option<(Showing, Offset)>,
     strip: Strip,
     /// Those that neither the helper nor the X server has.
     free: Vec<Buffer>,
@@ -145,6 +155,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
     let (say, heard) = channel();
     let program = helper().map_err(|error| format!("where is {HELPER}? {error}"))?;
     let files = files(&buffers).map_err(|error| format!("no more files can be open: {error}"))?;
+    let silent = Some((program.clone(), request.file.clone()));
     let setup = Setup { program, film: request.file.clone(), buffers: files, patience: PATIENCE };
     // Before anything else: the film is read while the window system is asked for.
     let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or_default())
@@ -154,6 +165,8 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
         forward(program, heard)?;
         Ok(Player {
             keeper,
+            silent,
+            voice: None,
             buffers,
             name: words::name(&request.file),
             seeker: Seeker::new(request.at),
@@ -422,7 +435,11 @@ impl Player {
             return;
         }
         if self.is_at_end() {
-            return self.pace.set_on(false);
+            let length = self.seeker.length().unwrap_or_default();
+            if self.pace.is_over(length, Time::now().nanos()) {
+                self.pace.set_on(false);
+            }
+            return;
         }
         self.seeker.go(self.pace.next(own, Time::now().nanos()), Way::Step);
         self.want();
@@ -431,9 +448,18 @@ impl Player {
     /// Shows at once what was to come in its time: so the last picture that came is the one that is seen.
     fn hurry(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
         match self.next.take() {
-            Some(own) => self.show(program, Showing { not_before: None, ..own }),
+            Some((own, _)) => self.show(program, own),
             None => Ok(()),
         }
+    }
+
+    /// Gives the window the next picture of the film that plays, if it has room for one and it is known when that
+    /// is due.
+    fn show_next(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((own, from)) = self.next.filter(|_| self.coming.is_none()) else { return Ok(()) };
+        let Some(due) = self.pace.due(from, Time::now().nanos()) else { return Ok(()) };
+        self.next = None;
+        self.show(program, Showing { not_before: Some(Time::from_nanos(due)), ..own })
     }
 
     /// Goes to a time.
@@ -527,13 +553,10 @@ impl Player {
                 }
                 self.say(program, None)?;
                 // While the film plays, and unless there is still something better to come.
-                let is_next = self.pace.runs() && self.seeker.settled().is_some();
-                let due = is_next.then(|| self.pace.due(from, Time::now().nanos()));
-                let not_before = due.map(Time::from_nanos);
-                let picture = Showing { buffer, size: ours(size), not_before };
-                if is_next && self.coming.is_some() {
-                    self.next = Some(picture);
-                    return Ok(());
+                let picture = Showing { buffer, size: ours(size), not_before: None };
+                if self.pace.runs() && self.seeker.settled().is_some() {
+                    self.next = Some((picture, from));
+                    return self.show_next(program);
                 }
                 self.show(program, picture)
             }
@@ -557,6 +580,29 @@ impl Player {
             }
             Event::Over(why) => self.fail(program, words::why(why)),
         }
+    }
+
+    /// Looks for the film's sound, the first time.
+    fn begin_sound(&mut self, program: &Program<Message>) {
+        let Some((helper, film)) = self.silent.take() else { return };
+        let open = move || Listener::new(helper, film, PATIENCE_FOR_SOUND);
+        let proxy = program.proxy();
+        // Once the window is gone nobody listens, and nobody needs to.
+        let hear = move |news| proxy.send(Message::Sound(news)).unwrap_or_default();
+        // With no thread to be had, the film is silent.
+        self.voice = Voice::start(open, users_server, hear).ok();
+    }
+
+    fn hear_sound(&mut self, program: &mut Program<Message>, news: News) -> Result<(), UiError> {
+        let now = Time::now().nanos();
+        match news {
+            News::Found => self.pace.find_sound(),
+            News::Heard { number, line } => self.pace.hear(number, line),
+            News::Unheard => self.pace.hear_nothing(now),
+            News::Over(_) => self.pace.end_sound(now),
+        }
+        // One may have waited for this.
+        self.show_next(program)
     }
 
     fn hear_screen(
@@ -586,10 +632,11 @@ impl Player {
                 self.fail(program, why)
             }
             FilmNews::Shown { buffer, .. } => {
+                self.begin_sound(program);
                 if self.coming.take_if(|own| *own == buffer).is_none() {
                     return Ok(());
                 }
-                self.next.take().map_or(Ok(()), |own| self.show(program, own))
+                self.show_next(program)
             }
         }
     }
@@ -612,6 +659,10 @@ impl App for Player {
         self.act(program, message)?;
         // Whatever it was, there may be room now for the next picture.
         self.roll();
+        // And what is heard goes with what is seen, by the one rule for both.
+        if let Some(voice) = &self.voice {
+            voice.want(self.pace.sound());
+        }
         Ok(())
     }
 }
@@ -628,6 +679,7 @@ impl Player {
                 self.say(program, Some("Looking for the picture"))
             }
             Message::Screen(news) => self.hear_screen(program, news),
+            Message::Sound(news) => self.hear_sound(program, news),
             Message::Late | Message::Shuttle(Shuttling::Cancelled) => Ok(()),
             Message::Shuttle(
                 Shuttling::Pressed(to)

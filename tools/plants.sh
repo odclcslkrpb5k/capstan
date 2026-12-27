@@ -20,6 +20,9 @@ film=crates/helper/src/film.rs
 wishes=crates/helper/src/wishes.rs
 codec=crates/helper/src/codec.rs
 sound=crates/helper/src/sound.rs
+voice=crates/sound/src/lib.rs
+server=crates/sound/src/server.rs
+store=crates/sound/src/store.rs
 listener=crates/keeper/src/listener.rs
 talk_sound=crates/talk/src/sound.rs
 paint_colour=crates/paint/src/colour.rs
@@ -114,8 +117,8 @@ plant_film_ends_over_a_glimpse() { sed -i 's/self.no_glimpses |= !unsent;/self.n
 plant_still_colours_swapped() { sed -i 's/\[own\[2\], own\[1\], own\[0\], u8::MAX\]/[own[0], own[1], own[2], u8::MAX]/' "$player"; }
 plant_work_ahead_starved() { sed -i 's/^const LOOK: usize = 512;/const LOOK: usize = 128;/' "$film"; }
 plant_near_frames_go_first() { sed -i 's/u64::MAX.saturating_sub(sample.shown.abs_diff(self.at))/sample.shown.abs_diff(self.at)/' "$film"; }
-plant_plays_too_fast() { sed -i 's/let not_before = due.map(Time::from_nanos);/let not_before = due.map(Time::from_nanos).filter(|_| false);/' "$player"; }
-plant_late_ones_not_left_out() { sed -i 's/until.max(Offset::from_nanos(film))/until.min(Offset::from_nanos(film)).max(until)/' "$pace"; }
+plant_plays_too_fast() { sed -i 's/not_before: Some(Time::from_nanos(due))/not_before: Some(Time::from_nanos(due.min(1)))/' "$player"; }
+plant_late_ones_not_left_out() { sed -i 's/{ until.max(line.at(now)) }$/{ until.min(line.at(now)).max(until) }/' "$pace"; }
 plant_open_group_entered_late() { sed -i 's/filter(|_| !self.can_begin(own, wanted));/filter(|_| !self.can_begin(own, own));/' "$film"; }
 plant_frames_counted_twice() { sed -i 's/find(|had| had.0 == own)/find(|had| had.0 == usize::MAX)/' "$codec"; }
 plant_settings_not_looked_at() { sed -i 's/^        own.new_run()?;$/        drop(own.new_run());/' "$film"; }
@@ -129,3 +132,16 @@ plant_sound_not_made_harmless() { sed -i 's/ own.clamp(-1.0, 1.0) / own /' "$lis
 plant_sound_believed_unlocked() { sed -i 's/^        if !helper.is_locked_in() {$/        if helper.is_locked_in() \&\& self.rate.is_some() {/' "$listener"; }
 plant_sound_of_any_number() { sed -i 's/^        if Told::read(&hear(helper, self.patience)?) != Ok(Told::Block { number }) {$/        if Told::read(\&hear(helper, self.patience)?).is_err() {/' "$listener"; }
 plant_sound_at_any_rate() { sed -i 's/^        RATES.contains(&rate).then_some(Self(rate))$/        (rate >= *RATES.start()).then_some(Self(rate))/' "$talk_sound"; }
+plant_dependency_without_a_reason() { sed -i '/^| .seccompiler. |/d' docs/dependencies.md; }
+plant_film_ahead_of_its_sound() { sed -i 's/^            self.sound = Sound::Awaited;$/            self.sound = Sound::Unheard;/' "$pace"; }
+plant_film_over_before_its_sound() { sed -i 's/^        self.sound != Sound::Heard ||/        self.sound != Sound::Awaited ||/' "$pace"; }
+plant_sound_of_an_earlier_run() { sed -i 's/^        if number != self.run.number || self.sound().is_none() {$/        if number > self.run.number || self.sound().is_none() {/' "$pace"; }
+plant_sound_goes_on_in_pauses() { sed -i 's/^        (self.has_sound() && self.runs() && /        (self.has_sound() \&\& /' "$pace"; }
+plant_cookie_too_short() { sed -i 's/^const COOKIE: usize = 256;$/const COOKIE: usize = 255;/' "$server"; }
+plant_server_waited_for() { sed -i 's/^        thread::park_timeout(left);$/        thread::park();/' "$server"; }
+plant_device_not_counted() { sed -i 's/checked_sub(held.saturating_mul(1000))?;$/checked_sub(held.min(1))?;/' "$server"; }
+plant_unheard_said_once_for_all() { sed -i 's/^        if !self.is_unheard {$/        if !self.is_unheard \&\& self.run.number < 2 {/' "$voice"; }
+plant_sound_joins_behind() { sed -i 's/^        if self.is_unheard \&\& !self.has_skipped \&\& behind > BEHIND {$/        if self.has_skipped \&\& behind > BEHIND {/' "$voice"; }
+plant_silent_film_begins_early() { sed -i 's/^            self.line.seen = now();$/            self.line.seen = now().saturating_sub(self.line.seen.min(NANOS));/' "$voice"; }
+plant_half_a_moment_of_sound() { sed -i 's/^        let count = count.saturating_sub(count.checked_rem(MOMENT).unwrap_or(0));$/        let count = count.saturating_sub(count.checked_rem(SAMPLE).unwrap_or(0));/' "$store"; }
+plant_sound_left_out_not_counted() { sed -i 's/^        (heard >= self.after).then(.*$/        (heard >= self.after).then_some(heard)/' "$store"; }

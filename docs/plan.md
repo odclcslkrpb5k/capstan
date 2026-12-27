@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 28, 2026-12-27. Films in MP4 can be dragged through and played in silence: AV1, and H.264
+Status: draft 29, 2026-12-27. Films in MP4 can be dragged through and played in silence: AV1, and H.264
 as a build option. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -213,13 +213,28 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
   due, and the X Present extension says when it reached the screen. One is on the screen, one waits in the
   window, one waits for that, and one is being made. A late frame is shown at once, and
   those that it made late are left out. More than 100 ms late, the film waits: where decoding is slower
-  than the film, leaving out frames saves nothing, as others are made of them. With sound that will
-  need another answer, as sound cannot wait.
+  than the film, leaving out frames saves nothing, as others are made of them. With sound, this happens
+  only half a second late, as the sound then begins anew too, and that is heard. **Open:** a film that
+  this machine cannot decode in time has such gaps again and again.
 - **The clock** is the sound that has been heard: a line through the sound server's last readings,
   never a single one, as those move in steps of up to 43 ms. Without sound it is the monotonic
   clock.
-- **Sound** goes to PipeWire or PulseAudio by the PulseAudio protocol over its socket, in Rust,
-  with no C library. If the server goes away, the film goes on in silence and tries again.
+- **A film with sound begins as its sound is heard,** and stands at its first picture until then. A
+  device can take two seconds to begin, and pictures that ran ahead would have to stop again.
+  If nothing is heard after three seconds, or there is no server, the film goes on without.
+- **Sound** (`crates/sound`) goes to PipeWire or PulseAudio by the PulseAudio protocol over its socket, in
+  Rust, with no C library.
+  - What is wanted is a state: a place of the film, or silence. It is worked out from the film's pace after
+    each event, so no path through the code can forget to stop it (Eliminate).
+  - Each time that it begins, the server gets a new stream. Nothing of an earlier place can be heard
+    or counted (Eliminate).
+  - The server has two seconds for each answer (Engineer). If it goes away, the film goes on in silence, and
+    after two seconds it is looked for again (Protect: it is another program).
+  - Sound that comes to a film which went on without it leaves out what was missed, in the same stream. To begin
+    anew would not do: the device may take as long again. **Open:** whether real ones take so long at each seek.
+  - A thread of its own keeps four seconds of sound decoded, more than it takes to replace a helper that hangs.
+  - [Measured](trials.md): what is heard and seen come within 25 ms of each other, on a virtual screen
+    and device.
 - **Colours** are converted by the file's own description: matrix, range, depth. HDR is mapped to
   the ordinary range, and labelled so.
 
@@ -325,7 +340,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
   stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing in
-  silence, with the space bar; the helper for sound, which nobody listens to yet. Still to decide: whether a film plays as soon as it is opened.
+  silence, with the space bar; and AC-3 sound in MP4. Still to come: volume, a button to play, and saying
+  why there is no sound. Still to decide: whether a film plays as soon as it is opened.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 (in MP4 done 2026-12-27) with AAC; HEVC; Matroska and WebM with
   VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus come after AAC. So M3 is built with

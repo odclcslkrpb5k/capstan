@@ -12,10 +12,12 @@ capstan-keeper-proof::keeper 16
 capstan-keeper-proof::listener 5
 capstan-paint 2
 capstan-paint::paint 14
+capstan-sound 8
+capstan-sound::voice 7
 capstan-talk 0
 capstan-talk::messages 9
 capstan-time 0
 capstan-time::offset 8
-capstan::bin/capstan 23
+capstan::bin/capstan 29
 capstan::cli 2
-capstan::window 12
+capstan::window 13
