@@ -155,3 +155,5 @@ track_for_all_ignored|tests|each_track_can_be_heard_that_can_be_played
 key_for_tracks_does_nothing|tests|another_track_is_heard_after_a_key
 matroska_read_whole|tests|(a_long_matroska_is_read_only_where_it_is_wanted|sound_of_a_long_matroska_is_the_same_as_of_a_short_one)
 delay_of_sound_rounded|tests|sound_in_matroska_is_where_the_film_has_it
+helper_not_installed|installing|the installed player starts no helper
+pair_before_removed|installing|(the version before was taken|there are 1 versions)

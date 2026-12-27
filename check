@@ -42,6 +42,7 @@ step "format" cargo fmt --all --check
 step "clippy" clippy
 step "dependencies" tools/deny
 step "release build" cargo build --workspace --release --all-features --locked
+step "installing" tools/test-install
 step "tests" cargo nextest run --workspace --all-features --locked --no-fail-fast
 step "test floor" rust-checks test-floor --workspace --all-features
 step "without build options" tools/without-options

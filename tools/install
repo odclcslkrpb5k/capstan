@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Installs this checkout's release build for one user, or removes it. Run on the host, after the gate or a release build:
+#
+#   tools/install [--prefix DIR]               into ~/.local, or DIR
+#   tools/install [--prefix DIR] --uninstall   takes away what it put there
+#
+# The player and its helper speak a language of their own that changes between versions, so each pair has a folder of its own, named by what
+# is in them, and bin/capstan is a link that goes over to it in one step. The pair before it stays for players that still run.
+# CAPSTAN_PREBUILT is the folder with the two programs, if it is not the gate's.
+{
+set -euo pipefail
+shopt -s inherit_errexit nullglob
+cd "$(dirname "$0")/.."
+
+die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+
+prefix=$HOME/.local
+uninstall=0
+while (($#)); do
+  case "$1" in
+    --prefix) prefix=${2:?--prefix needs a folder}; shift 2 ;;
+    --uninstall) uninstall=1; shift ;;
+    *) die "no such option: $1" ;;
+  esac
+done
+# It goes into the desktop file as it is, and into a sed replacement: only what means nothing in either.
+[[ $prefix == /* && ! $prefix =~ [^A-Za-z0-9/._+-] ]] || die "the folder must be an absolute path of A-Z a-z 0-9 / . _ + -: $prefix"
+
+link=$prefix/bin/capstan
+pairs=$prefix/lib/capstan
+entry=$prefix/share/applications/capstan.desktop
+icon=$prefix/share/icons/hicolor/scalable/apps/capstan.svg
+
+# Takes away all pairs but those named. Nothing else that may be in the folder is touched.
+remove_pairs_but() {
+  local pair
+  for pair in "$pairs"/*/; do
+    pair=$(basename "$pair")
+    if [[ $pair =~ ^[0-9a-f]{16}$ && " $* " != *" $pair "* ]]; then
+      rm -f "$pairs/$pair/capstan" "$pairs/$pair/capstan-helper"
+      rmdir "$pairs/$pair"
+    fi
+  done
+}
+
+tell_desktop() {
+  if command -v update-desktop-database >/dev/null; then
+    update-desktop-database "$prefix/share/applications" 2>/dev/null || true
+  fi
+}
+
+# Somebody else's program of that name is not ours to replace or remove.
+if [[ -e $link || -L $link ]] && [[ $(readlink "$link") != ../lib/capstan/*/capstan ]]; then
+  die "$link is there already, and not from here"
+fi
+
+if ((uninstall)); then
+  rm -f "$link" "$entry" "$icon"
+  remove_pairs_but
+  [[ ! -d $pairs ]] || rmdir --ignore-fail-on-non-empty "$pairs"
+  tell_desktop
+  printf 'removed Capstan from %s\n' "$prefix"
+  exit 0
+fi
+
+from=${CAPSTAN_PREBUILT:-.cache/target/release}
+for file in capstan capstan-helper; do
+  [[ -x $from/$file ]] || die "no release build in $from: run the gate first, or cargo build --release"
+done
+# So many letters of the hash are plenty to tell a few pairs apart.
+pair=$(cat "$from/capstan" "$from/capstan-helper" | sha256sum | cut -c1-16)
+before=$(readlink "$link" || true)
+before=$(basename "$(dirname "$before")")
+
+mkdir -p "$prefix/bin" "$pairs/$pair" "$(dirname "$entry")" "$(dirname "$icon")"
+# Each is put beside its place and renamed, so that nobody meets half a file.
+place() {
+  install -m "$1" "$2" "$3.new"
+  mv -f "$3.new" "$3"
+}
+place 755 "$from/capstan-helper" "$pairs/$pair/capstan-helper"
+place 755 "$from/capstan" "$pairs/$pair/capstan"
+place 644 data/capstan.svg "$icon"
+sed "s|@BIN@|$link|g" data/capstan.desktop.in >"$entry.new"
+mv -f "$entry.new" "$entry"
+ln -sfn "../lib/capstan/$pair/capstan" "$link.new"
+mv -fT "$link.new" "$link"
+remove_pairs_but "$pair" "$before"
+tell_desktop
+
+printf 'installed %s, with its desktop entry and icon\n' "$link"
+printf 'To open films with it from the file manager by default:\n  xdg-mime default capstan.desktop %s\n' \
+  "$(sed -n 's/^MimeType=//p' "$entry" | tr ';' ' ')"
+exit
+}

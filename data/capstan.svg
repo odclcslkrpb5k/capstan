@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Capstan's logo: a tape that is drawn past the capstan, a steel spindle, by the rubber roller that
+       presses it there. Original artwork for this project, MIT licensed with it. -->
+  <rect x="12" y="12" width="232" height="232" rx="48" fill="#1f2a3a"/>
+  <!-- The roller. -->
+  <circle cx="128" cy="172" r="52" fill="#4a5a70"/>
+  <circle cx="128" cy="172" r="18" fill="#1f2a3a"/>
+  <!-- The tape. -->
+  <rect x="12" y="108" width="232" height="12" fill="#c9803c"/>
+  <!-- The capstan. -->
+  <circle cx="128" cy="76" r="32" fill="#e3e8ee"/>
+  <!-- And the film goes that way. -->
+  <path d="M119 60 L144 76 L119 92 Z" fill="#1f2a3a"/>
+</svg>

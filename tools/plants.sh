@@ -181,3 +181,5 @@ plant_track_for_all_ignored() { sed -i 's/position(|own| own\.1)/position(|own| 
 plant_key_for_tracks_does_nothing() { sed -i "s/^        Key::Char('a') => Message::NextTrack,$/        Key::Char('a') => Message::Late,/" "$player"; }
 plant_matroska_read_whole() { sed -i 's/^        (0..self.head.film().tracks().len()).any(|track| self.head.near(track, 0).is_some())$/        self.head.film().is_packed()/' "$index"; }
 plant_delay_of_sound_rounded() { sed -i 's/^        place(shown, self.second, self.rate).saturating_add(self.late)$/        place(shown, self.second, self.rate).saturating_add(self.late.min(0))/' "$sound"; }
+plant_helper_not_installed() { sed -i '/^place 755 .*capstan-helper/s/755/644/' tools/install; }
+plant_pair_before_removed() { sed -i '/^remove_pairs_but /s/ [^ ]*$//' tools/install; }

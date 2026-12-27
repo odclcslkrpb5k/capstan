@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Installs the release build into a throwaway folder and removes it again. In between: the desktop entry is valid and names the program, the
+# player that was installed starts the helper that came with it, a second version takes over and the first stays for those that run,
+# the third takes the first away, and at the end nothing is left. A step of the gate, after the release build.
+{
+set -euo pipefail
+shopt -s inherit_errexit nullglob
+cd "$(dirname "$0")/.."
+
+fail() { printf 'test-install: %s\n' "$*"; exit 1; }
+built=${CARGO_TARGET_DIR:-.cache/target}/release
+prefix=$(mktemp -d)
+player="" server=""
+# shellcheck disable=SC2317,SC2329 # the trap calls it
+clean() {
+  [[ -z $player ]] || kill "$player" 2>/dev/null || true
+  [[ -z $server ]] || kill "$server" 2>/dev/null || true
+  rm -rf "$prefix"
+}
+trap clean EXIT
+root=$prefix/root
+to_install() { HOME=$prefix/home CAPSTAN_PREBUILT=$1 tools/install --prefix "$root" >"$prefix/said"; }
+pairs() { local all=("$root"/lib/capstan/*/); printf '%s' "${#all[@]}"; }
+
+to_install "$built"
+entry=$root/share/applications/capstan.desktop
+desktop-file-validate "$entry" || fail "the desktop entry is not valid"
+grep -qxF "Exec=$root/bin/capstan -- %f" "$entry" || fail "the desktop entry does not name the program"
+[[ -f $root/share/icons/hicolor/scalable/apps/capstan.svg ]] || fail "no icon"
+[[ ! -e $prefix/home ]] || fail "something was written outside the folder"
+
+# The player finds its helper through the link.
+Xvfb -displayfd 3 -screen 0 640x480x24 -nolisten tcp 3>"$prefix/display" 2>/dev/null &
+server=$!
+wait_for() { local tries; for ((tries = 0; tries < 100; tries++)); do if "$@"; then return 0; fi; sleep 0.1; done; return 1; }
+wait_for test -s "$prefix/display" || fail "no X server"
+perl -ne 'chomp; print pack("H*", $_)' crates/helper/films/greys.mp4.hex >"$prefix/film.mp4"
+DISPLAY=:$(<"$prefix/display") "$root/bin/capstan" --paused "$prefix/film.mp4" 2>"$prefix/errors" &
+player=$!
+# shellcheck disable=SC2317,SC2329 # wait_for calls it
+helper_runs() {
+  local own name children
+  # By how it was called: which file it is, a confined process tells nobody.
+  children=$(cat "/proc/$player/task/"*/children 2>/dev/null) || return 1
+  while IFS= read -r own; do
+    name=""
+    if [[ -n $own ]]; then IFS= read -r -d '' name 2>/dev/null <"/proc/$own/cmdline" || true; fi
+    if [[ $name == "$root"/lib/capstan/*/capstan-helper ]]; then return 0; fi
+  done < <(tr ' ' '\n' <<<"$children")
+  return 1
+}
+wait_for helper_runs || fail "the installed player starts no helper: $(<"$prefix/errors")"
+kill "$player"
+wait "$player" 2>/dev/null || true
+player=""
+
+# Other versions: programs with some more at their end.
+first=$(readlink "$root/bin/capstan")
+for own in 2 3; do
+  mkdir "$prefix/$own"
+  cp "$built/capstan" "$built/capstan-helper" "$prefix/$own/"
+  printf '%s' "$own" >>"$prefix/$own/capstan"
+  to_install "$prefix/$own"
+  cmp -s "$prefix/$own/capstan" "$root/bin/capstan" || fail "version $own did not take over"
+  [[ $(pairs) == 2 ]] || fail "after version $own there are $(pairs) versions, not 2"
+  if [[ $own == 2 && ! -x $root/bin/$first ]]; then fail "the version before was taken from those that run it"; fi
+done
+
+HOME=$prefix/home tools/install --prefix "$root" --uninstall >/dev/null
+left=$(find "$root" ! -type d ! -name mimeinfo.cache)
+[[ -z $left && ! -e $root/lib/capstan ]] || fail "uninstalling left $left"
+
+# A program of that name from elsewhere stays as it is.
+printf 'other\n' >"$root/bin/capstan"
+if to_install "$built" 2>/dev/null; then fail "another program was replaced"; fi
+[[ $(<"$root/bin/capstan") == other ]] || fail "another program was changed"
+printf 'installed, started, replaced and removed\n'
+exit
+}

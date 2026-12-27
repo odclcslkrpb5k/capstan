@@ -4,7 +4,7 @@ FROM rust:1.99.1@sha256:931c2c0531a8b143e044f0f3914dfe802f15bb3d1955f0b657e93593
 
 RUN rustup component add clippy rustfmt
 
-# A virtual X server and a font, for the tests of a real window, and a sound server for those of sound; from Debian's snapshot of the day
+# A virtual X server and a font, for the tests of a real window, a sound server for those of sound, and what checks a desktop entry; from Debian's snapshot of the day
 # that the base was made on.
 ARG APT_SNAPSHOT=20261020T213255Z
 RUN sed -i -e "s|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/$APT_SNAPSHOT|" \
@@ -12,7 +12,7 @@ RUN sed -i -e "s|http://deb.debian.org/debian-security|https://snapshot.debian.o
       /etc/apt/sources.list.d/debian.sources \
  && printf 'Acquire::Retries "8";\nAcquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/80snapshot \
  && apt-get update --error-on=any \
- && apt-get install -y --no-install-recommends xvfb fontconfig fonts-liberation pulseaudio \
+ && apt-get install -y --no-install-recommends xvfb desktop-file-utils fontconfig fonts-liberation pulseaudio \
  && rm -rf /var/lib/apt/lists/*
 
 # ShellCheck v0.11.0 (SH-14).

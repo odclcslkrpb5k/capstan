@@ -38,6 +38,10 @@ need a licence depends on where you are and what you do with it:
 cargo build --release --features capstan-helper/h264,capstan-helper/hevc,capstan-helper/aac
 ```
 
+Then `tools/install` puts it into `~/.local`, with an entry in the desktop's menu; `--prefix DIR` puts it elsewhere, and `--uninstall` removes it.
+It takes the programs from `.cache/target/release`, where the gate below leaves them (built with all options), or from the folder that
+`CAPSTAN_PREBUILT` names, as `CAPSTAN_PREBUILT=target/release`.
+
 ## Development
 
 Only Docker is needed.
