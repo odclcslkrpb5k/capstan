@@ -1,5 +1,5 @@
-//! Where a film's samples are in its file. Most films say so in one place. Those in packets do not, and what they have is found by
-//! reading all of them: a short one is read whole, and of a long one only what is around the place that is wanted (its window),
+//! Where a film's samples are in its file. Films in MP4 say so in one place. Those in packets and in Matroska do not, and what they have is
+//! found by going through all of them: a short one is read whole, and of a long one only what is around the place that is wanted (its window),
 //! and it grows as the film goes on. A sample's number is only good for the window that it was found in.
 
 use std::fs::File;
@@ -13,7 +13,7 @@ use crate::film::{read, why_no_index};
 /// What is read at once where the index wants less, as it goes through a file from frame to frame.
 const AT_ONCE: u64 = 256 << 10;
 
-/// What a film in packets has at the most to be read whole: some 50 ms of work, and half a second of a slow disk.
+/// What a film without a table has at the most to be read whole: some 50 ms of work, and half a second of a slow disk.
 const SHORT: u64 = 32 << 20;
 
 /// So much of a long one is read from its beginning, to learn what tracks it has: a second of the fastest there are.
@@ -22,7 +22,7 @@ const HEAD: u64 = 6 << 20;
 /// What is so many seconds later than all that is known is looked for in another place, and not come to by reading on.
 const FAR: i64 = 10;
 
-/// How much of a film in packets is read before it is looked at.
+/// How much of a film without a table is read before it is looked at.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Most {
     pub(crate) short: u64,
@@ -55,13 +55,17 @@ impl<'a> Index<'a> {
         let mut own = Self { file, length, head, window: None };
         let mut problem = None;
         while let Some(wanted) = own.head.wants() {
-            let is_long = own.head.film().is_packed() && length > most.short;
-            if is_long && wanted.start >= most.head {
+            if length > most.short && wanted.start >= most.head && own.has_ways() {
                 break;
             }
             problem = own.feed()?;
         }
         Ok((own, problem.map(why_no_index)))
+    }
+
+    /// Whether any time of it can be found without all that comes before.
+    fn has_ways(&self) -> bool {
+        (0..self.head.film().tracks().len()).any(|track| self.head.near(track, 0).is_some())
     }
 
     /// What is known now.
@@ -228,15 +232,38 @@ fn load(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    fn bytes(film: &str) -> Vec<u8> {
+        let digits: Vec<_> = film.chars().filter_map(|own| own.to_digit(16)).collect();
+        digits.chunks(2).map(|two| u8::try_from(two[0] << 4 | two[1]).unwrap()).collect()
+    }
+
     /// So many packets with nothing in them after each of the film.
     const EMPTY: usize = 60;
 
+    /// The film of [`slow`] in Matroska, without cues, and half a megabyte of nothing before each of its clusters.
+    pub(crate) fn slow_matroska() -> Vec<u8> {
+        /// What a cluster begins with.
+        const CLUSTER: [u8; 4] = [0x1F, 0x43, 0xB6, 0x75];
+        /// So much is nothing: what is so called, and how long it is in 8 bytes.
+        const LONG: u32 = 1 << 19;
+        let mut nothing = vec![0xEC, 1, 0, 0, 0];
+        nothing.extend(LONG.to_be_bytes());
+        let head = vec![0; usize::try_from(LONG).unwrap()];
+        nothing.extend(head);
+        let film = bytes(include_str!("../films/slow.mkv.hex"));
+        let mut all = Vec::new();
+        for (at, own) in film.iter().enumerate() {
+            if film[at..].starts_with(&CLUSTER) {
+                all.extend(&nothing);
+            }
+            all.push(*own);
+        }
+        all
+    }
+
     /// 60 greys, one a second, with a tone that rises; and as large as a film of that length may well be.
     pub(crate) fn slow() -> Vec<u8> {
-        let film = include_str!("../films/slow.ts.hex");
-        let digits: Vec<_> = film.chars().filter_map(|own| own.to_digit(16)).collect();
-        let bytes: Vec<_> =
-            digits.chunks(2).map(|two| u8::try_from(two[0] << 4 | two[1]).unwrap()).collect();
+        let bytes = bytes(include_str!("../films/slow.ts.hex"));
         let mut empty = [0xFF; 188];
         empty[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
         bytes.chunks(188).flat_map(|own| [own, &empty.repeat(EMPTY)].concat()).collect()

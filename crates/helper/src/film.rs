@@ -969,9 +969,18 @@ mod tests {
 
     #[test]
     fn a_long_film_is_read_only_where_it_is_wanted() {
+        is_read_where_it_is_wanted(&crate::index::tests::slow());
+    }
+
+    #[test]
+    fn a_long_matroska_is_read_only_where_it_is_wanted() {
+        is_read_where_it_is_wanted(&crate::index::tests::slow_matroska());
+    }
+
+    fn is_read_where_it_is_wanted(bytes: &[u8]) {
         let own = rustix::fs::memfd_create("film", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
         let mut file = File::from(own);
-        file.write_all(&crate::index::tests::slow()).unwrap();
+        file.write_all(bytes).unwrap();
         let length = file.metadata().unwrap().len();
         let read = |most| Film::read_most(&file, length, NonZeroUsize::MIN, most).unwrap();
         let mut whole = read(Most { short: u64::MAX, head: 0 });

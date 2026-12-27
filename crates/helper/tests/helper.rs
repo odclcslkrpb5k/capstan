@@ -150,20 +150,42 @@ fn films_in_packets_have_their_pictures_too() {
         #[cfg(feature = "hevc")]
         ("hevc.ts", include_str!("../films/hevc.ts.hex")),
     ];
-    let unit = 1_000_000_000 / 90_000 + 1;
     for (name, film) in films {
-        let player = Player::new(&folder.film(name, &bytes(film)));
-        let Event::Film { size, length } = player.hear() else { panic!("{name}: no film") };
-        assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
-        assert!(length.nanos().abs_diff(begins(60)) <= 2 * unit, "{name}: {length:?}");
-        for (number, wanted) in (1..).zip([0, 1, 2, 18, 19, 20, 21, 59, 40, 39, 38, 5, 45, 0, 58]) {
-            let middle = begins(wanted).midpoint(begins(wanted + 1));
-            player.want(number, middle, Which::Exact, (64, 48));
-            let (pixels, from, until) = player.picture(number, (64, 48));
-            assert_eq!(number_of(&pixels), wanted, "{name}");
-            assert!(from.abs_diff(begins(wanted)) <= 2 * unit, "{name}: {wanted} from {from}");
-            assert!(until.abs_diff(begins(wanted + 1)) <= 2 * unit, "{name}: {wanted} {until}");
-        }
+        has_the_greys(&folder, name, film, 0, 1_000_000_000 / 90_000 + 1);
+    }
+}
+
+/// The greys in Matroska, whose times are counted in thousandths of a second; in some, sound begins before the first picture.
+#[test]
+fn films_in_matroska_have_their_pictures_too() {
+    let folder = Folder::new("matroska");
+    for (name, film, first) in [
+        ("greys.mkv", include_str!("../films/greys.mkv.hex"), 5),
+        ("greys.webm", include_str!("../films/greys.webm.hex"), 0),
+        ("mpeg2.mkv", include_str!("../films/mpeg2.mkv.hex"), 5),
+        #[cfg(feature = "h264")]
+        ("h264.mkv", include_str!("../films/h264.mkv.hex"), 21),
+        #[cfg(feature = "hevc")]
+        ("hevc.mkv", include_str!("../films/hevc.mkv.hex"), 0),
+    ] {
+        has_the_greys(&folder, name, film, first * 1_000_000, 1_000_000);
+    }
+}
+
+/// All pictures that are asked for are there, the first of which is shown at `first`, in a film whose times are of so many nanoseconds.
+fn has_the_greys(folder: &Folder, name: &str, film: &str, first: u64, unit: u64) {
+    let player = Player::new(&folder.film(name, &bytes(film)));
+    let Event::Film { size, length } = player.hear() else { panic!("{name}: no film") };
+    let begins = |own| first + begins(own);
+    assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
+    assert!(length.nanos().abs_diff(begins(60)) <= 2 * unit, "{name}: {length:?}");
+    for (number, wanted) in (1..).zip([0, 1, 2, 18, 19, 20, 21, 59, 40, 39, 38, 5, 45, 0, 58]) {
+        let middle = begins(wanted).midpoint(begins(wanted + 1));
+        player.want(number, middle, Which::Exact, (64, 48));
+        let (pixels, from, until) = player.picture(number, (64, 48));
+        assert_eq!(number_of(&pixels), wanted, "{name}");
+        assert!(from.abs_diff(begins(wanted)) <= 2 * unit, "{name}: {wanted} from {from}");
+        assert!(until.abs_diff(begins(wanted + 1)) <= 2 * unit, "{name}: {wanted} {until}");
     }
 }
 

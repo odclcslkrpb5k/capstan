@@ -69,6 +69,8 @@ pub(crate) struct Sound<'a> {
     rate: Rate,
     /// Units of time in a second, over so many.
     second: (u32, u32),
+    /// What is put before the sound and is not to be heard is taken off all times in whole units of them. This is what that was too much.
+    late: i64,
     /// The first place that is heard, and the first after the film if the file says.
     heard: (i64, Option<i64>),
     voice: Voice,
@@ -116,12 +118,17 @@ impl<'a> Sound<'a> {
         let rate = rate.ok_or(Reason::Unsupported)?;
         let its = capstan_talk::Track { rate, number, count, language };
         let heard = (place(starts, second, rate), ends.map(|own| place(own, second, rate)));
+        // In nanoseconds.
+        let before = i64::try_from(own.before).unwrap_or(0);
+        let before = place(before, (1_000_000_000, 1), rate);
+        let late = place(time(before, second, rate), second, rate).saturating_sub(before);
         let own = Self {
             index,
             track,
             its,
             rate,
             second,
+            late,
             heard,
             voice,
             next: 0,
@@ -234,6 +241,11 @@ impl<'a> Sound<'a> {
         Ok(())
     }
 
+    /// Where the sound of a packet is, by the time that the film has for it.
+    fn place(&self, shown: i64) -> i64 {
+        place(shown, self.second, self.rate).saturating_add(self.late)
+    }
+
     /// When a frame is heard, if the file says it: of the first one that begins in a packet. The others follow it.
     fn time_of(&mut self, at: Option<u64>) -> Option<i64> {
         // Without a place, it is all of the packet that came last.
@@ -261,11 +273,11 @@ impl<'a> Sound<'a> {
         self.begun.push_back((self.given, Some(shown)));
         self.given = self.given.saturating_add(size);
         // Where the next frame would be if nothing said so.
-        let mut due = self.end.unwrap_or_else(|| place(shown, self.second, self.rate));
+        let mut due = self.end.unwrap_or_else(|| self.place(shown));
         let loose = i64::from(self.rate.get()).saturating_mul(LOOSE).checked_div(1000).unwrap_or(0);
         for Heard { rate, all, at } in heard {
             if let Some(shown) = self.time_of(at) {
-                due = place(shown, self.second, self.rate);
+                due = self.place(shown);
             }
             // Sound at another rate would be too high or too low, and has no place here.
             if rate != self.rate.get() {
@@ -425,6 +437,7 @@ fn chosen(tracks: &[Track], wanted: Option<u8>) -> Result<Chosen, Reason> {
 }
 
 #[cfg(test)]
+#[expect(clippy::arithmetic_side_effects, reason = "in a test, a panic is the report")]
 mod tests {
     use super::*;
 
@@ -477,16 +490,25 @@ mod tests {
     }
 
     /// A film of a minute, whose packets are far apart, as they are in a large file.
-    fn slow() -> File {
+    fn file_of(bytes: &[u8]) -> File {
         let own = rustix::fs::memfd_create("film", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
         let mut file = File::from(own);
-        file.write_all(&crate::index::tests::slow()).unwrap();
+        file.write_all(bytes).unwrap();
         file
     }
 
     #[test]
     fn sound_of_a_long_film_is_the_same_as_of_a_short_one() {
-        let file = slow();
+        is_the_same_as_of_a_short_one(&crate::index::tests::slow());
+    }
+
+    #[test]
+    fn sound_of_a_long_matroska_is_the_same_as_of_a_short_one() {
+        is_the_same_as_of_a_short_one(&crate::index::tests::slow_matroska());
+    }
+
+    fn is_the_same_as_of_a_short_one(bytes: &[u8]) {
+        let file = file_of(bytes);
         let length = file.metadata().unwrap().len();
         let mut whole =
             Sound::read_most(&file, length, None, Most { short: u64::MAX, head: 0 }).unwrap();

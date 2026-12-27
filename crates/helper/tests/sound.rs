@@ -303,3 +303,16 @@ fn each_track_can_be_heard_that_can_be_played() {
         }
     }
 }
+
+/// An encoder's first samples come before the sound. Here both begin so much later that there is room for them: 256 samples of AC-3, and
+/// 1024 of AAC. With Opus the film says instead that they are not to be heard.
+#[test]
+fn sound_in_matroska_is_where_the_film_has_it() {
+    let film = include_str!("../films/greys.mkv.hex");
+    has_the_tone("ac3.mkv", film, [0.25, 0.125], 48_256);
+    is_the_same_from_anywhere("ac3.mkv-from", film, 0.0);
+    let film = include_str!("../films/greys.webm.hex");
+    has_the_tone("opus.webm", film, [0.25, 0.125], 48_000);
+    #[cfg(feature = "aac")]
+    has_the_tone("aac.mkv", include_str!("../films/h264.mkv.hex"), [0.25, 0.125], 49_024);
+}

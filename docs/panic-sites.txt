@@ -392,6 +392,7 @@ capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::film:
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::film::Film>::work_ahead -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::index::Index>::aside -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::index::Index>::go -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::index::Index>::has_ways::{closure#0} -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::index::Index>::open -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::sound::Share>::new -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::sound::Sound>::decode -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
