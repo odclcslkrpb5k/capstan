@@ -24,6 +24,7 @@ codecs_of_sound=crates/helper/src/voice.rs
 voice=crates/sound/src/lib.rs
 server=crates/sound/src/server.rs
 store=crates/sound/src/store.rs
+loud=crates/app/src/loud.rs
 listener=crates/keeper/src/listener.rs
 talk_sound=crates/talk/src/sound.rs
 paint_colour=crates/paint/src/colour.rs
@@ -152,3 +153,7 @@ plant_rate_as_the_file_says() { sed -i 's/&mut voice).or(Rate::new(said));$/\&mu
 plant_two_programmes_as_one() { sed -i 's/^            return Self((0..places.len()).map(own).collect());$/            return Self((0..1).map(own).collect());/' "$sound"; }
 plant_sides_swapped() { sed -i 's/frame.places.iter().map(|own| same(\*own))/frame.places.iter().rev().map(|own| same(*own))/' "$codecs_of_sound"; }
 plant_too_little_in_hand() { sed -i 's/^pub(crate) const BUFFER: Duration = Duration::from_millis(400);$/pub(crate) const BUFFER: Duration = Duration::from_millis(100);/' "$server"; }
+plant_mute_forgotten() { sed -i 's/^        self.is_muted = !self.is_muted;$/        self.is_muted = true;/' "$loud"; }
+plant_volume_not_heard() { sed -i 's/^            voice.set_share(self.volume.share());$/            voice.set_share(self.volume.share().max(1.0));/' "$player"; }
+plant_volume_jumps() { sed -i 's/^const RAMP: f32 = 480.0;$/const RAMP: f32 = 1.0;/' "$store"; }
+plant_silence_unexplained() { sed -i 's/^            Hearing::None(why) => Some(format!("Sound: {}", words::why(why))),$/            Hearing::None(why) => Some(words::why(why).repeat(0)),/' "$loud"; }

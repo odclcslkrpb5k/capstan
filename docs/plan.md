@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 31, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 32, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264 and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -232,6 +232,9 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
     after two seconds it is looked for again (Protect: it is another program).
   - Sound that comes to a film which went on without it leaves out what was missed, in the same stream. To begin
     anew would not do: the device may take as long again. **Open:** whether real ones take so long at each seek.
+  - Volume is ours: each sample is multiplied as it goes to the server, over 10 ms, so that no change clicks. It
+    is heard some 0.4 s late, as the server has that much in hand. **Open:** to ask the server for it, which is heard at
+    once, but which the client cannot do yet.
   - A thread of its own keeps four seconds of sound decoded, more than it takes to replace a helper that hangs.
   - [Measured](trials.md): what is heard and seen come within 25 ms of each other, on a virtual screen
     and device.
@@ -339,9 +342,9 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   frames, by a clock that is only counted, and what a user would see of it is judged. So it says the
   same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
   stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
-- **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing in
-  silence, with the space bar; and AC-3 and AAC sound in MP4. Still to come: volume, a button to play, and saying
-  why there is no sound. Still to decide: whether a film plays as soon as it is opened.
+- **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing, with the
+  space bar or a button; AC-3 and AAC sound in MP4; volume by keys, and muting; saying why there is no sound. Still
+  to come: volume by the mouse in steps, which wants a widget. Still to decide: whether a film plays as soon as it is opened.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC (in MP4 done 2026-12-27); HEVC; Matroska and WebM with
   VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus come after AAC. So M3 is built with

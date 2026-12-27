@@ -1,6 +1,7 @@
 //! Capstan, a video player. So far it shows any picture of a film: docs/plan.md, section 9.
 
 mod args;
+mod loud;
 mod pace;
 mod player;
 mod seek;

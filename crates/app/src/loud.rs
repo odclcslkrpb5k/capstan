@@ -1,0 +1,150 @@
+//! How loud a film is, and what its buttons say. All of it follows from what is so, and nothing is set by hand.
+
+use capstan_keeper::Why;
+use capstan_talk::Reason;
+
+use crate::words;
+
+/// So many hundredths are one press of a key: twenty from silence to all.
+const STEP: u8 = 5;
+
+/// As loud as the film has it. More would be cut off where the film is at its loudest.
+const ALL: u8 = 100;
+
+/// How loud the user wants it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Volume {
+    hundredths: u8,
+    is_muted: bool,
+}
+
+impl Default for Volume {
+    fn default() -> Self {
+        Self { hundredths: ALL, is_muted: false }
+    }
+}
+
+impl Volume {
+    /// One step. Whoever makes it louder wants to hear it.
+    pub(crate) fn step(&mut self, is_louder: bool) {
+        self.hundredths = if is_louder {
+            self.is_muted = false;
+            self.hundredths.saturating_add(STEP).min(ALL)
+        } else {
+            self.hundredths.saturating_sub(STEP)
+        };
+    }
+
+    pub(crate) fn mute(&mut self) {
+        self.is_muted = !self.is_muted;
+    }
+
+    /// What each sample is multiplied by. An ear hears steps of the cube root as alike, and sound servers count so too.
+    pub(crate) fn share(self) -> f32 {
+        let own = if self.is_muted { 0.0 } else { f32::from(self.hundredths) / f32::from(ALL) };
+        own * own * own
+    }
+}
+
+/// What is known of a film's sound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Hearing {
+    /// It is still looked for.
+    #[default]
+    Unknown,
+    /// It has some.
+    Sound,
+    /// It has some, but no server plays it for now.
+    Unheard,
+    /// There is none, or no more.
+    None(Why),
+}
+
+/// What the controls say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Said {
+    pub(crate) play: &'static str,
+    pub(crate) sound: String,
+    /// Why nothing is heard, if there is something to say.
+    pub(crate) note: Option<String>,
+}
+
+impl Said {
+    pub(crate) fn new(is_on: bool, volume: Volume, hearing: Hearing) -> Self {
+        let sound = match hearing {
+            Hearing::None(_) => "No sound".to_owned(),
+            Hearing::Unknown | Hearing::Sound | Hearing::Unheard if volume.is_muted => {
+                "Muted".to_owned()
+            }
+            Hearing::Unknown | Hearing::Sound | Hearing::Unheard => {
+                format!("Sound {} %", volume.hundredths)
+            }
+        };
+        let note = match hearing {
+            Hearing::Unknown | Hearing::Sound | Hearing::None(Why::Said(Reason::NoFilm)) => None,
+            Hearing::Unheard => Some("No sound server plays it".to_owned()),
+            Hearing::None(why) => Some(format!("Sound: {}", words::why(why))),
+        };
+        Self { play: if is_on { "Pause" } else { "Play" }, sound, note }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_goes_in_steps_from_silence_to_all() {
+        let mut own = Volume::default();
+        assert_eq!(own.share().to_bits(), 1.0_f32.to_bits());
+        own.step(true);
+        assert_eq!(own, Volume::default());
+        for _ in 0..10 {
+            own.step(false);
+        }
+        assert!((own.share() - 0.125).abs() < 1e-6);
+        for _ in 0..30 {
+            own.step(false);
+        }
+        assert_eq!(own.share().to_bits(), 0);
+    }
+
+    #[test]
+    fn what_was_muted_comes_back_as_loud_as_it_was() {
+        let mut own = Volume::default();
+        own.step(false);
+        let before = own;
+        own.mute();
+        assert_eq!(own.share().to_bits(), 0);
+        own.mute();
+        assert_eq!(own, before);
+        // Louder is to be heard, and softer need not be.
+        own.mute();
+        own.step(false);
+        assert_eq!(own.share().to_bits(), 0);
+        own.step(true);
+        assert_eq!(own, before);
+    }
+
+    #[test]
+    fn why_nothing_is_heard_is_said() {
+        let said = |hearing| Said::new(false, Volume::default(), hearing);
+        for hearing in [Hearing::Unknown, Hearing::Sound] {
+            let own = said(hearing);
+            assert_eq!((own.sound.as_str(), own.note), ("Sound 100 %", None));
+        }
+        assert!(said(Hearing::Unheard).note.unwrap().contains("No sound server"));
+        // A film without sound is as it should be.
+        let own = said(Hearing::None(Why::Said(Reason::NoFilm)));
+        assert_eq!((own.sound.as_str(), own.note), ("No sound", None));
+        let own = said(Hearing::None(Why::Said(Reason::Unsupported)));
+        assert_eq!(own.sound, "No sound");
+        assert!(own.note.unwrap().contains(words::why(Why::Said(Reason::Unsupported))));
+    }
+
+    #[test]
+    fn the_button_says_what_it_does() {
+        let said = |is_on| Said::new(is_on, Volume::default(), Hearing::Sound).play;
+        assert_eq!((said(false), said(true)), ("Play", "Pause"));
+    }
+}

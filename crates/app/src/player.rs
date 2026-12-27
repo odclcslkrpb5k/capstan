@@ -17,12 +17,13 @@ use capstan_sound::{News, Voice, users_server};
 use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
-    App, Buffer, Buffers, Entry, FilmNews, Id, Image, KeepAlive, Key, Label, MouseButton, Options,
-    Panel, Program, Row, Showing, Shuttle, Shuttling, Size, Stills, Surface, Time, Ui, UiError,
-    Window, WindowId, run,
+    App, Buffer, Buffers, Button, Entry, FilmNews, Id, Image, KeepAlive, Key, Label, MouseButton,
+    Options, Panel, Program, Row, Showing, Shuttle, Shuttling, Size, Stills, Surface, Time, Ui,
+    UiError, Window, WindowId, run,
 };
 
 use crate::args::Request;
+use crate::loud::{Hearing, Said, Volume};
 use crate::pace::Pace;
 use crate::seek::{Asked, Came, Seeker, Way};
 use crate::words;
@@ -70,6 +71,9 @@ enum Message {
     Shuttle(Shuttling),
     /// Play, or stop.
     Play,
+    /// Louder, or softer.
+    Volume(bool),
+    Mute,
     Stills(Stills),
     /// To the picture beside, forwards or back.
     Step(bool),
@@ -100,6 +104,10 @@ struct Widgets {
     controls: Id<Panel>,
     shuttle: Id<Shuttle<Message>>,
     clock: Id<Label>,
+    play: Id<Button<Message>>,
+    sound: Id<Button<Message>>,
+    /// Why nothing is heard.
+    note: Id<Label>,
 }
 
 /// What the film strip still has no picture of.
@@ -118,6 +126,10 @@ struct Player {
     /// The film and what reads its sound, until the first picture is there: nothing is to keep that waiting.
     silent: Option<(PathBuf, PathBuf)>,
     voice: Option<Voice>,
+    volume: Volume,
+    hearing: Hearing,
+    /// What the controls say already.
+    said: Option<Said>,
     buffers: Buffers,
     name: String,
     seeker: Seeker,
@@ -167,6 +179,9 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             keeper,
             silent,
             voice: None,
+            volume: Volume::default(),
+            hearing: Hearing::default(),
+            said: None,
             buffers,
             name: words::name(&request.file),
             seeker: Seeker::new(request.at),
@@ -248,6 +263,9 @@ fn time(place: i64) -> Offset {
 fn key(own: Key) -> Option<Message> {
     Some(match own {
         Key::Char(' ') => Message::Play,
+        Key::Up => Message::Volume(true),
+        Key::Down => Message::Volume(false),
+        Key::Char('m') => Message::Mute,
         Key::Left => Message::Leap(false),
         Key::Right => Message::Leap(true),
         Key::Char(',') => Message::Step(false),
@@ -263,8 +281,6 @@ fn key(own: Key) -> Option<Message> {
         | Key::Enter
         | Key::Backspace
         | Key::Delete
-        | Key::Up
-        | Key::Down
         | Key::PageUp
         | Key::PageDown
         | Key::Menu
@@ -288,17 +304,35 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     let typed = ui.add_expanding(row, typed)?;
     let wrong = ui.add(asking, Label::new(""))?;
     let controls = ui.add(surface, Panel::raised())?;
+    let note = ui.add(controls, Label::new("").dim().shortened(200))?;
+    ui.set_visible(note, false)?;
+    // Above the shuttle and not beside it: that has all the width, and the window can still be small.
     let row = ui.add(controls, Row::new())?;
+    let play = ui.add(row, Button::new("", Message::Play))?;
+    let sound = ui.add(row, Button::new("", Message::Mute))?;
     let clock = ui.add(row, Label::new(words::clock(Offset::default())))?;
     let shuttle = Shuttle::new(0).on_move(Message::Shuttle).on_stills(Message::Stills);
-    let shuttle = ui.add_view(row, shuttle, Size::new(100, 0))?;
+    let shuttle = ui.add_view(controls, shuttle, Size::new(100, 0))?;
     ui.keep_from_keyboard(controls)?;
     ui.set_visible(notice, false)?;
     ui.set_visible(asking, false)?;
     // The controls are there at first, and go as soon as the pointer rests.
     ui.on_key(|own, _| key(own));
     ui.hide_pointer(REST, |is_hidden| Some(Message::Rest(is_hidden)));
-    Ok(Widgets { surface, notice, text, asking, typed, wrong, controls, shuttle, clock })
+    Ok(Widgets {
+        surface,
+        notice,
+        text,
+        asking,
+        typed,
+        wrong,
+        controls,
+        shuttle,
+        clock,
+        play,
+        sound,
+        note,
+    })
 }
 
 /// The size that the helper says, for the toolkit.
@@ -350,6 +384,22 @@ impl Player {
         ui.update_view(own.shuttle, |shuttle| shuttle.set_position(at))?;
         let shown = self.seeker.shown().unwrap_or(self.seeker.at());
         ui.set_text(own.clock, &words::clock(shown))
+    }
+
+    /// Lets the controls say what is so, if they do not yet.
+    fn set_said(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let said = Said::new(self.pace.is_on(), self.volume, self.hearing);
+        let Some((window, own)) = self.shown else { return Ok(()) };
+        let Some(ui) = program.window(window) else { return Ok(()) };
+        if self.said.as_ref() == Some(&said) {
+            return Ok(());
+        }
+        ui.set_text(own.play, said.play)?;
+        ui.set_text(own.sound, &said.sound)?;
+        ui.set_text(own.note, said.note.as_deref().unwrap_or_default())?;
+        ui.set_visible(own.note, said.note.is_some())?;
+        self.said = Some(said);
+        Ok(())
     }
 
     /// Gives the film strip pictures in the shape of the film, once that is known.
@@ -595,6 +645,11 @@ impl Player {
 
     fn hear_sound(&mut self, program: &mut Program<Message>, news: News) -> Result<(), UiError> {
         let now = Time::now().nanos();
+        self.hearing = match news {
+            News::Found | News::Heard { .. } => Hearing::Sound,
+            News::Unheard => Hearing::Unheard,
+            News::Over(why) => Hearing::None(why),
+        };
         match news {
             News::Found => self.pace.find_sound(),
             News::Heard { number, line } => self.pace.hear(number, line),
@@ -662,8 +717,9 @@ impl App for Player {
         // And what is heard goes with what is seen, by the one rule for both.
         if let Some(voice) = &self.voice {
             voice.want(self.pace.sound());
+            voice.set_share(self.volume.share());
         }
-        Ok(())
+        self.set_said(program)
     }
 }
 
@@ -674,6 +730,14 @@ impl Player {
         }
         match message {
             Message::Play => self.play(program),
+            Message::Volume(is_louder) => {
+                self.volume.step(is_louder);
+                Ok(())
+            }
+            Message::Mute => {
+                self.volume.mute();
+                Ok(())
+            }
             Message::Helper(event) => self.hear(program, event),
             Message::Late if self.shown.is_none() => {
                 self.say(program, Some("Looking for the picture"))

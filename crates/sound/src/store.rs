@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
@@ -15,20 +16,50 @@ const SAMPLE: usize = 4;
 /// See [`SAMPLE`].
 const MOMENT: usize = SAMPLE * CHANNELS;
 
+/// Samples of a channel in which the sound goes from silence to all of it, or back: 10 ms at 48,000 a second. At once it would
+/// click.
+const RAMP: f32 = 480.0;
+
+/// What each sample is to be multiplied by, for whoever sets it and whoever does it.
+#[derive(Debug, Clone)]
+pub(crate) struct Share(Arc<AtomicU32>);
+
+impl Default for Share {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU32::new(1.0_f32.to_bits())))
+    }
+}
+
+impl Share {
+    pub(crate) fn set(&self, own: f32) {
+        self.0.store(own.to_bits(), Ordering::Relaxed);
+    }
+
+    fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+}
+
 #[derive(Debug, Default)]
 struct Held {
     bytes: VecDeque<u8>,
     /// How many went out at the other end.
     given: usize,
+    /// What the last samples were multiplied by. None before the first.
+    share: Option<f32>,
     /// Who found nothing here, and is to be told when there is.
     waits: Option<Waker>,
 }
 
 /// One end is filled by the thread for sound, the other is emptied by the client's own thread.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Store(Arc<Mutex<Held>>);
+pub(crate) struct Store(Arc<Mutex<Held>>, Share);
 
 impl Store {
+    pub(crate) fn new(share: &Share) -> Self {
+        Self(Arc::default(), share.clone())
+    }
+
     /// Held only to copy what goes in or out, by either side.
     fn open(&self) -> MutexGuard<'_, Held> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -97,6 +128,16 @@ impl PlaybackSource for Store {
         for (to, own) in to.iter_mut().zip(held.bytes.drain(..count)) {
             *to = own;
         }
+        let wanted = self.1.get();
+        let mut share = held.share.unwrap_or(wanted);
+        let to = to.get_mut(..count).unwrap_or_default();
+        for moment in to.as_chunks_mut::<MOMENT>().0 {
+            share = wanted.max(share - RAMP.recip()).min(share + RAMP.recip());
+            for own in moment.as_chunks_mut::<SAMPLE>().0 {
+                *own = (f32::from_le_bytes(*own) * share).to_le_bytes();
+            }
+        }
+        held.share = Some(share);
         held.given = held.given.saturating_add(count);
         Poll::Ready(count)
     }
@@ -168,5 +209,43 @@ mod tests {
         assert_eq!(LeftOut::default().place(ms(2)), Some(ms(2)));
         // No more than there is.
         assert_eq!(own.leave_out(Duration::from_secs(9), rate).long, ms(6));
+    }
+
+    #[test]
+    fn it_gets_softer_without_a_jump() {
+        let share = Share::default();
+        let own = Store::new(&share);
+        let heard = |count: usize| {
+            own.put(&vec![0.5; count * CHANNELS]);
+            let mut to = vec![0; count * MOMENT];
+            let mut context = Context::from_waker(Waker::noop());
+            let read = Pin::new(&mut own.clone()).poll_read(&mut context, &mut to);
+            assert_eq!(read, Poll::Ready(to.len()));
+            let all = to.as_chunks::<SAMPLE>().0.iter().map(|own| f32::from_le_bytes(*own));
+            all.collect::<Vec<_>>()
+        };
+        assert!(heard(100).iter().all(|own| own.to_bits() == 0.5_f32.to_bits()));
+        share.set(0.25);
+        let all = heard(1000);
+        // Nor from what was heard before.
+        assert!((all[0] - 0.5).abs() < 0.0011, "{}", all[0]);
+        assert!(all.windows(CHANNELS + 1).all(|own| (own[0] - own[CHANNELS]).abs() < 0.0011));
+        assert_eq!(
+            (all[0].to_bits(), all.last().unwrap().to_bits()),
+            (all[1].to_bits(), 0.125_f32.to_bits())
+        );
+        share.set(0.0);
+        assert_eq!(heard(1000).last().unwrap().to_bits(), 0);
+        // Another run is as loud as is wanted from its first sample on.
+        share.set(0.5);
+        let next = Store::new(&share);
+        next.put(&[0.5; CHANNELS]);
+        let mut to = [0; MOMENT];
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(
+            Pin::new(&mut next.clone()).poll_read(&mut context, &mut to),
+            Poll::Ready(MOMENT)
+        );
+        assert_eq!(to[..SAMPLE], 0.25_f32.to_le_bytes());
     }
 }

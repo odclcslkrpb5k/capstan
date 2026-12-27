@@ -26,7 +26,7 @@ pub use line::Line;
 use line::{Readings, now};
 pub use pulseaudio::socket_path_from_env as users_server;
 use server::{Lost, Server};
-use store::{LeftOut, Store};
+use store::{LeftOut, Share, Store};
 
 /// How much is decoded before it is played. A helper that hangs is replaced after some seconds, and nobody
 /// should hear of it. It is 1.5 MB.
@@ -149,6 +149,7 @@ impl Want {
 #[derive(Debug)]
 pub struct Voice {
     want: Arc<Want>,
+    share: Share,
 }
 
 impl Voice {
@@ -164,18 +165,26 @@ impl Voice {
     ) -> io::Result<Self> {
         let want = Arc::new(Want::default());
         let own = Arc::clone(&want);
+        let share = Share::default();
+        let loud = share.clone();
         thread::Builder::new().name("sound".into()).spawn(move || {
             let mut hear = hear;
             match open() {
                 Ok(source) => {
-                    if let Err(why) = work(source, &own, &find, &mut hear) {
+                    if let Err(why) = work(source, &own, &loud, &find, &mut hear) {
                         hear(News::Over(why));
                     }
                 }
                 Err(_) => hear(News::Over(Why::NotStarted)),
             }
         })?;
-        Ok(Self { want })
+        Ok(Self { want, share })
+    }
+
+    /// What each sample is multiplied by from now on: 1 for as loud as the film is. It is heard once what the server has in
+    /// hand is over, less than half a second later.
+    pub fn set_share(&self, share: f32) {
+        self.share.set(share);
     }
 
     /// Plays from some place on, instead of whatever is heard now, or is silent. The same run again changes
@@ -240,6 +249,7 @@ impl Course {
 fn work<S: Source>(
     mut source: S,
     want: &Want,
+    share: &Share,
     find: &impl Fn() -> Option<PathBuf>,
     hear: &mut impl FnMut(News),
 ) -> Result<(), Why> {
@@ -263,7 +273,7 @@ fn work<S: Source>(
                     };
                     course.heard(line, hear)
                 };
-                play(server, &mut source, rate, sample(from, rate), &mut heard, &|most| {
+                play(server, share, &mut source, rate, sample(from, rate), &mut heard, &|most| {
                     want.differs(Some(run), most)
                 })
             }));
@@ -302,13 +312,14 @@ impl From<Lost> for End {
 /// that nothing is, and says how much is to be left out, if anything.
 fn play(
     server: &Server,
+    share: &Share,
     source: &mut impl Source,
     rate: Rate,
     from: u64,
     hear: &mut impl FnMut(Option<Line>) -> Option<Duration>,
     ends: &impl Fn(Duration) -> bool,
 ) -> Result<(), End> {
-    let store = Store::default();
+    let store = Store::new(share);
     let block = u64::try_from(BLOCK).unwrap_or(u64::MAX);
     let mut next = from;
     let mut fill = |store: &Store| -> Result<(), End> {

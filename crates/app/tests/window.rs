@@ -406,6 +406,35 @@ mod window {
         recorder.wait().unwrap();
     }
 
+    /// The button plays, as the space bar does. While the film is muted all of its tone goes by unheard.
+    #[test]
+    fn a_film_is_played_by_its_button_and_can_be_muted() {
+        let film = bytes(include_str!("../../helper/films/ac3.mp4.hex"));
+        let beside = |folder: &Path| Some(sound_server(folder));
+        let screen = Screen::with("800x600", "muted.mp4", &film, &[], beside);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 0);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        // Softer than any key but the one for silence makes it.
+        let (mut recorder, loud) = when_loud(&screen.folder, 0.001);
+        screen.key(u32::from('m'));
+        let (_, height) = screen.size(window);
+        // Over the shuttle, and first in its row.
+        screen.point(window, 20, height - 62);
+        screen.point(window, 21, height - 62);
+        screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+        screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+        wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
+        assert!(loud.try_recv().is_err());
+        screen.key(u32::from('m'));
+        // What the server has in hand is still silent, and then over.
+        sleep(Duration::from_millis(600));
+        screen.key(0x20);
+        loud.recv_timeout(LONG).unwrap();
+        recorder.kill().unwrap();
+        recorder.wait().unwrap();
+    }
+
     #[test]
     fn a_time_can_be_typed() {
         let screen = Screen::new("typed.ivf", &bytes(GREYS), &[]);
@@ -442,7 +471,7 @@ mod window {
         let (window, _) = screen.window();
         let (_, height) = screen.size(window);
         let is_there =
-            || screen.pixel(window, 3, height - 21) != screen.pixel(window, 3, height / 2);
+            || screen.pixel(window, 3, height - 21) != screen.pixel(window, 3, height / 4);
         wait_for("the controls", || is_there().then_some(()));
         wait_for("the film alone", || (!is_there()).then_some(()));
     }
@@ -484,7 +513,7 @@ mod window {
         screen.point(window, width / 2, height / 2 + 5);
         let line = height - 21;
         let is_there =
-            |_: &Screen| screen.pixel(window, 3, line) != screen.pixel(window, 3, height / 2);
+            |_: &Screen| screen.pixel(window, 3, line) != screen.pixel(window, 3, height / 4);
         wait_for("the controls", || is_there(&screen).then_some(()));
         screen.point(window, width / 4 * 3, line);
         screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
