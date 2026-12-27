@@ -26,18 +26,17 @@
 # capstan-paint: the same, in the helper too. Sizes of blocks and rows are never 0 where the standard
 #   library divides by them, and the count of bands stays below that of rows.
 capstan bin=capstan: <capstan::player::Message as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <paranoid_ui::shuttle::Stills as core::clone::Clone>::clone)
-capstan bin=capstan: <capstan::player::Player as paranoid_ui::program::App>::update -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
+capstan bin=capstan: <capstan::player::Player>::act -> alloc::raw_vec::handle_error
+capstan bin=capstan: <capstan::player::Player>::act -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <alloc::string::String as core::iter::traits::collect::Extend>::extend)
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::focus)
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
-capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::to_owned)
 capstan bin=capstan: <capstan::player::Player>::ask -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::focus)
 capstan bin=capstan: <capstan::player::Player>::ask -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::fail -> alloc::raw_vec::handle_error (through alloc::fmt::format)
 capstan bin=capstan: <capstan::player::Player>::go_typed -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::go_typed -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
-capstan bin=capstan: <capstan::player::Player>::go_typed -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::to_owned)
 capstan bin=capstan: <capstan::player::Player>::go_typed -> alloc::raw_vec::handle_error (through alloc::fmt::format)
 capstan bin=capstan: <capstan::player::Player>::go_typed -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::hear -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
@@ -62,6 +61,7 @@ capstan bin=capstan: <capstan::player::Player>::set_controls -> alloc::raw_vec::
 capstan bin=capstan: <capstan::player::Player>::set_controls -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::update_view)
 capstan bin=capstan: <capstan::player::Player>::set_controls -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::set_controls::{closure#1} -> core::panicking::panic_fmt (through <paranoid_ui::shuttle::Shuttle>::set_position)
+capstan bin=capstan: <capstan::player::Player>::show -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 capstan bin=capstan: <capstan::player::Player>::show -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 capstan bin=capstan: <capstan::player::Player>::show -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::show_film)
 capstan bin=capstan: <capstan::player::Player>::window -> <alloc::vec::Vec<_, _>>::remove::assert_failed (through <paranoid_ui::program::Program>::open)

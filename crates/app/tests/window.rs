@@ -281,6 +281,39 @@ mod window {
     }
 
     /// A digit begins it. What is no time stays to be mended, and Escape leaves the picture as it was.
+    /// Pictures 30 to 59 follow each other, each a 24th of a second after the one before.
+    #[test]
+    fn a_film_plays_at_its_own_pace_and_stops() {
+        let screen = Screen::new("plays.ivf", &bytes(GREYS), &["--at", "1.2513"]);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 30);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        let space = 0x20;
+        let start = Instant::now();
+        screen.key(space);
+        let mut seen = vec![30];
+        wait_for("the end", || {
+            let own = picture(&screen, window);
+            assert!(own >= *seen.last().unwrap(), "{own} after {seen:?}");
+            if own != *seen.last().unwrap() {
+                seen.push(own);
+            }
+            (own == 59).then_some(())
+        });
+        // 29 pictures of 41.7 ms. It takes longer on a machine that cannot keep up, but never less.
+        assert!(start.elapsed() > Duration::from_millis(1190), "{:?}", start.elapsed());
+        assert!(seen.len() > 10, "{seen:?}");
+        // From the end it begins again.
+        screen.key(space);
+        wait_for("the beginning", || (3..30).contains(&picture(&screen, window)).then_some(()));
+        screen.key(space);
+        // What was on its way still comes: two at the most, at once.
+        sleep(Duration::from_millis(150));
+        let own = picture(&screen, window);
+        sleep(Duration::from_millis(300));
+        assert_eq!(picture(&screen, window), own);
+    }
+
     #[test]
     fn a_time_can_be_typed() {
         let screen = Screen::new("typed.ivf", &bytes(GREYS), &[]);

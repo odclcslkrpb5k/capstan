@@ -276,6 +276,23 @@ load 3. Milliseconds:
 
 At 1080p that drag comes past 60 pictures a second, which is about all that can be decoded.
 
+## Playing in silence (2026-12-27)
+
+**Question:** does each picture come to the screen when it is due?
+
+**Answer: yes, at 24 pictures a second up to 1080p, half a refresh after it is due, and none is left out.** The
+same desktop, load 1.1 to 1.7, a virtual screen of 60 refreshes a second without a window manager; the long
+films, 13 s of each from 30 s on, one run each. Milliseconds: 5th percentile, median, 95th.
+
+| | 1280x720 | 1920x1080 |
+|---|---|---|
+| On the screen after it was due | 7.3, 8.2, 16.4 | 7.3, 8.3, 16.3 |
+| Ready before it was due | 59, 64, 72 | 51, 57, 65 |
+| The player's own processor time | 1 % | 1 % |
+
+A picture lasts two refreshes or three in turn, as 24 do not go into 60. The numbers for 1080p are one
+picture (41.7 ms) less than the log's, in which the first picture was missing.
+
 ## Startup, at rest (2026-12-26)
 
 **Question:** how long does the player take from being started until its picture is on the screen?

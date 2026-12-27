@@ -17,11 +17,12 @@ use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
     App, Buffer, Buffers, Entry, FilmNews, Id, Image, KeepAlive, Key, Label, MouseButton, Options,
-    Panel, Program, Row, Showing, Shuttle, Shuttling, Size, Stills, Surface, Ui, UiError, Window,
-    WindowId, run,
+    Panel, Program, Row, Showing, Shuttle, Shuttling, Size, Stills, Surface, Time, Ui, UiError,
+    Window, WindowId, run,
 };
 
 use crate::args::Request;
+use crate::pace::Pace;
 use crate::seek::{Asked, Came, Seeker, Way};
 use crate::words;
 
@@ -61,6 +62,8 @@ enum Message {
     Screen(FilmNews),
     Late,
     Shuttle(Shuttling),
+    /// Play, or stop.
+    Play,
     Stills(Stills),
     /// To the picture beside, forwards or back.
     Step(bool),
@@ -114,6 +117,11 @@ struct Player {
     room: Option<Size>,
     /// The buffer that the helper may be writing to.
     asked: Option<Buffer>,
+    pace: Pace,
+    /// The one that the window has and that is not on the screen yet.
+    coming: Option<Buffer>,
+    /// The one after that, while the film plays: the window takes only one at a time.
+    next: Option<Showing>,
     strip: Strip,
     /// Those that neither the helper nor the X server has.
     free: Vec<Buffer>,
@@ -152,6 +160,9 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             film: None,
             room: None,
             asked: None,
+            pace: Pace::default(),
+            coming: None,
+            next: None,
             strip: Strip::default(),
             free: Buffer::ALL.to_vec(),
             waiting: None,
@@ -223,6 +234,7 @@ fn time(place: i64) -> Offset {
 /// What a key does.
 fn key(own: Key) -> Option<Message> {
     Some(match own {
+        Key::Char(' ') => Message::Play,
         Key::Left => Message::Leap(false),
         Key::Right => Message::Leap(true),
         Key::Char(',') => Message::Step(false),
@@ -388,8 +400,46 @@ impl Player {
         self.keeper.want(Wish { number, at, which, buffer, size, shown });
     }
 
+    /// Plays, or stops at the picture that is there.
+    fn play(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        self.pace.set_on(!self.pace.is_on());
+        self.hurry(program)?;
+        if self.pace.is_on() && self.is_at_end() {
+            return self.go(program, Offset::default(), Way::Jump);
+        }
+        Ok(())
+    }
+
+    fn is_at_end(&self) -> bool {
+        self.seeker.settled().is_some_and(|own| Some(own.1) >= self.seeker.length())
+    }
+
+    /// Asks for the next picture, if the film plays and there is room for it.
+    fn roll(&mut self) {
+        let Some(own) = self.seeker.settled() else { return };
+        // The first one waits for the window, and it is that one that the film begins with.
+        if !self.pace.runs() || self.next.is_some() || self.waiting.is_some() {
+            return;
+        }
+        if self.is_at_end() {
+            return self.pace.set_on(false);
+        }
+        self.seeker.go(self.pace.next(own, Time::now().nanos()), Way::Step);
+        self.want();
+    }
+
+    /// Shows at once what was to come in its time: so the last picture that came is the one that is seen.
+    fn hurry(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        match self.next.take() {
+            Some(own) => self.show(program, Showing { not_before: None, ..own }),
+            None => Ok(()),
+        }
+    }
+
     /// Goes to a time.
     fn go(&mut self, program: &mut Program<Message>, at: Offset, way: Way) -> Result<(), UiError> {
+        self.pace.begin_anew();
+        self.hurry(program)?;
         self.seeker.go(at, way);
         self.want();
         self.set_controls(program)
@@ -437,7 +487,8 @@ impl Player {
     fn show(&mut self, program: &mut Program<Message>, picture: Showing) -> Result<(), UiError> {
         let Some((window, own)) = self.shown else { return Ok(()) };
         let (Some(room), Some(film)) = (self.room, self.film) else {
-            self.waiting = Some(picture);
+            let before = self.waiting.replace(picture);
+            self.free.extend(before.map(|own| own.buffer));
             return Ok(());
         };
         if picture.size != fitted(film, room) {
@@ -449,6 +500,7 @@ impl Player {
         self.want();
         let Some(ui) = program.window(window) else { return Ok(()) };
         ui.show_film(own.surface, picture)?;
+        self.coming = Some(picture.buffer);
         self.set_controls(program)
     }
 
@@ -474,7 +526,16 @@ impl Player {
                     return Ok(());
                 }
                 self.say(program, None)?;
-                self.show(program, Showing { buffer, size: ours(size), not_before: None })
+                // While the film plays, and unless there is still something better to come.
+                let is_next = self.pace.runs() && self.seeker.settled().is_some();
+                let due = is_next.then(|| self.pace.due(from, Time::now().nanos()));
+                let not_before = due.map(Time::from_nanos);
+                let picture = Showing { buffer, size: ours(size), not_before };
+                if is_next && self.coming.is_some() {
+                    self.next = Some(picture);
+                    return Ok(());
+                }
+                self.show(program, picture)
             }
             Event::Same { number } => {
                 if !self.seeker.is_same(number) {
@@ -514,15 +575,22 @@ impl Player {
             }
             FilmNews::Free(buffer) => {
                 self.free.push(buffer);
+                self.coming.take_if(|own| *own == buffer);
                 self.want();
                 Ok(())
             }
             FilmNews::Refused(buffer) => {
                 self.free.push(buffer);
+                self.coming.take_if(|own| *own == buffer);
                 let why = "the X server takes no pictures from memory, as on a remote display";
                 self.fail(program, why)
             }
-            FilmNews::Shown { .. } => Ok(()),
+            FilmNews::Shown { buffer, .. } => {
+                if self.coming.take_if(|own| *own == buffer).is_none() {
+                    return Ok(());
+                }
+                self.next.take().map_or(Ok(()), |own| self.show(program, own))
+            }
         }
     }
 }
@@ -541,7 +609,20 @@ impl App for Player {
         _from: Option<WindowId>,
         message: Message,
     ) -> Result<(), UiError> {
+        self.act(program, message)?;
+        // Whatever it was, there may be room now for the next picture.
+        self.roll();
+        Ok(())
+    }
+}
+
+impl Player {
+    fn act(&mut self, program: &mut Program<Message>, message: Message) -> Result<(), UiError> {
+        if let Message::Shuttle(own) = &message {
+            self.pace.set_held(matches!(own, Shuttling::Pressed(_) | Shuttling::Dragged(_)));
+        }
         match message {
+            Message::Play => self.play(program),
             Message::Helper(event) => self.hear(program, event),
             Message::Late if self.shown.is_none() => {
                 self.say(program, Some("Looking for the picture"))
@@ -560,6 +641,8 @@ impl App for Player {
                 Ok(())
             }
             Message::Step(is_forward) => {
+                self.pace.set_on(false);
+                self.hurry(program)?;
                 self.seeker.step(is_forward);
                 self.want();
                 self.set_controls(program)

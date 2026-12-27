@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 25, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
+Status: draft 26, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
 play yet. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -190,8 +190,12 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
 
 ## 6. Showing and hearing
 
-- **Pace.** The X Present extension says when a frame reached the screen. Frames are chosen for
-  the refresh they will meet, and a late one is dropped, not shown late.
+- **Pace** (`crates/app/src/pace.rs`). Each frame is given to the window with the time at which it is
+  due, and the X Present extension says when it reached the screen. One is on the screen, one waits in the
+  window, one waits for that, and one is being made. A late frame is shown at once, and
+  those that it made late are left out. More than 100 ms late, the film waits: where decoding is slower
+  than the film, leaving out frames saves nothing, as others are made of them. With sound that will
+  need another answer, as sound cannot wait.
 - **The clock** is the sound that has been heard: a line through the sound server's last readings,
   never a single one, as those move in steps of up to 43 ms. Without sound it is the monotonic
   clock.
@@ -301,7 +305,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   frames, by a clock that is only counted, and what a user would see of it is judged. So it says the
   same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
   stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
-- **M3, playing.** Pace, sound, pause, volume, and playing on after a seek.
+- **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing in
+  silence, with the space bar. Still to decide: whether a film plays as soon as it is opened.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC; HEVC; Matroska and WebM with
   VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus come after AAC. So M3 is built with

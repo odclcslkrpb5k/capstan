@@ -14,6 +14,6 @@ capstan-talk 0
 capstan-talk::messages 8
 capstan-time 0
 capstan-time::offset 8
-capstan::bin/capstan 19
+capstan::bin/capstan 23
 capstan::cli 2
-capstan::window 11
+capstan::window 12

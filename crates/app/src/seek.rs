@@ -97,6 +97,12 @@ impl Seeker {
         self.length
     }
 
+    /// When the picture begins and ends that came last, if there is nothing better to be had.
+    pub(crate) fn settled(&self) -> Option<(Offset, Offset)> {
+        let is_settled = self.is_done && self.asked.is_none();
+        self.shown.filter(|_| is_settled).map(|own| (own.from, own.until))
+    }
+
     /// When the picture begins that is shown.
     pub(crate) fn shown(&self) -> Option<Offset> {
         self.shown.map(|own| own.from)

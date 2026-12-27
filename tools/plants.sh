@@ -12,6 +12,7 @@ filter=crates/confine/src/filter.rs
 
 player=crates/app/src/player.rs
 seek=crates/app/src/seek.rs
+pace=crates/app/src/pace.rs
 words=crates/app/src/words.rs
 paint_turn=crates/paint/src/turn.rs
 helper_main=crates/helper/src/main.rs
@@ -109,3 +110,5 @@ plant_film_ends_over_a_glimpse() { sed -i 's/self.no_glimpses |= !unsent;/self.n
 plant_still_colours_swapped() { sed -i 's/\[own\[2\], own\[1\], own\[0\], u8::MAX\]/[own[0], own[1], own[2], u8::MAX]/' "$player"; }
 plant_work_ahead_starved() { sed -i 's/^const LOOK: usize = 512;/const LOOK: usize = 128;/' "$film"; }
 plant_near_frames_go_first() { sed -i 's/u64::MAX.saturating_sub(sample.shown.abs_diff(self.at))/sample.shown.abs_diff(self.at)/' "$film"; }
+plant_plays_too_fast() { sed -i 's/let not_before = due.map(Time::from_nanos);/let not_before = due.map(Time::from_nanos).filter(|_| false);/' "$player"; }
+plant_late_ones_not_left_out() { sed -i 's/until.max(Offset::from_nanos(film))/until.min(Offset::from_nanos(film)).max(until)/' "$pace"; }
