@@ -11,6 +11,9 @@ pub(crate) struct Heard {
     /// Samples a second. It is the frame's own: what a file says of it is often only half.
     pub(crate) rate: u32,
     pub(crate) all: Vec<Both>,
+    /// How many bytes the decoder had been given before the first of this frame, since it was made or reset. None where a packet is
+    /// always one frame.
+    pub(crate) at: Option<u64>,
 }
 
 /// What has to be decoded before the first sound that is wanted, for that to be as it is in the whole film.
@@ -27,6 +30,9 @@ pub(crate) enum Voice {
     Opus(Box<paranoid_opus::Decoder>),
     #[cfg(feature = "aac")]
     Aac(Box<paranoid_aac::Decoder>),
+    /// AAC whose packets say themselves what they are, as in MPEG's streams.
+    #[cfg(feature = "aac")]
+    AacStream(Box<paranoid_aac::Stream>),
 }
 
 impl Voice {
@@ -44,6 +50,8 @@ impl Voice {
                 let own = paranoid_aac::Decoder::new(track.setup(*b"esds")?).ok()?;
                 Some(Self::Aac(Box::new(own)))
             }
+            #[cfg(feature = "aac")]
+            b"adts" | b"latm" => Some(Self::AacStream(Box::new(paranoid_aac::Stream::new()))),
             _ => None,
         }
     }
@@ -55,7 +63,7 @@ impl Voice {
             Self::Mpeg(_) => paranoid_mpa::Decoder::LEAD_THREE,
             Self::Opus(_) => return Lead { packets: 0, samples: LEAD_OF_OPUS },
             #[cfg(feature = "aac")]
-            Self::Aac(_) => LEAD,
+            Self::Aac(_) | Self::AacStream(_) => LEAD,
         };
         Lead { packets, samples: 0 }
     }
@@ -67,47 +75,66 @@ impl Voice {
             Self::Opus(own) => own.reset(),
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
+            #[cfg(feature = "aac")]
+            Self::AacStream(own) => own.reset(),
         }
     }
 
-    /// The frames of a packet, which has whole ones.
-    pub(crate) fn decode(&mut self, bytes: &[u8]) -> Result<Vec<Heard>, Reason> {
+    /// The frames of a packet. If that `ends` with a whole one, or is the last, all of them come; otherwise the last may come with
+    /// the next packet.
+    pub(crate) fn decode(&mut self, bytes: &[u8], ends: bool) -> Result<Vec<Heard>, Reason> {
         let mut heard = Vec::new();
         match self {
             Self::Ac3(own) => {
                 own.push(bytes).map_err(|_error| Reason::TooMuch)?;
-                own.finish();
+                if ends {
+                    own.finish();
+                }
                 while let Some(frame) = own.frame() {
                     let share =
                         Share::new(frame.places, frame.center, frame.surround, frame.is_two);
                     let all = share.mix_all(frame.samples)?;
-                    heard.push(Heard { rate: frame.rate, all });
+                    heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
                 }
             }
             Self::Mpeg(own) => {
                 own.push(bytes).map_err(|_error| Reason::TooMuch)?;
-                own.finish();
+                if ends {
+                    own.finish();
+                }
                 while let Some(frame) = own.frame() {
                     let places: &[_] = match frame.channels {
                         1 => &[Place::Center],
                         _ => &[Place::Left, Place::Right],
                     };
                     let all = Share::new(places, SIDE, SIDE, false).mix_all(frame.samples)?;
-                    heard.push(Heard { rate: frame.rate, all });
+                    heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
                 }
             }
             Self::Opus(own) => {
                 let frame = own.frame(bytes);
                 let places: Vec<_> = frame.places.iter().map(|own| same_as_opus(*own)).collect();
                 let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
-                heard.push(Heard { rate: paranoid_opus::RATE, all });
+                heard.push(Heard { rate: paranoid_opus::RATE, all, at: None });
             }
             #[cfg(feature = "aac")]
             Self::Aac(own) => {
                 let frame = own.frame(bytes);
                 let places: Vec<_> = frame.places.iter().map(|own| same(*own)).collect();
                 let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
-                heard.push(Heard { rate: frame.rate, all });
+                heard.push(Heard { rate: frame.rate, all, at: None });
+            }
+            #[cfg(feature = "aac")]
+            Self::AacStream(own) => {
+                own.push(bytes).map_err(|_error| Reason::TooMuch)?;
+                if ends {
+                    own.finish();
+                }
+                while let Some(frame) = own.frame().map_err(|_error| Reason::TooMuch)? {
+                    let places: Vec<_> = frame.places.iter().map(|own| same(*own)).collect();
+                    let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
+                    heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
+                }
             }
         }
         Ok(heard)

@@ -29,6 +29,7 @@ paranoid-ac3 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev =
 paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6" }
 paranoid-h264 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6", features = ["threads"] }
 paranoid-mpa = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6" }
+paranoid-mpeg2 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6", features = ["threads"] }
 paranoid-opus = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6" }
 # Windows.
 paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "fde25dd3b440d68ff3b2aa8bf1bb4d98e3fc5b54" }
@@ -87,6 +88,9 @@ print_stderr = "deny"
 opt-level = 2
 
 [profile.dev.package.paranoid-h264]
+opt-level = 2
+
+[profile.dev.package.paranoid-mpeg2]
 opt-level = 2
 
 # The index of a film, and the choice of what is decoded, are gone through for each wish of a replayed drag.

@@ -57,6 +57,8 @@ pub enum Place {
     Left,
     /// At their upper left corner.
     Corner,
+    /// In the middle of all of them, as in MPEG-1.
+    Middle,
 }
 
 /// A decoded picture and what its numbers mean.
@@ -127,13 +129,13 @@ pub fn paint(
         None => None,
     };
     let half = |own: bool, place| if own { Some(place) } else { None };
-    let across = half(picture.halved.0, Place::Left);
+    let across = half(picture.halved.0, picture.place);
     let down = half(picture.halved.1, picture.place);
     let size = (light.width, light.height);
     let small = colours.as_ref().map_or(size, |[blue, _]| (blue.width, blue.height));
-    // Between rows is where the colours of `Left` are, so only `Corner` moves them.
+    // Between rows is where the colours of the others are, so only `Corner` moves them; and between columns those of `Middle`.
     let down = down.map(|place| place == Place::Corner);
-    let across = across.map(|_| true);
+    let across = across.map(|place| place != Place::Middle);
     let job = Job {
         columns: Columns::new(taps(size.0, size.0, width, None)?),
         colour_columns: Columns::new(taps(size.0, small.0, width, across)?),

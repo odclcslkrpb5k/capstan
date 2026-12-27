@@ -14,7 +14,7 @@ use paranoid_ac3::Place;
 use paranoid_film::{Kind, Reader, Shown, Track};
 
 use crate::contained;
-use crate::film::{open, read};
+use crate::film::{load, open};
 use crate::voice::{Heard, Voice};
 
 /// Left and right, at one moment.
@@ -23,6 +23,10 @@ pub(crate) type Both = [f32; 2];
 /// The most bytes that are decoded at once. The largest frames of these codecs, with all that belongs to
 /// them, have some 36 KB. What a file has beyond that is no sound.
 const PACKET: u32 = 64 << 10;
+
+/// And where a film is in packets, the most that they are spread over, with those of the pictures between them: a second of
+/// the fastest there are, Blu-ray's 48 Mbit/s and as much again.
+const SPREAD: u32 = 12 << 20;
 
 /// The most packets that are decoded for one block. The shortest are of Opus and have 120 samples: with those that come
 /// before the first after a jump that makes 235. A file whose times make no sense gets silence, and not a helper that
@@ -51,6 +55,7 @@ impl Piece {
 
 pub(crate) struct Sound<'a> {
     file: &'a File,
+    length: u64,
     reader: Reader,
     track: usize,
     rate: Rate,
@@ -63,6 +68,11 @@ pub(crate) struct Sound<'a> {
     next: usize,
     /// Where what was decoded last ends. None where nothing was that goes before.
     end: Option<i64>,
+    /// How many bytes the decoder was given since the place it was sent to.
+    given: u64,
+    /// Of the packets that these were in, from the one on that the last frame began in: before how many bytes each begins, and when
+    /// it is heard. That is the time of the first frame that begins in it, and None once that frame was there.
+    begun: VecDeque<(u64, Option<i64>)>,
     /// Decoded, and not all given out.
     ready: VecDeque<Piece>,
     /// Where the block begins that would go on from the last one.
@@ -82,11 +92,26 @@ impl<'a> Sound<'a> {
         };
         let (second, starts, ends) = (own.second, own.starts, own.ends);
         let said = own.sound.map_or(0, |own| own.rate);
-        let rate = first_rate(file, &reader, track, &mut voice).or(Rate::new(said));
+        let rate = first_rate((file, length), &reader, track, &mut voice).or(Rate::new(said));
         let rate = rate.ok_or(Reason::Unsupported)?;
         let heard = (place(starts, second, rate), ends.map(|own| place(own, second, rate)));
-        let (next, end, ready, at) = (0, None, VecDeque::new(), None);
-        Ok(Self { file, reader, track, rate, second, heard, voice, next, end, ready, at })
+        let own = Self {
+            file,
+            length,
+            reader,
+            track,
+            rate,
+            second,
+            heard,
+            voice,
+            next: 0,
+            end: None,
+            given: 0,
+            begun: VecDeque::new(),
+            ready: VecDeque::new(),
+            at: None,
+        };
+        Ok(own)
     }
 
     pub(crate) fn rate(&self) -> Rate {
@@ -168,6 +193,7 @@ impl<'a> Sound<'a> {
     /// Begins anew, some packets before a place: a decoder needs those for the first that is wanted.
     fn go(&mut self, from: i64) {
         self.voice.reset();
+        (self.given, self.begun) = (0, VecDeque::new());
         self.ready.clear();
         self.end = None;
         let lead = self.voice.lead();
@@ -180,15 +206,32 @@ impl<'a> Sound<'a> {
         self.next = own.saturating_sub(lead.packets.saturating_add(1));
     }
 
+    /// When a frame is heard, if the file says it: of the first one that begins in a packet. The others follow it.
+    fn time_of(&mut self, at: Option<u64>) -> Option<i64> {
+        // Without a place, it is all of the packet that came last.
+        let at = at.unwrap_or(u64::MAX);
+        while self.begun.get(1).is_some_and(|own| own.0 <= at) {
+            self.begun.pop_front();
+        }
+        self.begun.front_mut().and_then(|own| own.1.take())
+    }
+
     /// Decodes the next packet. False where there is none.
     fn decode(&mut self) -> Result<bool, Reason> {
         let own = self.next;
         self.next = own.saturating_add(1);
-        let packet = packet(self.file, &self.reader, self.track, own, &mut self.voice)?;
-        let Some((shown, heard)) = packet else { return Ok(false) };
-        let mut due = place(shown, self.second, self.rate);
+        let packet =
+            packet((self.file, self.length), &self.reader, self.track, own, &mut self.voice)?;
+        let Some(Packet { shown, size, heard }) = packet else { return Ok(false) };
+        self.begun.push_back((self.given, Some(shown)));
+        self.given = self.given.saturating_add(size);
+        // Where the next frame would be if nothing said so.
+        let mut due = self.end.unwrap_or_else(|| place(shown, self.second, self.rate));
         let loose = i64::from(self.rate.get()).saturating_mul(LOOSE).checked_div(1000).unwrap_or(0);
-        for Heard { rate, all } in heard {
+        for Heard { rate, all, at } in heard {
+            if let Some(shown) = self.time_of(at) {
+                due = place(shown, self.second, self.rate);
+            }
             // Sound at another rate would be too high or too low, and has no place here.
             if rate != self.rate.get() {
                 continue;
@@ -203,27 +246,44 @@ impl<'a> Sound<'a> {
     }
 }
 
-/// When a packet is heard, in the track's units, and its sound. None where there is no such packet.
+struct Packet {
+    /// When it is heard, in the track's units.
+    shown: i64,
+    /// Its bytes.
+    size: u64,
+    heard: Vec<Heard>,
+}
+
+/// A packet, decoded. None where there is no such packet.
 fn packet(
-    file: &File,
+    (file, length): (&File, u64),
     reader: &Reader,
     track: usize,
     own: usize,
     voice: &mut Voice,
-) -> Result<Option<(i64, Vec<Heard>)>, Reason> {
+) -> Result<Option<Packet>, Reason> {
     let Some(sample) = reader.film().sample(track, own) else { return Ok(None) };
-    if sample.size > PACKET {
-        return Ok(Some((sample.shown, Vec::new())));
-    }
+    let (index, shown) = (reader.film(), sample.shown);
     let mut bytes = Vec::new();
-    read(file, sample.at, sample.size.into(), &mut bytes)?;
-    Ok(Some((sample.shown, voice.decode(&bytes)?)))
+    if sample.size > if index.is_packed() { SPREAD } else { PACKET } {
+        return Ok(Some(Packet { shown, size: 0, heard: Vec::new() }));
+    }
+    load(file, length, index, (track, own), &mut bytes)?;
+    // Where a film is in packets, frames go on from one into the next.
+    let ends = !index.is_packed() || own.saturating_add(1) >= index.count(track);
+    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    Ok(Some(Packet { shown, size, heard: voice.decode(&bytes, ends)? }))
 }
 
 /// Samples a second, by the first frames. None where they do not tell.
-fn first_rate(file: &File, reader: &Reader, track: usize, voice: &mut Voice) -> Option<Rate> {
+fn first_rate(
+    file: (&File, u64),
+    reader: &Reader,
+    track: usize,
+    voice: &mut Voice,
+) -> Option<Rate> {
     let packets = (0..FIRST).map_while(|own| packet(file, reader, track, own, voice).ok()?);
-    Rate::new(packets.flat_map(|(_, heard)| heard).map(|own| own.rate).max()?)
+    Rate::new(packets.flat_map(|own| own.heard).map(|own| own.rate).max()?)
 }
 
 /// How much of each channel goes to the left and to the right.

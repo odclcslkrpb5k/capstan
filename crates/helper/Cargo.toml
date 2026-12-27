@@ -24,6 +24,7 @@ paranoid-av1.workspace = true
 paranoid-film.workspace = true
 paranoid-h264 = { workspace = true, optional = true }
 paranoid-mpa.workspace = true
+paranoid-mpeg2.workspace = true
 paranoid-opus.workspace = true
 
 [dev-dependencies]

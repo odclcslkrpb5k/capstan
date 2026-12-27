@@ -15,7 +15,8 @@ In priority order, it aims for:
    beginning or at any offset.
 4. **An interface that always answers,** whatever the file, the disk or the decoder is doing.
 
-**Status: begun.** It plays AV1 films in MP4, and H.264 films if built for it, with sound in AC-3, E-AC-3 (Dolby
+**Status: begun.** It plays AV1 films in MP4, MPEG-1 and MPEG-2 films in `.mpg`, `.vob` and `.ts` (short ones so far:
+it reads all of such a file first), and H.264 films if built for it, with sound in AC-3, E-AC-3 (Dolby
 Digital), MP2, MP3 or Opus, and AAC if built for it: `capstan [--at TIME] [--paused] FILE`. A film plays as
 it is opened, unless `--paused` is given. The space bar plays and stops. Drag the shuttle, or use the keys: left and right for five seconds, `,` and
 `.` for one picture, Home and End, up and down for louder and softer (or the slider), `m` to mute, and `f` for the whole screen. To go to a time, type it, as in

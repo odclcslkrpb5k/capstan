@@ -135,6 +135,36 @@ fn each_time_has_its_picture() {
     assert_eq!(number_of(&player.picture(number + 1, (64, 48)).0), 59);
 }
 
+/// The greys as MPEG has them, whose times are counted in 90,000ths of a second. Pictures there are made of later ones, and
+/// some that come after one where decoding can begin are made of others before it.
+#[test]
+fn films_in_packets_have_their_pictures_too() {
+    let folder = Folder::new("packets");
+    let films = [
+        ("mpeg2.ts", include_str!("../films/mpeg2.ts.hex")),
+        ("mpeg2.mpg", include_str!("../films/mpeg2.mpg.hex")),
+        ("mpeg1.mpg", include_str!("../films/mpeg1.mpg.hex")),
+        ("bare.m2v", include_str!("../films/bare.m2v.hex")),
+        #[cfg(feature = "h264")]
+        ("h264.ts", include_str!("../films/h264.ts.hex")),
+    ];
+    let unit = 1_000_000_000 / 90_000 + 1;
+    for (name, film) in films {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let Event::Film { size, length } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
+        assert!(length.nanos().abs_diff(begins(60)) <= 2 * unit, "{name}: {length:?}");
+        for (number, wanted) in (1..).zip([0, 1, 2, 18, 19, 20, 21, 59, 40, 39, 38, 5, 45, 0, 58]) {
+            let middle = begins(wanted).midpoint(begins(wanted + 1));
+            player.want(number, middle, Which::Exact, (64, 48));
+            let (pixels, from, until) = player.picture(number, (64, 48));
+            assert_eq!(number_of(&pixels), wanted, "{name}");
+            assert!(from.abs_diff(begins(wanted)) <= 2 * unit, "{name}: {wanted} from {from}");
+            assert!(until.abs_diff(begins(wanted + 1)) <= 2 * unit, "{name}: {wanted} {until}");
+        }
+    }
+}
+
 /// While the shuttle is dragged, a picture near by will do, and says which it is.
 #[test]
 fn a_picture_near_by_says_its_own_time() {
@@ -312,7 +342,7 @@ fn what_is_no_film_is_said_to_be_none() {
     packet[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
     let packets = packet.repeat(5000);
     for (name, own, reason) in [
-        ("packets", &packets[..], Reason::Unsupported),
+        ("packets", &packets[..], Reason::NoFilm),
         ("empty", &[][..], Reason::NoFilm),
         ("text", &[b'a'; 5000][..], Reason::NoFilm),
         ("header", &greys[..32], Reason::NoFilm),

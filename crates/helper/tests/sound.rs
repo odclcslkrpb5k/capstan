@@ -171,6 +171,30 @@ fn mp2_mp3_and_opus_are_the_same_from_wherever_they_begin() {
     is_the_same_from_anywhere("opus-from-six", OPUS[1], 1e-6);
 }
 
+/// Its packets lie among those of the pictures.
+#[test]
+fn sound_in_packets_is_where_the_film_has_it() {
+    for (name, film) in PACKED {
+        has_the_tone(name, film, [0.25, 0.125], 48_000);
+        is_the_same_from_anywhere(&format!("{name}-from"), film, 0.0);
+    }
+}
+
+/// It says itself what it is there, and no other box does.
+#[cfg(feature = "aac")]
+#[test]
+fn aac_in_packets_is_where_the_film_has_it() {
+    let film = include_str!("../films/h264.ts.hex");
+    has_the_tone("h264.ts", film, [0.25, 0.125], 48_000);
+    is_the_same_from_anywhere("h264.ts-from", film, 0.0);
+}
+
+const PACKED: [(&str, &str); 3] = [
+    ("mpeg2.ts", include_str!("../films/mpeg2.ts.hex")),
+    ("mpeg2.mpg", include_str!("../films/mpeg2.mpg.hex")),
+    ("mpeg1.mpg", include_str!("../films/mpeg1.mpg.hex")),
+];
+
 /// What is under AAC's name and is neither that nor MPEG sound is not taken for one of them.
 #[test]
 fn sound_of_no_known_kind_is_not_taken_for_noise() {

@@ -84,6 +84,7 @@ dependencies = [
  "paranoid-film",
  "paranoid-h264",
  "paranoid-mpa",
+ "paranoid-mpeg2",
  "paranoid-opus",
  "rustix",
 ]
@@ -454,6 +455,14 @@ source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=25079f94a9bb3
 name = "paranoid-mpa"
 version = "0.1.0"
 source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+
+[[package]]
+name = "paranoid-mpeg2"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+dependencies = [
+ "paranoid-reel",
+]
 
 [[package]]
 name = "paranoid-opus"

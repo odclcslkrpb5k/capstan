@@ -15,6 +15,8 @@ const WORK: u64 = 600_000_000_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Codec {
     Av1,
+    /// MPEG-1 and MPEG-2.
+    Mpeg,
     #[cfg(feature = "h264")]
     H264,
 }
@@ -24,6 +26,8 @@ impl Codec {
     pub(crate) fn of(name: [u8; 4]) -> Option<Self> {
         match &name.map(|own| own.to_ascii_lowercase()) {
             b"av01" => Some(Self::Av1),
+            // The first is where nothing was read yet that tells which.
+            b"mpgv" | b"mpg1" | b"mpg2" => Some(Self::Mpeg),
             #[cfg(feature = "h264")]
             b"avc1" | b"avc3" => Some(Self::H264),
             _ => None,
@@ -34,6 +38,7 @@ impl Codec {
     pub(crate) fn frames(self) -> u64 {
         match self {
             Self::Av1 => 9,
+            Self::Mpeg => 3,
             #[cfg(feature = "h264")]
             Self::H264 => 17,
         }
@@ -42,7 +47,11 @@ impl Codec {
     /// A decoder with what the file says apart from all samples. It holds so many pixels at the most.
     #[cfg_attr(
         not(feature = "h264"),
-        expect(clippy::unnecessary_wraps, unused_variables, reason = "AV1 needs nothing more")
+        expect(
+            clippy::unnecessary_wraps,
+            unused_variables,
+            reason = "the others need nothing more"
+        )
     )]
     pub(crate) fn run(
         self,
@@ -57,13 +66,24 @@ impl Codec {
                     paranoid_av1::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
                 Ok(Run::Av1(Box::new(paranoid_av1::Run::new(limits).on_threads(threads))))
             }
+            Self::Mpeg => {
+                let limits =
+                    paranoid_mpeg2::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                Ok(Run::Mpeg(Box::new(paranoid_mpeg2::Run::new(limits).on_threads(threads))))
+            }
             #[cfg(feature = "h264")]
             Self::H264 => {
                 let limits =
                     paranoid_h264::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
                 let mut run = paranoid_h264::Run::new(limits).on_threads(threads);
-                let setup = track.setup(*b"avcC").ok_or(Reason::Damaged)?;
-                run.setup(setup).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+                match track.setup(*b"avcC") {
+                    Some(own) => {
+                        run.setup(own).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+                    }
+                    // Its samples have all that it needs, as in MPEG's streams.
+                    None if track.codec == *b"avc3" => {}
+                    None => return Err(Reason::Damaged),
+                }
                 Ok(Run::H264(Box::new(run)))
             }
         }
@@ -76,6 +96,17 @@ trait Why {
 }
 
 impl Why for paranoid_av1::Error {
+    fn why(self) -> Option<Reason> {
+        match self {
+            Self::Stopped => None,
+            Self::Unsupported(_) => Some(Reason::Unsupported),
+            Self::Truncated | Self::Corrupt(_) => Some(Reason::Damaged),
+            Self::TooLarge { .. } | Self::WorkLimit | Self::OutOfMemory => Some(Reason::TooMuch),
+        }
+    }
+}
+
+impl Why for paranoid_mpeg2::Error {
     fn why(self) -> Option<Reason> {
         match self {
             Self::Stopped => None,
@@ -109,6 +140,7 @@ pub(crate) struct Needs {
 /// any order.
 pub(crate) enum Run {
     Av1(Box<paranoid_av1::Run>),
+    Mpeg(Box<paranoid_mpeg2::Run>),
     #[cfg(feature = "h264")]
     H264(Box<paranoid_h264::Run>),
 }
@@ -118,6 +150,7 @@ macro_rules! each {
     ($own:expr, $run:ident => $does:expr) => {
         match $own {
             Self::Av1($run) => $does,
+            Self::Mpeg($run) => $does,
             #[cfg(feature = "h264")]
             Self::H264($run) => $does,
         }
@@ -159,6 +192,10 @@ impl Run {
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Av1))
                 .map_err(Why::why),
+            Self::Mpeg(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Mpeg))
+                .map_err(Why::why),
             #[cfg(feature = "h264")]
             Self::H264(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -187,6 +224,7 @@ impl Run {
 /// A decoded picture.
 pub(crate) enum Picture {
     Av1(paranoid_av1::Picture),
+    Mpeg(paranoid_mpeg2::Picture),
     #[cfg(feature = "h264")]
     H264(paranoid_h264::Picture),
 }
@@ -213,6 +251,28 @@ impl Picture {
                     matrix: matrix(format.matrix),
                     full: format.full,
                     place: if format.place == 2 { Place::Corner } else { Place::Left },
+                })
+            }
+            Self::Mpeg(own) => {
+                let info = own.info;
+                let (light, colours) = parts(&own.planes, |own| Plane {
+                    width: own.width,
+                    height: own.height,
+                    samples: Samples::Narrow(&own.samples),
+                })?;
+                Ok(capstan_paint::Picture {
+                    light,
+                    colours,
+                    halved: match info.chroma {
+                        paranoid_mpeg2::Chroma::Quarter => (true, true),
+                        paranoid_mpeg2::Chroma::Half => (true, false),
+                        paranoid_mpeg2::Chroma::Full => (false, false),
+                    },
+                    depth: 8,
+                    // 2 is that it does not say.
+                    matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
+                    full: false,
+                    place: if info.is_mpeg2 { Place::Left } else { Place::Middle },
                 })
             }
             #[cfg(feature = "h264")]

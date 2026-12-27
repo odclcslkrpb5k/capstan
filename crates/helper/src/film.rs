@@ -257,12 +257,12 @@ impl<'a> Film<'a> {
     }
 
     /// From when until when a sample is shown. The last one, whose end is not known, for as long as the
-    /// one before.
+    /// one that is shown before it, which need not be the one before it in the file.
     fn times(&self, number: usize, sample: &Sample) -> (Offset, Offset) {
         let (starts, ends) = self.shown;
         let from = self.offset(sample.shown.max(starts));
         let until = sample.until.unwrap_or_else(|| {
-            let before = number.checked_sub(1).and_then(|own| self.sample(own));
+            let before = self.beside(number, true).and_then(|own| self.sample(own));
             let long = before.map_or(1, |own| sample.shown.saturating_sub(own.shown).max(1));
             sample.shown.saturating_add(long)
         });
@@ -522,9 +522,9 @@ impl<'a> Film<'a> {
         let first = self.begin(self.shown_at(self.units(at)), 0)?;
         // One that is only there to decode others is not to be seen.
         let is_seen = |own: &Sample| own.shown >= self.shown.0;
-        let sample = self.sample(first).filter(is_seen).ok_or(Reason::Damaged)?;
+        self.sample(first).filter(is_seen).ok_or(Reason::Damaged)?;
         let mut bytes = Vec::new();
-        self.load(&sample, &mut bytes)?;
+        self.load(first, &mut bytes)?;
         let mut run = self.new_run()?;
         run.push(&bytes);
         run.picture(0, |_| bytes.as_slice(), stop, |_| 0, |_| ())
@@ -640,7 +640,7 @@ impl<'a> Film<'a> {
             let begins = if let Some(begins) = sample.begins {
                 begins
             } else {
-                self.load(&sample, &mut bytes)?;
+                self.load(number, &mut bytes)?;
                 self.new_run()?.push(&bytes) == Some(true)
             };
             if begins {
@@ -662,9 +662,8 @@ impl<'a> Film<'a> {
             if stop.load(Ordering::Acquire) {
                 return Err(None);
             }
-            let sample = self.sample(number).ok_or(Reason::Damaged)?;
             let mut bytes = Vec::new();
-            self.load(&sample, &mut bytes)?;
+            self.load(number, &mut bytes)?;
             stretch.bytes = stretch.bytes.saturating_add(bytes.len());
             let with = |sum: usize, own: &Stretch| sum.saturating_add(own.bytes);
             while self.stretches.iter().fold(stretch.bytes, with) > HELD {
@@ -699,10 +698,31 @@ impl<'a> Film<'a> {
         seen.max().map_or(wanted, |(_, own)| own)
     }
 
-    fn load(&self, sample: &Sample, bytes: &mut Vec<u8>) -> Result<(), Reason> {
-        // It may lie past the end of a file that is cut off, and is then as long as there is of it.
-        let there = self.length.saturating_sub(sample.at).min(u64::from(sample.size));
-        read(self.file, sample.at, there, bytes)
+    fn load(&self, number: usize, bytes: &mut Vec<u8>) -> Result<(), Reason> {
+        load(self.file, self.length, self.reader.film(), (self.track, number), bytes)
+    }
+}
+
+/// Reads a sample of a track. It may lie past the end of a file that is cut off, and is then as long as there is of it.
+pub(crate) fn load(
+    file: &File,
+    length: u64,
+    index: &paranoid_film::Film,
+    (track, number): (usize, usize),
+    bytes: &mut Vec<u8>,
+) -> Result<(), Reason> {
+    let sample = index.sample(track, number).ok_or(Reason::Damaged)?;
+    let there = length.saturating_sub(sample.at).min(u64::from(sample.size));
+    if !index.is_packed() {
+        return read(file, sample.at, there, bytes);
+    }
+    // It lies in packets, among those of other tracks.
+    let mut packets = Vec::new();
+    read(file, sample.at, there, &mut packets)?;
+    bytes.clear();
+    match index.unpack(track, number, &packets, bytes) {
+        Ok(()) | Err(paranoid_film::Error::Truncated) => Ok(()),
+        Err(error) => Err(why_no_index(error)),
     }
 }
 
@@ -738,10 +758,6 @@ pub(crate) fn open(file: &File, length: u64) -> Result<(Reader, Option<Reason>),
         let end = wanted.end.max(wanted.start.saturating_add(AT_ONCE)).min(length);
         read(file, wanted.start, end.saturating_sub(wanted.start), &mut bytes)?;
         problem = reader.give(&bytes).err();
-        // Its index is made by reading all of it, and nothing in it can be decoded yet.
-        if reader.film().is_packed() {
-            return Err(Reason::Unsupported);
-        }
     }
     Ok((reader, problem.map(why_no_index)))
 }

@@ -186,7 +186,10 @@ fn halved_colours_lie_where_they_should() {
     assert_eq!(across[..4], [0.0, 0.0, 0.0, 2.0]);
     assert_eq!(row(Place::Corner, (false, true)), across);
     // Between its two: at 4.5, so pixels 3 and 4 are a quarter and three quarters of the way.
-    assert_eq!(row(Place::Left, (false, true))[..5], [0.0, 0.0, 0.0, 1.0, 3.0]);
+    let between = [0.0, 0.0, 0.0, 1.0, 3.0];
+    assert_eq!(row(Place::Left, (false, true))[..5], between);
+    assert_eq!(row(Place::Middle, (false, true))[..5], between);
+    assert_eq!(row(Place::Middle, (true, false))[..5], between);
 }
 
 #[test]
