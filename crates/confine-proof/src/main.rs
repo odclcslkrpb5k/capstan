@@ -35,7 +35,12 @@ fn main() -> Done {
         buffers: &[buffer.as_fd()],
     };
     if case == "another_thread" {
-        thread::spawn(|| thread::sleep(Duration::from_secs(5)));
+        // It never ends: on a busy machine the lock may take seconds to refuse.
+        thread::spawn(|| -> () {
+            loop {
+                thread::park();
+            }
+        });
     }
     if case != "not_locked_in" {
         capstan_confine::lock_in(&reach, LIMITS)?;
