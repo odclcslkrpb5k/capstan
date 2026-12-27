@@ -118,6 +118,7 @@ plant_idle_time_wasted() { sed -i 's/^const MOST_TURNS: u32 = 128;/const MOST_TU
 plant_every_wish_stops_the_work() { sed -i 's/!(self.since..self.open).contains(&wish.at)/!(self.open..self.open).contains(\&wish.at)/' "$wishes"; }
 plant_farther_one_offered() { sed -i 's/wish.at >= halfway(from, \*own));/wish.at >= halfway(*own, *own));/' "$film"; }
 plant_fingers_as_fast_as_a_wheel() { sed -i 's/^const BY_FINGERS: i64 = 1_000_000_000 \/ 180;$/const BY_FINGERS: i64 = 5_000_000_000 \/ 120;/' "$player"; }
+plant_shift_not_slower() { sed -i 's/^const SLOWER: i64 = 10;$/const SLOWER: i64 = 1;/' "$player"; }
 plant_wheel_not_heard() { sed -i 's/^                let at = self.seeker.at().nanos().saturating_add_signed(far);$/                let at = self.seeker.at().nanos().saturating_add_signed(far.min(0));/' "$player"; }
 plant_vp8_in_the_newer_colours() { sed -i 's/^const BT601: u8 = 6;$/const BT601: u8 = 1;/' "$codec"; }
 plant_vp9_unknown() { sed -i 's/^            b"vp09" | b"vp90" => Some(Self::Vp9),$/            b"vp90" => Some(Self::Vp9),/' "$codec"; }

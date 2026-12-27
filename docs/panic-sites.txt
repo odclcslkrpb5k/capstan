@@ -26,7 +26,7 @@
 #   standard library's checks of its own channels and threads. A film's content has no part in any:
 #   the player gets fixed messages, checked before they are used, and shows no text from a film.
 #   What `act`, `ask`, `go_typed` and others name of paranoid_ui::ui::Ui is the same code of that project, as the compiler divides it now
-#   (reviewed 2026-12-27, with its own list at cd8b5a2, in which nothing is unreviewed).
+#   (reviewed 2026-12-27, with its own list at b9fed8d, in which nothing is unreviewed).
 #   A track's name (words::track) is made of a number and three small letters that were checked, or a name of ours (reviewed 2026-12-27).
 # capstan-helper: a film is read here, so any of these may be brought about by one, and costs a helper,
 #   which the player replaces. They are memory running out (what a film asks for is reserved with an

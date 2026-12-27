@@ -210,11 +210,11 @@ mod window {
         }
 
         /// With Shift, whose key is held around it.
-        fn shifted(&self, keysym: u32) {
+        fn shifted(&self, act: impl FnOnce()) {
             /// Shift on the left, as X's own keyboards have it.
             const SHIFT: u8 = 50;
             self.fake(KEY_PRESS_EVENT, SHIFT, 0, 0);
-            self.key(keysym);
+            act();
             self.fake(KEY_RELEASE_EVENT, SHIFT, 0, 0);
         }
 
@@ -274,6 +274,9 @@ mod window {
         see_picture(&screen, window, 59);
         screen.click(up);
         see_picture(&screen, window, 0);
+        // With Shift it is a tenth of that: half a second, less a bit that is rounded away.
+        screen.shifted(|| screen.click(down));
+        see_picture(&screen, window, 11);
     }
 
     /// Clockwise with r and back with R, in the window as it is: 1200 by 900 is what a picture on its side has room for.
@@ -303,7 +306,7 @@ mod window {
         screen.see(window, (400, 300), white);
         screen.see(window, (1200, 900), red);
         for _ in 0..3 {
-            screen.shifted(0x72);
+            screen.shifted(|| screen.key(0x72));
         }
         see([green, white, red, blue]);
         screen.key(0x72);

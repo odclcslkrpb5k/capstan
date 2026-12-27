@@ -69,6 +69,9 @@ const BY_WHEEL: i64 = 5_000_000_000 / 120;
 /// 2738 of these, which is 180 for a second (measured 2026-12-27).
 const BY_FINGERS: i64 = 1_000_000_000 / 180;
 
+/// With Shift both go so many times slower, to find a place precisely (the owner's number, to be tried).
+const SLOWER: i64 = 10;
+
 #[derive(Clone, Debug)]
 enum Message {
     Helper(Event),
@@ -345,11 +348,10 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     ui.set_margin(0);
     let twice =
         |button, count| (button == MouseButton::Left && count == 2).then_some(Message::Fullscreen);
-    let surface = Surface::new(buffers)
-        .least(LEAST)
-        .on_news(Message::Screen)
-        .on_press(twice)
-        .on_wheel(|own| Some(Message::Scroll(scrolled(own.amount, own.by_fingers))));
+    let surface =
+        Surface::new(buffers).least(LEAST).on_news(Message::Screen).on_press(twice).on_wheel(
+            |own| Some(Message::Scroll(scrolled(own.amount, own.by_fingers, own.held.shift))),
+        );
     let surface = ui.add_expanding(ui.root(), surface)?;
     let notice = ui.add(surface, Panel::raised())?;
     let text = ui.add(notice, Label::new("").shortened(200))?;
@@ -402,8 +404,9 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
 }
 
 /// How far a wheel or fingers over the picture go: down and to the right is on, as in anything that is read.
-fn scrolled(amount: i32, by_fingers: bool) -> i64 {
-    i64::from(amount).saturating_mul(if by_fingers { BY_FINGERS } else { BY_WHEEL })
+fn scrolled(amount: i32, by_fingers: bool, is_slow: bool) -> i64 {
+    let each = if by_fingers { BY_FINGERS } else { BY_WHEEL };
+    i64::from(amount).saturating_mul(if is_slow { each / SLOWER } else { each })
 }
 
 /// A size once it is turned.
@@ -966,10 +969,10 @@ mod tests {
     /// A swipe of an inch, in the many small parts that a touchpad sends it in; and a step of a wheel.
     #[test]
     fn an_inch_is_fifteen_seconds_and_a_step_five() {
-        let inch: i64 = (0..1369).map(|_| scrolled(2, true)).sum();
-        assert_eq!(inch / 1_000_000_000, 15);
-        assert!(LEAP.cast_signed() - scrolled(120, false) < 1000);
-        assert!(scrolled(-1, true) < 0 && scrolled(-1, false) < 0);
+        let inch = |is_slow| (0..1369).map(|_| scrolled(2, true, is_slow)).sum::<i64>();
+        assert_eq!((inch(false) / 1_000_000_000, inch(true) / 100_000_000), (15, 15));
+        assert!(LEAP.cast_signed() - scrolled(120, false, false) < 1000);
+        assert!(scrolled(-1, true, true) < 0 && scrolled(-1, false, false) < 0);
     }
 
     #[test]

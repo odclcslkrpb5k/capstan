@@ -347,7 +347,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   The small pictures of the strip have a thread and a reader of their own since 2026-12-27 (Eliminate): made in between, they never came while a film
   played whose key pictures take longer than one lasts. A drag still stops them.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing, with the
-  space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; a wheel or two fingers over the picture go through the film; volume by keys, a slider or the wheel over it, up to 150% with a limiter
+  space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; a wheel or two fingers over the picture go through the film, ten times slower with Shift; volume by keys, a slider or the wheel over it, up to 150% with a limiter
   that looks ahead, so that nothing is cut off (Engineer), and muting; saying why there is no
   sound. A film plays as it is opened (`--paused`: not).
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
