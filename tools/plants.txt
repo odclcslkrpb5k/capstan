@@ -2,6 +2,7 @@
 # the gate gets a line here and a function in tools/plants.sh.
 ceiling-seconds: 600
 uncounted: Cargo.lock
+places: vorbis_without_the_one_before > 2
 quick-step: format > *.rs > rustfmt --check {changed}
 quick-step: format > rustfmt.toml > cargo fmt --all --check
 named-in: tests > *.rs

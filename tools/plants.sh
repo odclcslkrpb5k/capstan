@@ -212,6 +212,6 @@ plant_about_longer_than_its_room() { sed -i 's/^                if usize::try_fr
 plant_text_of_a_film_not_made_harmless() { sed -i 's/own.row(&words::harmless(name), &words::harmless(value));$/own.row(\&words::harmless(name), value);/' "$about_app"; }
 plant_row_of_a_film_makes_rows() { sed -i "s/if matches!(own, '\\\\t' | '\\\\n' | '\\\\r') {/if matches!(own, '\\\\n' | '\\\\r') {/" "$about_helper"; }
 plant_south_is_north() { sed -i 's/^    let north = if latitude < 0.0 /    let north = if latitude < -90.0 /' "$about_helper"; }
-plant_vorbis_without_the_one_before() { sed -i 's/^            Self::Vorbis(_) => LEAD_OF_VORBIS,$/            Self::Vorbis(_) => return Lead { packets: 0, samples: 0 },/' "$codecs_of_sound"; }
+plant_vorbis_without_the_one_before() { sed -i 's/^            Self::Vorbis(_) => LEAD_OF_VORBIS,$/            Self::Vorbis(_) => LEAD_OF_VORBIS - 1,/' "$codecs_of_sound"; sed -i 's/^        self.next = own.saturating_sub(lead.packets.saturating_add(1));$/        self.next = own.saturating_sub(lead.packets);/' "$sound"; }
 plant_samples_of_24_bits_too_soft() { sed -i 's/^    let up = 32_u32.checked_sub(depth)/    let up = 31_u32.checked_sub(depth)/' "$codecs_of_sound"; }
 plant_which_byte_is_first_not_read() { sed -i 's/^                let setup = track.setup(\*b"pcmC").or_else(|| track.setup(\*b"enda"));$/                let setup = track.setup(*b"pcmC").filter(|own| own.is_empty());/' "$codecs_of_sound"; }
