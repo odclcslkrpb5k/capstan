@@ -21,6 +21,7 @@ use std::{env, panic, thread};
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Place, Plane, Turn, paint};
 use capstan_talk::{Answer, LONGEST_SIDE, Reason, Wish, take_over};
+use capstan_time::Offset;
 use paranoid_av1::Picture;
 
 use film::{Film, Found, Look};
@@ -28,6 +29,10 @@ use wishes::Wishes;
 
 /// Address space: for the frames of [`film::PIXELS`], what is made of them, and each thread's stack.
 const MEMORY: u64 = 4 << 30;
+
+/// How often in a row the helper works ahead for one wish, some frames each time. All there is to do takes
+/// less. Should frames ever drive each other out, this ends it, and not the battery.
+const MOST_TURNS: u32 = 128;
 
 /// More threads than this gain nothing: `docs/trials.md`.
 const MOST_THREADS: usize = 4;
@@ -91,18 +96,44 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
             let made = contained(|| {
                 let found = playing.picture(&wish, wishes.stop(), &busy)?;
                 let look = playing.look();
-                Ok(found.map(|found| show(&wish, &found, look, &buffers, &mut canvas, threads)))
+                Ok(found.map(|found| {
+                    let (Found::Picture { from, until, .. } | Found::Same { from, until }) = found;
+                    (show(&wish, &found, look, &buffers, &mut canvas, threads), Some((from, until)))
+                }))
             });
-            let answer = match made {
-                Ok(Some(answer)) => answer,
+            let (answer, shown) = match made {
+                Ok(Some(own)) => own,
                 // Another wish is there.
                 Ok(None) => continue,
-                Err(reason) => Answer::Failed { number: wish.number, reason },
+                Err(reason) => (Answer::Failed { number: wish.number, reason }, None),
             };
             out.write_all(&answer.write())?;
+            if let Some(shown) = shown {
+                // Nobody waits for this, so nobody is told if it goes wrong. It will show when it is wanted.
+                contained(|| {
+                    work_ahead(&mut playing, &wishes, shown);
+                    Ok(())
+                })
+                .unwrap_or(());
+            }
         }
         Ok(())
     })
+}
+
+/// Until the next wish: decodes what is likely wanted then.
+fn work_ahead(playing: &mut Film<'_>, wishes: &Wishes, shown: (Offset, Offset)) {
+    let mut last = None;
+    let mut turns = 0..MOST_TURNS;
+    while let Some(aim) = wishes.meanwhile(playing.still(shown, wishes.stop())) {
+        if last.replace(aim) != Some(aim) {
+            turns = 0..MOST_TURNS;
+        }
+        let between = |is_enough| wishes.between(is_enough);
+        if turns.next().is_none() || !playing.ahead(aim, wishes.stop(), &between) {
+            return;
+        }
+    }
 }
 
 /// A panic over one picture costs that picture, and no more. Without this the helper would wait for the
@@ -121,7 +152,9 @@ fn show(
     threads: NonZeroUsize,
 ) -> Answer {
     let (number, buffer, size) = (wish.number, wish.buffer, wish.size);
-    let Found::Picture { picture, from, until } = found else { return Answer::Same { number } };
+    let Found::Picture { picture, from, until } = found else {
+        return Answer::Same { number };
+    };
     match put(wish, picture, look, buffers, canvas, threads) {
         Ok(()) => Answer::Shown { number, buffer, size, from: *from, until: *until },
         Err(reason) => Answer::Failed { number, reason },

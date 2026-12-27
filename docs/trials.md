@@ -171,8 +171,8 @@ closer to the pointer?
 Each takes longer, and at 1080p too many take longer than a screen's refresh.** The same desktop, load 4.6
 to 6.4 from other work, so times are upper bounds. A drag of 8 seconds, there and back every 4, each
 picture asked for as the one before comes; without a window. The helper at `dae455d` (one stretch)
-and at `8412456` (several), one run each. The films last about ten seconds, so the
-second drag, over ten seconds in the middle, is nearly the first again and shows how much runs differ.
+and at `8412456` (several), one run each. The films last three seconds, so the
+second drag, over ten seconds in the middle, is the first again and shows how much runs differ.
 Milliseconds: median, 95th percentile.
 
 | | 720p, one | 720p, several | 1080p, one | 1080p, several |
@@ -205,7 +205,65 @@ tables do not compare.
 | A new picture | 7 to 10, 32 to 41 | 5 to 11, 18 to 42 | 24 to 51, 68 to 81 | 17 to 49, 73 to 77 |
 | Film between screen and pointer | 77 to 85, 590 to 592 | 59 to 81, 570 to 592 | 103 to 109, 593 to 613 | 85 to 109, 615 to 617 |
 
-**Still open:** the time to decode, which decides the slow ones. Frames have to be decoded before they
-are wanted.
+**Still open then:** the time to decode, which decides the slow ones. Frames have to be decoded before
+they are wanted: the next section.
 
 `crates/helper/examples/measure.rs` measures it.
+
+## A drag, with frames decoded ahead (2026-12-26)
+
+**Question:** does decoding in idle time what the drag comes to next make its pictures come in time?
+
+**Answer: at 720p yes: they mostly come within a refresh of 16.7 ms. At 1080p more often than before, but
+not yet always. In long stretches the worst moments of a drag back got worse.** The same desktop, load
+1.7 to 4 (once more at the second 1080p run of the short film). The helper at `8d12708` and the one
+that decodes ahead, twice in turn. The short films last 3 s, with a keyframe each second; the
+long ones 2 minutes, with one every 5 s and a little moving grain. All are test patterns, encoded by SVT-AV1.
+A drag of 8 s, there and back every 4: over the whole short film (1.5 times its speed), and over 10 s of
+the long one (5 times). Milliseconds: median, 95th percentile; ranges are over the runs.
+
+| | Short, 720p | Short, 1080p | Long, 720p | Long, 1080p |
+|---|---|---|---|---|
+| A new picture, before | 4, 19 to 24 | 8 to 18, 34 to 61 | 8 to 9, 41 | 18, 61 |
+| A new picture, ahead | 4, 4 to 6 | 8 to 17, 16 to 49 | 3, 20 to 21 | 14 to 17, 45 to 50 |
+| Film between screen and pointer, before | 59 to 64, 580 | 78 to 96, 586 to 604 | 315, 672 | 335, 672 |
+| Film between screen and pointer, ahead | 21, 43 | 23 to 42, 83 to 180 | 43, 255 | 128 to 169, 672 |
+| The most of that, before | 668 | 668 | 677 | 676 |
+| The most of that, ahead | 94 to 163 | 173 to 351 | 996 to 1022 | 1553 to 1820 |
+| New pictures in 8 s, before | 152 | 131 to 142 | 130 to 133 | 95 |
+| New pictures in 8 s, ahead | 280 to 283 | 205 to 268 | 676 to 687 | 200 to 233 |
+
+Over all of a long film (60 times its speed) a 720p drag shows 243 to 249 new pictures instead of 137
+to 158; at 1080p nothing changed. The distance there is that between keyframes.
+
+**What it took,** each found by a trace of the wishes and their answers:
+
+- A wish that is answered with the picture on the screen must not stop the work, and samples have to be
+  read before their frames can be judged. Without either, no frame was ever finished in a fast drag.
+- Frames as far apart as the drag goes in a refresh, not one after another.
+- Going back, the one before the pointer that is decoded may be seconds away. The picture on the screen stays
+  while it is nearer. This took the worst from 3.8 s to 1.0 at 720p and from 3.8 to 1.8 at 1080p.
+
+**Still open:** those worst moments. The decoder lets go of what was used longest ago, and in a drag
+back that is what comes next.
+
+## Startup, at rest (2026-12-26)
+
+**Question:** how long does the player take from being started until its picture is on the screen?
+
+**Answer: 65 ms at 720p and 112 ms at 1080p; 131 and 231 ms at an offset, 23 frames after a
+keyframe.** The same desktop, load 0.7 to 1.6. The player as released at `8d12708`, a virtual screen
+without a window manager, the short films above, in the system's cache. 30 times each. Milliseconds: median,
+95th percentile, most.
+
+| | 720p | 1080p |
+|---|---|---|
+| Window, at 0 | 42, 52, 52 | 67, 79, 82 |
+| Picture, at 0 | 65, 65, 81 | 112, 129, 129 |
+| Picture, at the last frame | 131, 149, 164 | 231, 264, 297 |
+
+Of that the helper takes 22 to 25 and 43 to 47 ms, measured alone. A film whose keyframes are farther apart
+takes longer at an offset: one with 5 s between them 360 ms at 720p and 740 at 1080p (median of 6, for
+the helper alone).
+
+`crates/app/examples/startup.rs` measures it.

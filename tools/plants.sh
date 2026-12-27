@@ -16,6 +16,7 @@ words=crates/app/src/words.rs
 paint_turn=crates/paint/src/turn.rs
 helper_main=crates/helper/src/main.rs
 film=crates/helper/src/film.rs
+wishes=crates/helper/src/wishes.rs
 paint_colour=crates/paint/src/colour.rs
 paint_scale=crates/paint/src/scale.rs
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
@@ -65,7 +66,7 @@ plant_hang_unnoticed() { sed -i 's/if busy \&\& left.is_zero() {/if !busy \&\& l
 plant_wish_forgotten() { sed -i 's/unsent: again.is_some(),/unsent: false,/' "$helper"; }
 plant_helper_left_running() { sed -i 's/drop(child.kill());/drop(child.try_wait());/' "$helper"; }
 plant_picture_before() { sed -i 's/let nanos = over.div_ceil(\(.*\));$/let nanos = over.checked_div(\1).unwrap_or(0);/' "$film"; }
-plant_stretch_kept_too_long() { sed -i 's/filter(|(_, own)| own.first <= wanted)/filter(|(_, own)| own.first < usize::MAX)/' "$film"; }
+plant_stretch_kept_too_long() { sed -i 's/filter(|own| own.first <= wanted)/filter(|own| own.first < usize::MAX)/' "$film"; }
 plant_near_says_wanted() { sed -i 's/^        let sample = self.sample(number).ok_or(/        let sample = self.sample(number.max(wanted)).ok_or(/' "$film"; }
 plant_any_codec() { sed -i 's/own.codec.eq_ignore_ascii_case(b"AV01"))/own.codec.is_ascii())/' "$film"; }
 plant_wide_colours_as_narrow() { sed -i 's/9 | 10 => (2627, 593)/9 | 10 => (2125, 722)/' "$paint_colour"; }
@@ -95,5 +96,10 @@ plant_same_size_starts_over() { sed -i 's/match self.asked.filter(|own| own.size
 plant_controls_stay() { sed -i 's/^const REST: Duration = Duration::from_secs(2);/const REST: Duration = Duration::from_secs(2000);/' "$player"; }
 plant_quick_row_differs() { sed -i 's/\*pair = \[\*one, between(\*one, \*next, WHOLE \/ 2)\];/*pair = [*one, between(*one, *next, WHOLE \/ 4)];/' crates/paint/src/scale.rs; }
 plant_same_believed_of_none() { sed -i 's/Answer::Same { .. } if wish.shown.is_none() => return/Answer::Same { .. } if wish.number == 0 => return/' crates/keeper/src/helper.rs; }
-plant_same_made_again() { sed -i 's/if wish.shown == Some(from) {/if wish.shown == Some(until) {/' "$film"; }
+plant_same_made_again() { sed -i 's/filter(|own| \*own == from)) {/filter(|own| *own == until)) {/' "$film"; }
 plant_lost_picture_counts() { sed -i 's/(self.shown, self.is_done) = (None, false);/(self.shown, self.is_done) = (self.shown, false);/' "$seek"; }
+plant_idle_time_wasted() { sed -i 's/^const MOST_TURNS: u32 = 128;/const MOST_TURNS: u32 = 0;/' "$helper_main"; }
+plant_every_wish_stops_the_work() { sed -i 's/!(self.since..self.open).contains(&wish.at)/!(self.open..self.open).contains(\&wish.at)/' "$wishes"; }
+plant_farther_one_offered() { sed -i 's/wish.at >= halfway(from, \*own));/wish.at >= halfway(*own, *own));/' "$film"; }
+plant_drag_back_unseen() { sed -i 's/own.aim.is_back } else { at < own.from };/own.aim.is_back } else { at > own.from };/' "$wishes"; }
+plant_next_stretch_left_out() { sed -i 's/firsts.iter().take(2).any(/firsts.iter().take(1).any(/' "$film"; }

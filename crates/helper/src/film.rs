@@ -1,10 +1,12 @@
 //! A film: which picture is shown when, and decoding it.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::num::NonZeroUsize;
+use std::ops::RangeInclusive;
 use std::os::unix::fs::FileExt as _;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use capstan_paint::Turn;
 use capstan_talk::{Reason, Size, Which, Wish};
@@ -12,12 +14,41 @@ use capstan_time::Offset;
 use paranoid_av1::{Error, Picture, Run};
 use paranoid_film::{Kind, Reader, Sample, Shown, Track};
 
+use crate::wishes::{Aim, Still};
+
 /// Pixels of the decoded frames that are held of the stretch in use: 24 of 4K, or 96 of 1080p. Each takes
 /// some 3 bytes.
 const PIXELS: u64 = 200_000_000;
 
 /// The same of all other stretches together, on top of that: 6 frames of 4K, or 24 of 1080p.
 const OTHERS: u64 = 50_000_000;
+
+/// What the stretch may have of [`PIXELS`] that was used last before the one in use, or that a drag comes to
+/// next: 9 frames of 4K, or 36 of 1080p. The one in use has the rest.
+const NEXT: u64 = 75_000_000;
+
+/// How many frames the one in use needs at least: the 8 that AV1 lets one be made of, and that one. Where
+/// they are so large that the rest is less, there is no [`NEXT`].
+const LEAST: u64 = 9;
+
+/// The most pictures that are decoded before they are wanted: about a second of a slow drag. No more than
+/// half of [`PIXELS`], or they would drive each other out.
+const AHEAD: u64 = 32;
+
+/// The most stretches of which the first picture is decoded ahead, for a drag that goes from stretch to
+/// stretch. No more than half of [`OTHERS`], for the same reason.
+const FIRSTS: u64 = 8;
+
+/// How many pictures beside the wanted one come before those that are spread over the way: some 50 ms of a
+/// slow drag, which is a few frames' work.
+const SOON: usize = 3;
+
+/// How far those are apart that are spread. Films are mostly made in groups of 16 or 32 pictures, each half
+/// as far apart as the ones it is made of: so one in 8 can be had without most of the others.
+const APART: usize = 8;
+
+/// How many frames are decoded ahead before it is looked again what is of use now.
+const AT_A_TIME: usize = 4;
 
 /// The most stretches that are held besides the one in use. More have no room for a frame each, unless
 /// frames are small, and each costs a little to look through.
@@ -44,8 +75,8 @@ const NANOS: u128 = 1_000_000_000;
 pub(crate) enum Found {
     /// A picture, and the time it is shown.
     Picture { picture: Picture, from: Offset, until: Offset },
-    /// The one that is shown already.
-    Same,
+    /// The one that is shown already, and its times.
+    Same { from: Offset, until: Offset },
 }
 
 /// What the file says of how its pictures are to be seen.
@@ -79,6 +110,28 @@ impl Stretch {
     /// The number of the first sample that was not read.
     fn end(&self) -> usize {
         self.first.saturating_add(self.data.len())
+    }
+
+    /// How many frames are still to be decoded for the picture of a sample. None if it has none.
+    fn left(&self, number: usize) -> Option<usize> {
+        let needs = self.run.needs(number.saturating_sub(self.first));
+        needs.ok().flatten().map(|needs| needs.frames)
+    }
+
+    /// The picture of a sample, counted from the first one here. `each` is called before each frame.
+    fn picture(
+        &mut self,
+        own: usize,
+        stop: &AtomicBool,
+        each: impl Fn(),
+    ) -> Result<Option<Picture>, Error> {
+        let Self { run, data, .. } = self;
+        let data = &*data;
+        let give = |own: usize| {
+            each();
+            data.get(own).map_or(&[][..], Vec::as_slice)
+        };
+        run.picture(own, give, stop)
     }
 }
 
@@ -204,34 +257,38 @@ impl<'a> Film<'a> {
         busy: &dyn Fn(u32),
     ) -> Result<Option<Found>, Reason> {
         let wanted = self.shown_at(self.units(wish.at));
-        let mut stretch = match self.stretch(wanted) {
+        let mut stretch = match self.stretch(wanted, stop) {
             Ok(stretch) => stretch,
             Err(None) => return Ok(None),
             Err(Some(reason)) => return Err(reason),
         };
+        let is_shown = self
+            .sample(wanted)
+            .is_some_and(|sample| wish.shown == Some(self.times(wanted, &sample).0));
         let number = match wish.which {
-            Which::Exact => wanted,
-            Which::Near => self.near(&stretch, wanted),
+            Which::Near if !is_shown => self.near(&stretch, wanted),
+            Which::Near | Which::Exact => wanted,
         };
         let sample = self.sample(number).ok_or(Reason::Damaged)?;
         let (from, until) = self.times(number, &sample);
-        if wish.shown == Some(from) {
+        // In a drag back, what is shown may be nearer than the last one before the pointer.
+        let nearer = wish
+            .shown
+            .filter(|own| number != wanted && *own > wish.at && wish.at >= halfway(from, *own));
+        if let Some(own) = nearer.or(wish.shown.filter(|own| *own == from)) {
             self.keep(stretch);
-            return Ok(Some(Found::Same));
+            let number = self.shown_at(self.units(own));
+            let until = self.sample(number).map_or(until, |sample| self.times(number, &sample).1);
+            return Ok(Some(Found::Same { from: own, until }));
         }
-        self.make_room();
-        let own = number.saturating_sub(stretch.first);
-        let left = stretch.run.needs(own).ok().flatten().map_or(0, |needs| needs.frames);
-        let count = std::cell::Cell::new(u32::try_from(left).unwrap_or(u32::MAX));
-        let Stretch { run, data, .. } = &mut stretch;
-        let data = &*data;
-        let give = |own: usize| {
+        self.make_room(&mut stretch);
+        let left = stretch.left(number).unwrap_or(0);
+        let count = Cell::new(u32::try_from(left).unwrap_or(u32::MAX));
+        let made = stretch.picture(number.saturating_sub(stretch.first), stop, || {
             // It asks once for each frame, so this is progress, and not only a sign of life.
             busy(count.get());
             count.set(count.get().saturating_sub(1));
-            data.get(own).map_or(&[][..], Vec::as_slice)
-        };
-        let made = run.picture(own, give, stop);
+        });
         self.keep(stretch);
         match made {
             Ok(Some(picture)) => Ok(Some(Found::Picture { picture, from, until })),
@@ -241,29 +298,219 @@ impl<'a> Film<'a> {
         }
     }
 
+    /// What can be said of wishes while [`Self::ahead`] works, after a picture that was the answer to one.
+    /// What is likely looked through is read first: a wish beyond that could not be judged, and would stop
+    /// the work.
+    pub(crate) fn still(&mut self, shown: (Offset, Offset), stop: &AtomicBool) -> Still {
+        self.read_on(self.shown_at(self.units(shown.0)).saturating_add(LOOK), stop);
+        let mut still = Still { shown, since: shown.0, open: shown.1, quick: Vec::new() };
+        let mut number = self.shown_at(self.units(shown.0));
+        // Back, as far as the one that would be offered instead.
+        for _ in 0..LOOK / 2 {
+            let Some(before) = self.beside(number, true) else { break };
+            let Some(sample) = self.sample(before) else { break };
+            let times = self.times(before, &sample);
+            let own = self.stretches.iter().find(|own| own.has(before));
+            let left = own.and_then(|own| own.left(before));
+            if left == Some(1) {
+                still.quick.push(times);
+            }
+            number = before;
+            still.since = halfway(times.0, shown.0);
+            if left == Some(0) || own.is_none_or(|own| own.first == before) {
+                break;
+            }
+        }
+        let Some(stretch) = self.stretches.back() else { return still };
+        let mut number = self.shown_at(self.units(shown.0));
+        // Half, so that the one that is shown is among those that would be looked through.
+        for _ in 0..LOOK / 2 {
+            let Some(next) = self.beside(number, false).filter(|own| stretch.has(*own)) else {
+                break;
+            };
+            let Some(sample) = self.sample(next) else { break };
+            let times = self.times(next, &sample);
+            match stretch.left(next) {
+                Some(0) => break,
+                Some(1) => still.quick.push(times),
+                _ => {}
+            }
+            (number, still.open) = (next, times.1);
+        }
+        still
+    }
+
+    /// Reads the stretch in use up to a sample, or to its end.
+    fn read_on(&mut self, until: usize, stop: &AtomicBool) {
+        let Some(mut own) = self.stretches.pop_back() else { return };
+        for next in own.end()..=until {
+            let is_here = self.sample(next).is_some() && self.begin(next, next) != Ok(next);
+            // What is wrong is said when it is wanted.
+            if !is_here || self.go_on(&mut own, next, stop).is_err() {
+                break;
+            }
+        }
+        self.stretches.push_back(own);
+    }
+
+    /// Decodes some of what is likely wanted next, while nobody waits. `between` is called before each
+    /// frame, with whether it has been enough for once. False where there is nothing more to do.
+    pub(crate) fn ahead(&mut self, aim: Aim, stop: &AtomicBool, between: &dyn Fn(bool)) -> bool {
+        let Some(in_use) = self.stretches.back().map(|own| own.first) else { return false };
+        for among in self.likely(aim) {
+            // What is wrong with one picture may not matter to the next.
+            let made = self.work_ahead(among, in_use, stop, between).unwrap_or(false);
+            // The one in use stays the last to go.
+            let place = self.stretches.iter().position(|own| own.first == in_use);
+            if let Some(own) = place.and_then(|at| self.stretches.remove(at)) {
+                self.stretches.push_back(own);
+            }
+            if made || stop.load(Ordering::Acquire) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Decodes some of what one picture needs among some of a stretch, the one that needs least. False if
+    /// there is nothing to do, or no room.
+    fn work_ahead(
+        &mut self,
+        among: RangeInclusive<usize>,
+        in_use: usize,
+        stop: &AtomicBool,
+        between: &dyn Fn(bool),
+    ) -> Result<bool, Option<Reason>> {
+        let mut stretch = self.stretch(*among.end(), stop)?;
+        let all = among.map(|own| own.saturating_sub(stretch.first));
+        let all = all.filter_map(|own| Some((stretch.run.needs(own).ok().flatten()?, own)));
+        let least = all.min_by_key(|(needs, _)| (needs.frames, needs.pixels));
+        let (needs, own) = least.unwrap_or_default();
+        let held = stretch.run.held();
+        let is_in_use = stretch.first == in_use;
+        if needs.frames == 0 || (!is_in_use && held.saturating_add(needs.pixels) > self.next_room())
+        {
+            self.keep(stretch);
+            return Ok(false);
+        }
+        if is_in_use {
+            self.make_room(&mut stretch);
+        }
+        let count = Cell::new(0_usize);
+        let made = stretch.picture(own, stop, || {
+            between(count.get() >= AT_A_TIME);
+            count.set(count.get().saturating_add(1));
+        });
+        self.keep(stretch);
+        match made {
+            Ok(_) | Err(Error::Stopped) => Ok(true),
+            Err(error) => Err(Some(why(error))),
+        }
+    }
+
+    /// What is likely wanted next, one of each of these, those first that matter most: the picture that is
+    /// wanted now, the first ones of the stretches that a drag comes to, the next few in this stretch
+    /// and the one after, one here and there in all of both, and then all the drag comes to in them.
+    fn likely(&self, aim: Aim) -> Vec<RangeInclusive<usize>> {
+        let pixels = self.pixels();
+        let all = self.on_the_way(aim, (PIXELS / 2).div_euclid(pixels).clamp(1, AHEAD));
+        let homes: Vec<_> = all.iter().filter_map(|own| self.home(*own).ok()).collect();
+        let mut firsts = homes.clone();
+        firsts.dedup();
+        let most = (OTHERS / 2).div_euclid(pixels).min(FIRSTS);
+        let is_near = |home: usize| firsts.iter().take(2).any(|own| *own == home);
+        let near = all.iter().zip(&homes).filter(|(_, home)| is_near(**home)).map(|(own, _)| *own);
+        let others = firsts.iter().skip(1).copied().zip(0..most).map(|(own, _)| own);
+        let one = |own: usize| own..=own;
+        let first = near.clone().take(1).chain(others).chain(near.clone().skip(1).take(SOON));
+        let spread = self.spread(aim, (PIXELS / 4).div_euclid(pixels).min(AHEAD), is_near);
+        first.map(one).chain(spread).chain(near.skip(1).map(one)).collect()
+    }
+
+    /// The samples from the wanted one on, by [`APART`] of a stretch, as long as those are near.
+    fn spread(
+        &self,
+        aim: Aim,
+        count: u64,
+        is_near: impl Fn(usize) -> bool,
+    ) -> Vec<RangeInclusive<usize>> {
+        let mut all = Vec::new();
+        let mut next = Some(self.shown_at(self.units(aim.at)));
+        for _ in 0..count {
+            let Some(own) = next.filter(|own| self.sample(*own).is_some()) else { break };
+            let Some(home) = self.home(own).ok().filter(|home| is_near(*home)) else { break };
+            let into = own.saturating_sub(home);
+            let start = own.saturating_sub(into.checked_rem(APART).unwrap_or(0));
+            // Not into the next stretch, nor past the end.
+            let is_here = |own: &usize| {
+                self.sample(*own).is_some() && self.home(*own).is_ok_and(|own| own == home)
+            };
+            let end = (own..start.saturating_add(APART)).rev().find(is_here).unwrap_or(own);
+            all.push(start..=end);
+            next = if aim.is_back { start.checked_sub(1) } else { end.checked_add(1) };
+        }
+        all
+    }
+
+    /// The picture that is wanted, and so many that come if the drag goes on as it does: each as far on
+    /// again, or at least the one beside.
+    fn on_the_way(&self, aim: Aim, count: u64) -> Vec<usize> {
+        let mut last = self.shown_at(self.units(aim.at));
+        let mut all = vec![last];
+        for steps in 1..=count {
+            let far = aim.step.saturating_mul(steps);
+            let at = aim.at.nanos();
+            let at = if aim.is_back { at.saturating_sub(far) } else { at.saturating_add(far) };
+            let there = self.shown_at(self.units(Offset::from_nanos(at)));
+            let when = |own: usize| self.sample(own).map(|own| own.shown);
+            let is_on =
+                if aim.is_back { when(there) < when(last) } else { when(there) > when(last) };
+            let next = if is_on { Some(there) } else { self.beside(last, aim.is_back) };
+            let Some(next) = next else { break };
+            all.push(next);
+            last = next;
+        }
+        all
+    }
+
+    /// The picture before or after another.
+    fn beside(&self, number: usize, is_back: bool) -> Option<usize> {
+        let own = self.sample(number)?;
+        let time = if is_back { own.shown.saturating_sub(1) } else { own.until? };
+        Some(self.shown_at(time)).filter(|next| *next != number)
+    }
+
     /// The stretch that a sample is in, read as far as that. An error with no reason is a wish that is
     /// wanted no more.
-    fn stretch(&mut self, wanted: usize) -> Result<Stretch, Option<Reason>> {
-        let begun = (0..usize::MAX).zip(&self.stretches).filter(|(_, own)| own.first <= wanted);
-        let nearest = begun.max_by_key(|(_, own)| own.first).map(|(at, _)| at);
+    fn stretch(&mut self, wanted: usize, stop: &AtomicBool) -> Result<Stretch, Option<Reason>> {
+        let first = self.home(wanted)?;
         // It is taken out, and put back by whoever is done with it.
-        let mut own = match nearest.and_then(|at| self.stretches.remove(at)) {
-            Some(own) if own.has(wanted) => return Ok(own),
-            Some(own) => {
-                // Unless another begins between its end and the sample, it goes on.
-                let end = own.end();
-                match self.begin(wanted, end) {
-                    Ok(first) if first < end => own,
-                    first => {
-                        self.keep(own);
-                        self.new_stretch(first?)
-                    }
+        let place = self.stretches.iter().position(|own| own.first == first);
+        let mut own = place
+            .and_then(|at| self.stretches.remove(at))
+            .unwrap_or_else(|| self.new_stretch(first));
+        match self.go_on(&mut own, wanted, stop) {
+            Ok(()) => Ok(own),
+            Err(reason) => {
+                // What was read is of use the next time.
+                if reason.is_none() {
+                    self.keep(own);
                 }
+                Err(reason)
             }
-            None => self.new_stretch(self.begin(wanted, 0)?),
-        };
-        self.go_on(&mut own, wanted)?;
-        Ok(own)
+        }
+    }
+
+    /// Where the stretch begins that a sample is in, or would be.
+    fn home(&self, wanted: usize) -> Result<usize, Reason> {
+        let begun = self.stretches.iter().filter(|own| own.first <= wanted);
+        let Some(nearest) = begun.max_by_key(|own| own.first) else { return self.begin(wanted, 0) };
+        if nearest.has(wanted) {
+            return Ok(nearest.first);
+        }
+        // Unless another begins between its end and the sample, it goes on.
+        let end = nearest.end();
+        Ok(Some(self.begin(wanted, end)?).filter(|first| *first >= end).unwrap_or(nearest.first))
     }
 
     /// Puts a stretch with the others, as the one that was used last.
@@ -274,14 +521,32 @@ impl<'a> Film<'a> {
         }
     }
 
-    /// Lets the stretches that are not in use have their share of frames and no more. None gets more than
-    /// half of it, so that a long one leaves room for the first frames of others.
-    fn make_room(&mut self) {
+    /// Lets each stretch have its share of frames and no more, before one that was taken out is used. Of
+    /// those used longer ago, none gets more than half of what they have together, so that a long one
+    /// leaves room for the first frames of others.
+    fn make_room(&mut self, in_use: &mut Stretch) {
+        let next = self.next_room();
+        let mut all = self.stretches.iter_mut().rev();
+        if let Some(own) = all.next() {
+            own.run.let_go(next);
+            in_use.run.let_go(PIXELS.saturating_sub(own.run.held()));
+        }
         let mut room = OTHERS;
-        for own in self.stretches.iter_mut().rev() {
+        for own in all {
             own.run.let_go(room.min(OTHERS / 2));
             room = room.saturating_sub(own.run.held());
         }
+    }
+
+    /// Pixels of a picture.
+    fn pixels(&self) -> u64 {
+        u64::from(self.size.width()).saturating_mul(self.size.height().into()).max(1)
+    }
+
+    /// What the stretch may have that was used last before the one in use.
+    fn next_room(&self) -> u64 {
+        let rest = PIXELS.saturating_sub(NEXT);
+        if self.pixels().saturating_mul(LEAST) > rest { 0 } else { NEXT }
     }
 
     fn new_stretch(&self, first: usize) -> Stretch {
@@ -295,7 +560,7 @@ impl<'a> Film<'a> {
 
     /// The last sample up to one where decoding can begin. One below `least` is not looked for: then
     /// it is the one before `least`, or the first of all.
-    fn begin(&self, wanted: usize, least: usize) -> Result<usize, Option<Reason>> {
+    fn begin(&self, wanted: usize, least: usize) -> Result<usize, Reason> {
         if let Some(first) = self.reader.film().begin(self.track, wanted) {
             return Ok(if first < least { least.saturating_sub(1) } else { first });
         }
@@ -318,8 +583,16 @@ impl<'a> Film<'a> {
 
     /// Reads the samples up to one. Where there is no room for them, stretches that were not used for
     /// longest go.
-    fn go_on(&mut self, stretch: &mut Stretch, wanted: usize) -> Result<(), Option<Reason>> {
+    fn go_on(
+        &mut self,
+        stretch: &mut Stretch,
+        wanted: usize,
+        stop: &AtomicBool,
+    ) -> Result<(), Option<Reason>> {
         for number in stretch.end()..=wanted {
+            if stop.load(Ordering::Acquire) {
+                return Err(None);
+            }
             let sample = self.sample(number).ok_or(Reason::Damaged)?;
             let mut bytes = Vec::new();
             self.load(&sample, &mut bytes)?;
@@ -344,17 +617,13 @@ impl<'a> Film<'a> {
     /// decoded, or where its stretch begins. Never a later one: so the pictures of a drag follow each
     /// other as the times do. Those that are only there to decode others are left out.
     fn near(&self, stretch: &Stretch, wanted: usize) -> usize {
-        let left = |number: usize| {
-            let needs = stretch.run.needs(number.saturating_sub(stretch.first));
-            needs.ok().flatten().map(|needs| needs.frames)
-        };
         let Some(latest) = self.sample(wanted).map(|own| own.shown) else { return wanted };
-        if left(wanted).is_some_and(|frames| frames <= 1) {
+        if stretch.left(wanted).is_some_and(|frames| frames <= 1) {
             return wanted;
         }
         let from = wanted.saturating_sub(LOOK).max(stretch.first);
         let until = wanted.saturating_add(LOOK).min(stretch.end());
-        let held = (from..until).filter(|own| left(*own) == Some(0));
+        let held = (from..until).filter(|own| stretch.left(*own) == Some(0));
         let all = std::iter::once(stretch.first).chain(held);
         let timed = all.filter_map(|own| Some((self.sample(own)?.shown, own)));
         let seen = timed.filter(|(shown, _)| (self.shown.0..=latest).contains(shown));
@@ -366,6 +635,12 @@ impl<'a> Film<'a> {
         let there = self.length.saturating_sub(sample.at).min(u64::from(sample.size));
         read(self.file, sample.at, there, bytes)
     }
+}
+
+/// The first moment that is no nearer to the first of two times than to the second.
+fn halfway(first: Offset, second: Offset) -> Offset {
+    let far = second.nanos().saturating_sub(first.nanos());
+    Offset::from_nanos(first.nanos().saturating_add(far.div_ceil(2)))
 }
 
 /// The track to be shown: one that is meant to be before others, of those that can be.
@@ -419,5 +694,143 @@ fn why(error: Error) -> Reason {
         Error::Unsupported(_) => Reason::Unsupported,
         Error::Truncated | Error::Corrupt(_) | Error::Stopped => Reason::Damaged,
         Error::TooLarge { .. } | Error::WorkLimit | Error::OutOfMemory => Reason::TooMuch,
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::arithmetic_side_effects, reason = "in a test, a panic is the report")]
+mod tests {
+    use std::io::Write as _;
+
+    use capstan_talk::Buffer;
+
+    use super::*;
+
+    /// 60 pictures at 24000 in 1001 seconds; decoding can begin at each 20th.
+    const GREYS: &str = include_str!("../films/greys.mp4.hex");
+
+    /// The first nanosecond of a picture.
+    fn begins(number: u64) -> Offset {
+        Offset::from_nanos((number * 1001 * 1_000_000_000).div_ceil(24_000))
+    }
+
+    /// The film after a wish for one exact picture, and all work ahead for an aim.
+    fn after(wanted: u64, aim: Aim, check: impl FnOnce(&mut Film<'_>)) {
+        let digits: Vec<_> = GREYS.chars().filter_map(|own| own.to_digit(16)).collect();
+        let bytes: Vec<_> =
+            digits.chunks(2).map(|two| u8::try_from(two[0] * 16 + two[1]).unwrap()).collect();
+        let own = rustix::fs::memfd_create("film", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+        let mut file = File::from(own);
+        file.write_all(&bytes).unwrap();
+        let length = u64::try_from(bytes.len()).unwrap();
+        let mut playing = Film::read(&file, length, NonZeroUsize::MIN).unwrap();
+        assert_eq!(seen_at(&mut playing, wanted, Which::Exact), wanted);
+        let stop = AtomicBool::new(false);
+        let mut turns = 0;
+        while playing.ahead(aim, &stop, &|is_enough| stop.store(is_enough, Ordering::Release)) {
+            stop.store(false, Ordering::Release);
+            turns += 1;
+            assert!(turns < 60, "it does not end");
+        }
+        check(&mut playing);
+    }
+
+    fn wish(wanted: u64, which: Which) -> Wish {
+        let (buffer, size) = (Buffer::new(0).unwrap(), Size::new(64, 48).unwrap());
+        Wish { number: 1, at: begins(wanted), which, buffer, size, shown: None }
+    }
+
+    /// Which picture comes for a wish.
+    fn seen_at(film: &mut Film<'_>, wanted: u64, which: Which) -> u64 {
+        let found =
+            film.picture(&wish(wanted, which), &AtomicBool::new(false), &|_| ()).unwrap().unwrap();
+        let (Found::Picture { from, .. } | Found::Same { from, .. }) = found;
+        (0..60).find(|own| begins(*own) == from).unwrap()
+    }
+
+    /// How many frames are still to be decoded for a picture. None if its samples were not read.
+    fn left(film: &Film<'_>, wanted: u64) -> Option<usize> {
+        let number = film.shown_at(film.units(begins(wanted)));
+        let own = film.stretches.iter().find(|own| own.has(number))?;
+        own.left(number)
+    }
+
+    fn aim(at: u64, pictures: u64, is_back: bool) -> Aim {
+        Aim { at: begins(at), step: begins(pictures).nanos(), is_back }
+    }
+
+    #[test]
+    fn what_a_drag_comes_to_is_there_before_it() {
+        // Slowly forwards, in this stretch and the next.
+        after(5, aim(5, 0, false), |film| {
+            for own in 5..38 {
+                assert_eq!(left(film, own), Some(0), "{own}");
+            }
+        });
+        // Back, over where decoding begins.
+        after(42, aim(42, 1, true), |film| {
+            for own in 20..=42 {
+                assert_eq!(left(film, own), Some(0), "{own}");
+                assert_eq!(seen_at(film, own, Which::Near), own);
+            }
+        });
+        // In long steps: where each stretch begins, though only two are gone through.
+        after(2, aim(2, 21, false), |film| {
+            assert_eq!([20, 40].map(|own| left(film, own)), [Some(0); 2]);
+        });
+    }
+
+    /// A drag that was answered with a picture near by.
+    #[test]
+    fn the_picture_that_is_wanted_comes_first() {
+        after(0, aim(17, 0, false), |film| assert_eq!(left(film, 17), Some(0)));
+    }
+
+    /// What the listener says of a wish is what the film would have said.
+    #[test]
+    fn in_a_drag_back_the_nearer_one_stays() {
+        after(30, aim(30, 0, true), |film| {
+            let shown = Some(begins(59));
+            // All after the 40th is only read, and 40 the only one there.
+            let near = |film: &mut Film<'_>, at: u64| {
+                let number = film.shown_at(film.units(begins(at)));
+                let mut wish = wish(at, Which::Near);
+                wish.shown = shown;
+                let is_quick = film
+                    .stretches
+                    .iter()
+                    .find(|own| own.has(number))
+                    .is_some_and(|own| own.left(number) == Some(1));
+                let found = film.picture(&wish, &AtomicBool::new(false), &|_| ());
+                (is_quick, matches!(found, Ok(Some(Found::Same { .. }))))
+            };
+            assert!(near(film, 59).1);
+            let still = film.still((begins(59), begins(60)), &AtomicBool::new(false));
+            assert_eq!(still.since, halfway(begins(40), begins(59)));
+            for at in (50..59).rev() {
+                let (is_quick, is_same) = near(film, at);
+                assert_eq!(is_same, !is_quick, "{at}");
+            }
+            assert!(!near(film, 48).1);
+        });
+    }
+
+    #[test]
+    fn it_is_known_what_stays_on_the_screen() {
+        // Nothing is decoded after the 3rd, but where frames are quickly made.
+        after(3, aim(3, 0, true), |film| {
+            seen_at(film, 19, Which::Near);
+            let shown = (begins(3), begins(4));
+            let still = film.still(shown, &AtomicBool::new(false));
+            assert_eq!(still.shown, shown);
+            for own in 4..20 {
+                let is_quick = still.quick.contains(&(begins(own), begins(own + 1)));
+                match left(film, own).unwrap() {
+                    0 => return assert_eq!(still.open, begins(own)),
+                    count => assert_eq!(is_quick, count == 1, "{own}"),
+                }
+            }
+            assert_eq!(still.open, begins(20));
+        });
     }
 }

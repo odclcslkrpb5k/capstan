@@ -3,8 +3,8 @@
 capstan-confine 0
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 37
-capstan-helper::bin/capstan-helper 1
-capstan-helper::helper 13
+capstan-helper::bin/capstan-helper 7
+capstan-helper::helper 14
 capstan-keeper 0
 capstan-keeper-proof::bin/capstan-keeper-proof 0
 capstan-keeper-proof::keeper 14

@@ -155,23 +155,46 @@ fn a_picture_near_by_says_its_own_time() {
 #[test]
 fn the_picture_that_is_shown_is_not_made_again() {
     let folder = Folder::new("same");
-    let player = Player::new(&folder.film("greys", &bytes(GREYS)));
-    player.hear();
+    let film = folder.film("greys", &bytes(GREYS));
     let size = Size::new(64, 48).unwrap();
     let buffer = Buffer::new(1).unwrap();
-    let want = |number, picture: u64, which, shown| {
-        let shown = Some(Offset::from_nanos(begins(shown)));
-        let at = Offset::from_nanos(begins(picture + 1) - 1);
-        player.keeper.want(Wish { number, at, which, buffer, size, shown });
-    };
-    want(1, 30, Which::Exact, 30);
-    assert_eq!(player.hear(), Event::Same { number: 1 });
-    // The 20th is where decoding begins, and so what is near.
-    want(2, 30, Which::Near, 20);
-    assert_eq!(player.hear(), Event::Same { number: 2 });
-    assert_eq!(player.buffers[1].metadata().unwrap().len(), 0);
-    want(5, 31, Which::Exact, 30);
-    assert_eq!(number_of(&player.picture(5, (64, 48)).0), 31);
+    // The 20th is where decoding begins, and so what is near, as long as nothing was decoded ahead.
+    for (which, shown) in [(Which::Exact, 30), (Which::Near, 20)] {
+        let player = Player::new(&film);
+        player.hear();
+        let want = |number, picture: u64, which| {
+            let shown = Some(Offset::from_nanos(begins(shown)));
+            let at = Offset::from_nanos(begins(picture + 1) - 1);
+            player.keeper.want(Wish { number, at, which, buffer, size, shown });
+        };
+        want(1, 30, which);
+        assert_eq!(player.hear(), Event::Same { number: 1 });
+        // Again, while the helper works ahead or after.
+        for number in 2..200 {
+            want(number, shown, which);
+            assert_eq!(player.hear(), Event::Same { number });
+        }
+        assert_eq!(player.buffers[1].metadata().unwrap().len(), 0);
+        want(201, 31, Which::Exact);
+        assert_eq!(number_of(&player.picture(201, (64, 48)).0), 31);
+    }
+}
+
+/// Nothing but time is given to it, and what is near by becomes what is wanted.
+#[test]
+fn idle_time_goes_to_what_is_wanted() {
+    let folder = Folder::new("idle");
+    let player = Player::new(&folder.film("greys", &bytes(GREYS)));
+    player.hear();
+    let begun = std::time::Instant::now();
+    for number in 1.. {
+        player.want(number, begins(17), Which::Near, (64, 48));
+        if number_of(&player.picture(number, (64, 48)).0) == 17 {
+            return;
+        }
+        assert!(begun.elapsed() < LONG, "it never comes");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// Drags through the same places again find what was decoded there, whatever was shown in between.

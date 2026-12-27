@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 21, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
+Status: draft 22, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
 play yet. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -141,13 +141,25 @@ capstan (player)                               capstan-helper (one per open file
   held under one budget: the one in use has 200 million pixels of frames, all others together 50
   million more (24 frames of 1080p, some 150 MB), and all samples 512 MiB. What was used longest ago
   goes first. So a drag back over the same places finds them decoded.
-  [Measured](trials.md): the picture of a drag is some 40 to 80 ms of film from the pointer, instead of
-  430, but the slowest twentieth takes up to 69 ms to come. That is too slow yet.
+  The stretch used last, or the one that a drag comes to next, has up to 75 million of the first 200.
 - **Measured** ([trials](trials.md)): a picture near by takes 33 ms at 720p and 67 ms at 1080p,
   the exact one 0.8 and 2.4 s in films whose keyframes are far apart. So while dragging, and at an
   offset, something near has to come first.
-- **Idle time goes to what comes next:** frames around the position, then keyframes near it, then
-  the film strip.
+- **Idle time goes to what comes next** (`Film::ahead`), some frames at a time: the picture wanted
+  now, the first ones of the stretches that the drag comes to, the next three pictures, the cheapest of
+  each 8 on the way, and then all on the way that a screen would show at the drag's speed. The film
+  strip will come after these. It ends by itself after about a second of film.
+- **Only a wish for something else stops that work.** A pointer speaks up to a thousand times a second,
+  and a frame takes 10 to 30 ms: were each wish to stop it, none would ever be done. So the thread
+  that listens answers by itself where the picture on the screen is still the right one, and a frame
+  that is likely of use to a wish is finished first (Eliminate: such wishes no longer reach the
+  decoder).
+- **In a drag back, what is shown stays while it is nearer** to the pointer than what could replace it.
+- [Measured](trials.md): at 720p a drag's pictures now mostly come within a refresh, some 20 to 40 ms
+  of film from the pointer. At 1080p the slowest twentieth takes 16 to 50 ms. **Open:** in a fast drag
+  back through a long stretch the picture can be 1 to 2 s off for a moment, as the decoder lets go of
+  what was used longest ago, which is what comes next. paranoid-codecs is to let us say what is worth
+  keeping (asked 2026-12-26).
 - **The film strip** (owner, 2026-12-26): the shuttle can be painted with stills of the film, some 8
   to 30 of them. The nearest keyframe does for each. The helper makes them small and sends them in
   messages of a fixed largest size; the player checks the count of pixels and hands them on. They
@@ -158,7 +170,7 @@ capstan (player)                               capstan-helper (one per open file
 1. `main` starts the helper with the path and offset before anything else, then connects to X.
 2. The helper reads the index and answers with the size, then decodes only the target.
 3. The player makes the window at its final size and shows it with its first frame.
-   From starting the helper to its first picture: 32 ms at 720p, 59 ms at 1080p
+   From starting the player to its first picture on the screen: 65 ms at 720p, 112 ms at 1080p
    ([trials](trials.md)).
 4. If the frame is not ready 250 ms after launch, the window appears without it, answers keys, and
    says what it waits for. A slow disk or a distant keyframe must not look like a failed launch.
