@@ -3,6 +3,7 @@
 # shellcheck disable=SC2329 # prove-checks calls each function by its name
 
 time=crates/time/src/lib.rs
+coded=crates/coded/src/lib.rs
 main=crates/app/src/main.rs
 args=crates/app/src/args.rs
 confine=crates/confine/src/lib.rs
@@ -132,7 +133,7 @@ plant_sound_without_what_leads_to_it() { sed -i 's/^        self.next = own.satu
 plant_sound_time_multiplied() { sed -i 's/^    scaled(place, (second.0, 1), (second.1, rate.get()))$/    scaled(place, second, (1, rate.get()))/' "$sound"; }
 plant_sound_too_loud_by_its_channels() { sed -i 's/^        let most = left.max(right).max(1.0);$/        let most = left.max(right).min(1.0);/' "$sound"; }
 plant_sound_not_made_harmless() { sed -i 's/ own.clamp(-1.0, 1.0) / own /' "$listener"; }
-plant_sound_believed_unlocked() { sed -i 's/^        if !helper.is_locked_in() {$/        if helper.is_locked_in() \&\& self.rate.is_some() {/' "$listener"; }
+plant_sound_believed_unlocked() { sed -i 's/^        if !helper.is_locked_in() {$/        if helper.is_locked_in() \&\& self.track.is_some() {/' "$listener"; }
 plant_sound_of_any_number() { sed -i 's/^        if Told::read(&hear(helper, self.patience)?) != Ok(Told::Block { number }) {$/        if Told::read(\&hear(helper, self.patience)?).is_err() {/' "$listener"; }
 plant_sound_at_any_rate() { sed -i 's/^        RATES.contains(&rate).then_some(Self(rate))$/        (rate >= *RATES.start()).then_some(Self(rate))/' "$talk_sound"; }
 plant_dependency_without_a_reason() { sed -i '/^| .seccompiler. |/d' docs/dependencies.md; }
@@ -146,7 +147,7 @@ plant_device_not_counted() { sed -i 's/checked_sub(held.saturating_mul(1000))?;$
 plant_unheard_said_once_for_all() { sed -i 's/^        if !self.is_unheard {$/        if !self.is_unheard \&\& self.run.number < 2 {/' "$voice"; }
 plant_sound_joins_behind() { sed -i 's/^        if self.is_unheard \&\& !self.has_skipped \&\& behind > BEHIND {$/        if self.has_skipped \&\& behind > BEHIND {/' "$voice"; }
 plant_silent_film_begins_early() { sed -i 's/^            self.line.seen = now();$/            self.line.seen = now().saturating_sub(self.line.seen.min(NANOS));/' "$voice"; }
-plant_half_a_moment_of_sound() { sed -i 's/^        let count = count.saturating_sub(count.checked_rem(MOMENT).unwrap_or(0));$/        let count = count.saturating_sub(count.checked_rem(SAMPLE).unwrap_or(0));/' "$store"; }
+plant_half_a_moment_of_sound() { sed -i 's/^        Poll::Ready(count.saturating_mul(MOMENT))$/        Poll::Ready(count.saturating_mul(SAMPLE))/' "$store"; }
 plant_sound_left_out_not_counted() { sed -i 's/^        (heard >= self.after).then(.*$/        (heard >= self.after).then_some(heard)/' "$store"; }
 plant_aac_always_on() { sed -i 's/^aac = \["dep:paranoid-aac"\]$/default = ["aac"]\n&/' crates/helper/Cargo.toml; }
 plant_aac_begins_too_late() { sed -i 's/^const LEAD: usize = 12;$/const LEAD: usize = 1;/' "$codecs_of_sound"; }
@@ -157,6 +158,9 @@ plant_too_little_in_hand() { sed -i 's/^pub(crate) const BUFFER: Duration = Dura
 plant_mute_forgotten() { sed -i 's/^        self.is_muted = !self.is_muted;$/        self.is_muted = true;/' "$loud"; }
 plant_volume_not_heard() { sed -i 's/^            voice.set_share(self.volume.share());$/            voice.set_share(self.volume.share().max(1.0));/' "$player"; }
 plant_volume_jumps() { sed -i 's/^const RAMP: f32 = 480.0;$/const RAMP: f32 = 1.0;/' "$store"; }
+plant_q_does_nothing() { sed -i "s/^        Key::Char('q') => Message::Quit,$/        Key::Char('Q') => Message::Quit,/" "$player"; }
+plant_loud_cut_off() { sed -i 's|^            let most = (peak \* loud).max(1.0).recip();$|            let most = (peak * loud).mul_add(0.0, 1.0).recip();|' "$store"; }
+plant_value_not_shown() { sed -i 's/^            value: level.map(|own| format!("{own:.*>3}%")).unwrap_or_default(),$/            value: level.map(|_| String::new()).unwrap_or_default(),/' "$loud"; }
 plant_silence_unexplained() { sed -i 's/^            Hearing::None(why) => Some(format!("Sound: {}", words::why(why))),$/            Hearing::None(why) => Some(words::why(why).repeat(0)),/' "$loud"; }
 plant_opus_begins_too_late() { sed -i 's/^const LEAD_OF_OPUS: u32 = 24_000;$/const LEAD_OF_OPUS: u32 = 3_840;/' "$codecs_of_sound"; }
 plant_mp3_begins_too_late() { sed -i 's/^            Self::Mpeg(_) => paranoid_mpa::Decoder::LEAD_THREE,$/            Self::Mpeg(_) => 0,/' "$codecs_of_sound"; }
@@ -183,3 +187,7 @@ plant_matroska_read_whole() { sed -i 's/^        (0..self.head.film().tracks().l
 plant_delay_of_sound_rounded() { sed -i 's/^        place(shown, self.second, self.rate).saturating_add(self.late)$/        place(shown, self.second, self.rate).saturating_add(self.late.min(0))/' "$sound"; }
 plant_helper_not_installed() { sed -i '/^place 755 .*capstan-helper/s/755/644/' tools/install; }
 plant_pair_before_removed() { sed -i '/^remove_pairs_but /s/ [^ ]*$//' tools/install; }
+plant_bounds_not_looked_at() { sed -i 's/^        let is_right = |own: &i32| bounds.contains(own);$/        let is_right = |own: \&i32| bounds.start() <= own;/' "$coded"; }
+plant_blocks_behind_the_end() { sed -i 's/is_some_and(|end| end <= coded)/is_some_and(|end| end < !coded)/' "$coded"; }
+plant_field_that_is_gone() { sed -i 's/^        if !is_there || among.is_field/        if !is_there \&\& among.is_field/' "$coded"; }
+plant_early_key_for_tracks_is_lost() { sed -i 's/self.early = self.early.saturating_add(by);/self.early = self.early.min(by);/' "$player"; }

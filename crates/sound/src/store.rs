@@ -40,11 +40,55 @@ impl Share {
     }
 }
 
+/// Moments for which the limiter sets its course, and as many that it looks ahead: 5 ms at 48,000 a second. A change over so
+/// long is not heard as a click.
+const SPAN: usize = 256;
+/// See [`SPAN`].
+const SPAN_LONG: f32 = 256.0;
+
+/// By how much the limiter lets go in each span: from nothing to all in half a second. Faster, and the sound would be
+/// heard to pump.
+const RISE: f32 = 0.01;
+
+/// Makes softer what would be louder than a sample can be, and that before it comes. To cut it off would crackle.
+#[derive(Debug, Default)]
+struct Limit {
+    /// What the last samples were multiplied by. None before the first.
+    now: Option<f32>,
+    /// What is added to it for each moment of this span.
+    step: f32,
+    /// So many moments of the span are left.
+    left: usize,
+}
+
+impl Limit {
+    /// For the first of these moments, which are to be so many times as loud.
+    fn next(&mut self, ahead: &VecDeque<[f32; CHANNELS]>, loud: f32) -> f32 {
+        let mut now = self.now.unwrap_or(1.0);
+        if self.left == 0 {
+            // The next span too: by its first moment it has to be soft enough for that.
+            let seen = ahead.iter().take(2 * SPAN);
+            // What is not there yet may be as loud as a sample can be.
+            let least = if seen.len() < 2 * SPAN { 1.0 } else { 0.0 };
+            let peak = seen.flatten().fold(least, |most: f32, own| most.max(own.abs()));
+            let most = (peak * loud).max(1.0).recip();
+            now = self.now.unwrap_or(most);
+            self.step = (most.min(now + RISE) - now) / SPAN_LONG;
+            self.left = SPAN;
+        }
+        self.left = self.left.saturating_sub(1);
+        now += self.step;
+        self.now = Some(now);
+        now
+    }
+}
+
 #[derive(Debug, Default)]
 struct Held {
-    bytes: VecDeque<u8>,
+    moments: VecDeque<[f32; CHANNELS]>,
     /// How many went out at the other end.
     given: usize,
+    limit: Limit,
     /// What the last samples were multiplied by. None before the first.
     share: Option<f32>,
     /// Who found nothing here, and is to be told when there is.
@@ -67,7 +111,7 @@ impl Store {
 
     pub(crate) fn put(&self, samples: &[f32]) {
         let mut held = self.open();
-        held.bytes.extend(samples.iter().flat_map(|own| own.to_le_bytes()));
+        held.moments.extend(samples.as_chunks::<CHANNELS>().0);
         let waits = held.waits.take();
         drop(held);
         if let Some(own) = waits {
@@ -77,18 +121,17 @@ impl Store {
 
     /// How long it lasts.
     pub(crate) fn holds(&self, rate: Rate) -> Duration {
-        Duration::from_nanos(nanos(self.open().bytes.len(), rate))
+        Duration::from_nanos(nanos(self.open().moments.len(), rate))
     }
 
     /// Leaves out so much of what comes next, or all that there is.
     pub(crate) fn leave_out(&self, long: Duration, rate: Rate) -> LeftOut {
         let long = u64::try_from(long.as_nanos()).unwrap_or(u64::MAX);
         let moments = crate::sample(Offset::from_nanos(long), rate);
-        let bytes = usize::try_from(moments).unwrap_or(usize::MAX).saturating_mul(MOMENT);
         let mut held = self.open();
-        let bytes = bytes.min(held.bytes.len());
-        held.bytes.drain(..bytes);
-        LeftOut { after: nanos(held.given, rate), long: nanos(bytes, rate) }
+        let count = usize::try_from(moments).unwrap_or(usize::MAX).min(held.moments.len());
+        held.moments.drain(..count);
+        LeftOut { after: nanos(held.given, rate), long: nanos(count, rate) }
     }
 }
 
@@ -108,9 +151,8 @@ impl LeftOut {
     }
 }
 
-/// How long so many bytes last.
-fn nanos(bytes: usize, rate: Rate) -> u64 {
-    let moments = bytes.checked_div(MOMENT).unwrap_or(0);
+/// How long so many moments last.
+fn nanos(moments: usize, rate: Rate) -> u64 {
     crate::offset(u64::try_from(moments).unwrap_or(u64::MAX), rate).nanos()
 }
 
@@ -119,27 +161,27 @@ impl PlaybackSource for Store {
     /// be the end.
     fn poll_read(self: Pin<&mut Self>, context: &mut Context<'_>, to: &mut [u8]) -> Poll<usize> {
         let mut held = self.open();
-        let count = to.len().min(held.bytes.len());
-        let count = count.saturating_sub(count.checked_rem(MOMENT).unwrap_or(0));
+        let held = &mut *held;
+        let to = to.as_chunks_mut::<MOMENT>().0;
+        let count = to.len().min(held.moments.len());
         if count == 0 {
             held.waits = Some(context.waker().clone());
             return Poll::Pending;
         }
-        for (to, own) in to.iter_mut().zip(held.bytes.drain(..count)) {
-            *to = own;
-        }
         let wanted = self.1.get();
         let mut share = held.share.unwrap_or(wanted);
-        let to = to.get_mut(..count).unwrap_or_default();
-        for moment in to.as_chunks_mut::<MOMENT>().0 {
+        for to in to.iter_mut().take(count) {
             share = wanted.max(share - RAMP.recip()).min(share + RAMP.recip());
-            for own in moment.as_chunks_mut::<SAMPLE>().0 {
-                *own = (f32::from_le_bytes(*own) * share).to_le_bytes();
+            let limit = held.limit.next(&held.moments, wanted.max(share));
+            let own = held.moments.pop_front().unwrap_or_default();
+            for (to, own) in to.as_chunks_mut::<SAMPLE>().0.iter_mut().zip(own) {
+                // The limiter does not know yet of a volume that was just turned up.
+                *to = (own * share * limit).clamp(-1.0, 1.0).to_le_bytes();
             }
         }
         held.share = Some(share);
         held.given = held.given.saturating_add(count);
-        Poll::Ready(count)
+        Poll::Ready(count.saturating_mul(MOMENT))
     }
 }
 
@@ -247,5 +289,36 @@ mod tests {
             Poll::Ready(MOMENT)
         );
         assert_eq!(to[..SAMPLE], 0.25_f32.to_le_bytes());
+    }
+
+    /// Cut off, the louder side would come nearer to the softer one.
+    #[test]
+    fn what_is_soft_gets_louder_and_what_is_loud_is_not_cut_off() {
+        let share = Share::default();
+        share.set(3.0);
+        let own = Store::new(&share);
+        let (soft, loud) = ([0.1, 0.05], [0.8, 0.4]);
+        for part in [soft, loud, soft] {
+            own.put(&part.repeat(48_000));
+        }
+        let mut to = vec![0; 3 * 48_000 * MOMENT];
+        let mut context = Context::from_waker(Waker::noop());
+        // As a server takes it, and not in whole spans.
+        let mut heard = Vec::new();
+        for part in to.chunks_mut(1000 * MOMENT) {
+            assert_eq!(
+                Pin::new(&mut own.clone()).poll_read(&mut context, part),
+                Poll::Ready(part.len())
+            );
+            let samples = part.as_chunks::<SAMPLE>().0.iter().map(|own| f32::from_le_bytes(*own));
+            heard.extend(samples);
+        }
+        let heard = heard.as_chunks::<CHANNELS>().0;
+        for (at, [left, right]) in heard.iter().enumerate() {
+            assert!(*left <= 1.0 && (left - right * 2.0).abs() < 1e-5, "{at}: {left} {right}");
+        }
+        let near = |at: usize, wanted: f32| (heard[at][0] - wanted).abs() < 1e-3;
+        // The last is a while after the loud part: it comes back slowly.
+        assert!(near(10_000, 0.3) && near(60_000, 1.0) && near(130_000, 0.3));
     }
 }

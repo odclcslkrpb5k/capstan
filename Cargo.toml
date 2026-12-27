@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 # The tests look at windows with it: the version that paranoid-ui has.
 x11rb = { version = "=0.14.0", features = ["xtest"] }
+capstan-coded = { path = "crates/coded" }
 capstan-confine = { path = "crates/confine" }
 capstan-keeper = { path = "crates/keeper" }
 capstan-paint = { path = "crates/paint" }

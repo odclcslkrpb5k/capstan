@@ -40,9 +40,19 @@
 #   library divides by them, and the count of bands stays below that of rows.
 capstan bin=capstan: <capstan::loud::Said>::new -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::to_owned)
 capstan bin=capstan: <capstan::loud::Said>::new -> alloc::raw_vec::handle_error (through alloc::fmt::format)
+capstan bin=capstan: <capstan::loud::Said>::new::{closure#1} -> alloc::raw_vec::handle_error (through alloc::fmt::format)
 capstan bin=capstan: <capstan::player::Message as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <paranoid_ui::shuttle::Stills as core::clone::Clone>::clone)
+capstan bin=capstan: <capstan::player::Player>::act -> <alloc::vec::Vec<_, _>>::remove::assert_failed (through <paranoid_ui::program::Program>::close)
+capstan bin=capstan: <capstan::player::Player>::act -> alloc::alloc::handle_alloc_error (through <paranoid_ui::program::Program>::close)
 capstan bin=capstan: <capstan::player::Player>::act -> alloc::raw_vec::handle_error
+capstan bin=capstan: <capstan::player::Player>::act -> alloc::raw_vec::handle_error (through <paranoid_ui::program::Program>::close)
 capstan bin=capstan: <capstan::player::Player>::act -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
+capstan bin=capstan: <capstan::player::Player>::act -> core::option::expect_failed (through <paranoid_ui::program::Program>::close)
+capstan bin=capstan: <capstan::player::Player>::act -> core::option::unwrap_failed (through <paranoid_ui::program::Program>::close)
+capstan bin=capstan: <capstan::player::Player>::act -> core::panicking::panic (through <paranoid_ui::program::Program>::close)
+capstan bin=capstan: <capstan::player::Player>::act -> core::panicking::panic_fmt (through <paranoid_ui::program::Program>::close)
+capstan bin=capstan: <capstan::player::Player>::act -> core::slice::index::slice_index_fail (through <paranoid_ui::program::Program>::close)
+capstan bin=capstan: <capstan::player::Player>::act -> llvm.trap (through <paranoid_ui::program::Program>::close)
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <alloc::string::String as core::iter::traits::collect::Extend>::extend)
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::focus)
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_text)
@@ -258,6 +268,12 @@ capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, p
 capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}>::{closure#0} -> core::option::unwrap_failed (through <core::option::Option>::insert)
 capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}>::{closure#0} -> core::result::unwrap_failed (through <core::option::Option>::insert)
 capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}>::{closure#0} -> llvm.trap (through <core::option::Option>::insert)
+capstan-coded: <capstan_coded::Reader as capstan_coded::Pass>::some::<capstan_coded::Choice, <capstan_coded::Slice>::pass<capstan_coded::Reader>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+capstan-coded: <capstan_coded::Reader as capstan_coded::Pass>::some::<capstan_coded::Held, <capstan_coded::Job>::pass<capstan_coded::Reader>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+capstan-coded: <capstan_coded::Reader as capstan_coded::Pass>::some::<capstan_coded::Slice, <capstan_coded::Job>::pass<capstan_coded::Reader>::{closure#2}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+capstan-coded: <capstan_coded::Writer as capstan_coded::Pass>::some::<capstan_coded::Choice, <capstan_coded::Slice>::pass<capstan_coded::Writer>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+capstan-coded: <capstan_coded::Writer as capstan_coded::Pass>::some::<capstan_coded::Held, <capstan_coded::Job>::pass<capstan_coded::Writer>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+capstan-coded: <capstan_coded::Writer as capstan_coded::Pass>::some::<capstan_coded::Slice, <capstan_coded::Job>::pass<capstan_coded::Writer>::{closure#2}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
@@ -545,7 +561,6 @@ capstan-sound: <capstan_sound::store::Store as core::clone::Clone>::clone -> llv
 capstan-sound: <capstan_sound::store::Store>::new -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc as core::default::Default>::default)
 capstan-sound: <capstan_sound::store::Store>::put -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque as core::iter::traits::collect::Extend>::extend)
 capstan-sound: <capstan_sound::store::Store>::put -> core::option::expect_failed (through <alloc::collections::vec_deque::VecDeque as core::iter::traits::collect::Extend>::extend)
-capstan-sound: <capstan_sound::store::Store>::put -> core::panicking::panic_const::panic_const_add_overflow (through <alloc::collections::vec_deque::VecDeque as core::iter::traits::collect::Extend>::extend)
 capstan-sound: alloc::task::raw_waker::clone_waker::<capstan_sound::server::Rouse> -> llvm.trap
 capstan-sound: capstan_sound::line::now -> core::panicking::assert_failed::<i32, i32> (through rustix::time::clock::clock_gettime)
 capstan-sound: capstan_sound::server::within::<(), <pulseaudio::client::playback_stream::PlaybackStream>::delete::{closure#0}> -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)

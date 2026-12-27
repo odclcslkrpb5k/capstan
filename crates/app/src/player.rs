@@ -23,7 +23,7 @@ use paranoid_ui::{
 };
 
 use crate::args::Request;
-use crate::loud::{ALL, Hearing, Said, Volume};
+use crate::loud::{Hearing, MOST, Said, Volume};
 use crate::pace::Pace;
 use crate::seek::{Asked, Came, Seeker, Way};
 use crate::words;
@@ -93,6 +93,7 @@ enum Message {
     /// It is not to be typed after all.
     Leave,
     Fullscreen,
+    Quit,
     Rest(bool),
 }
 
@@ -112,6 +113,8 @@ struct Widgets {
     play: Id<Button<Message>>,
     sound: Id<Button<Message>>,
     volume: Id<Shuttle<Message>>,
+    /// How loud that is, in words.
+    value: Id<Label>,
     /// Which sound is heard, where there are others, and a way to the next.
     track: Id<Button<Message>>,
     /// Why nothing is heard.
@@ -140,6 +143,8 @@ struct Player {
     voices: u64,
     /// The one that is heard, or looked for.
     track: Option<Track>,
+    /// So many tracks further was asked for before that was known.
+    early: u8,
     volume: Volume,
     hearing: Hearing,
     /// What the controls say already.
@@ -198,6 +203,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             voice: None,
             voices: 0,
             track: None,
+            early: 0,
             volume: Volume::default(),
             hearing: Hearing::default(),
             said: None,
@@ -293,6 +299,7 @@ fn key(own: Key) -> Option<Message> {
         Key::Home => Message::Begin,
         Key::End => Message::End,
         Key::Char('f') => Message::Fullscreen,
+        Key::Char('q') => Message::Quit,
         Key::Char('g') => Message::Ask(None),
         Key::Char(own) if own.is_ascii_digit() => Message::Ask(Some(own)),
         Key::Escape => Message::Leave,
@@ -339,9 +346,10 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     let row = ui.add(controls, Row::new())?;
     let play = ui.add(row, Button::new("", Message::Play).icon(Icon::Play))?;
     let sound = ui.add(row, Button::new("", Message::Mute).icon(Icon::Sound))?;
-    let volume = Shuttle::new(ALL.into()).on_move(Message::Slide).wheel(NOTCH);
+    let volume = Shuttle::new(MOST.into()).on_move(Message::Slide).wheel(NOTCH);
     let volume = ui.add_view(row, volume, Size::new(NARROW, 0))?;
     ui.limit_width(volume, WIDE)?;
+    let value = ui.add(row, Label::new(""))?;
     let track = ui.add(row, Button::new("", Message::NextTrack))?;
     ui.set_tip(track, "Next sound track")?;
     ui.set_visible(track, false)?;
@@ -367,6 +375,7 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
         play,
         sound,
         volume,
+        value,
         track,
         note,
     })
@@ -439,6 +448,8 @@ impl Player {
         if let Some(level) = said.level {
             ui.update_view(own.volume, |slider| slider.set_position(level))?;
         }
+        ui.set_text(own.value, &said.value)?;
+        ui.set_visible(own.value, said.level.is_some())?;
         ui.set_text(own.track, said.track.as_deref().unwrap_or_default())?;
         ui.set_visible(own.track, said.track.is_some())?;
         ui.set_text(own.note, said.note.as_deref().unwrap_or_default())?;
@@ -684,10 +695,14 @@ impl Player {
         }
     }
 
-    /// Goes to the next track, if there are others. After the last comes the first.
-    fn next_track(&mut self, program: &Program<Message>) {
-        let Some(own) = &mut self.track else { return };
-        let next = own.number.saturating_add(1).checked_rem(own.count).unwrap_or(0);
+    /// Goes so many tracks on, if there are others. After the last comes the first. Before it is known which there are, that is
+    /// kept until then.
+    fn next_track(&mut self, program: &Program<Message>, by: u8) {
+        let Some(own) = &mut self.track else {
+            self.early = self.early.saturating_add(by);
+            return;
+        };
+        let next = own.number.saturating_add(by).checked_rem(own.count).unwrap_or(0);
         if next == own.number {
             return;
         }
@@ -724,6 +739,10 @@ impl Player {
             News::Found(track) => {
                 self.track = Some(track);
                 self.pace.find_sound();
+                match std::mem::take(&mut self.early) {
+                    0 => {}
+                    by => self.next_track(program, by),
+                }
             }
             News::Heard { number, line } => self.pace.hear(number, line),
             News::Unheard => self.pace.hear_nothing(now),
@@ -803,6 +822,13 @@ impl Player {
         }
         match message {
             Message::Play => self.play(program),
+            Message::Quit => {
+                // As if the user had closed it.
+                if let Some((window, _)) = self.shown {
+                    program.close(window);
+                }
+                Ok(())
+            }
             Message::Volume(is_louder) => {
                 self.volume.step(is_louder);
                 Ok(())
@@ -827,7 +853,7 @@ impl Player {
             Message::Screen(news) => self.hear_screen(program, news),
             Message::Sound(number, news) if number == self.voices => self.hear_sound(program, news),
             Message::NextTrack => {
-                self.next_track(program);
+                self.next_track(program, 1);
                 Ok(())
             }
             Message::Late

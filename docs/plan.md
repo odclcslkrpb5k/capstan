@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 44, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 46, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -276,6 +276,8 @@ helper                              GPU helper (only while hardware is in use)
   its coded blocks as bytes for the hardware. The numbers come from paranoid-codecs, which has
   parsed and checked them; the GPU helper checks them again against what the hardware says it can
   do. What is left for a hostile file to reach is the hardware's reading of the coded blocks.
+- **What is said to it** (`crates/coded`, done 2026-12-27 for H.264) has each field and its bounds in one place, for writing and for reading
+  (Eliminate): the two cannot differ, and what the format does not allow, or this hardware does not take, cannot be sent.
 - **Confined like the first helper** (Protect), as the driver's memory errors cannot be prevented
   from here. It needs `ioctl`, which the filter limits to the numbers the driver was seen to use.
   This is looser than the first helper's confinement, and the reason that they are two.
@@ -343,7 +345,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
   stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing, with the
-  space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; volume by keys, a slider or the wheel over it, and muting; saying why there is no
+  space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; volume by keys, a slider or the wheel over it, up to 150% with a limiter
+  that looks ahead, so that nothing is cut off (Engineer), and muting; saying why there is no
   sound. A film plays as it is opened (`--paused`: not).
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound (in packets, `.mpg` and `.ts`, done 2026-12-27:

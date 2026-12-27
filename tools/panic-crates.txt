@@ -1,6 +1,7 @@
 # The crates that read outside data, and the programs they are in: panic-sites (AD-2).
 capstan-time
 capstan bin=capstan
+capstan-coded
 capstan-confine
 # not listed: capstan-confine-proof which only the tests run
 capstan-talk

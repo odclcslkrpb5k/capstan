@@ -449,25 +449,41 @@ mod window {
     /// The track that is meant for all is silent; the next one is not.
     #[test]
     fn another_track_is_heard_after_a_key() {
-        let film = bytes(include_str!("../../helper/films/tracks.mp4.hex"));
-        let beside = |folder: &Path| Some(sound_server(folder));
-        let screen = Screen::with("800x600", "tracks.mp4", &film, &[], beside);
-        let (window, _) = screen.window();
-        see_picture(&screen, window, 0);
-        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
-        let (mut recorder, loud) = when_loud(&screen.folder, 0.001);
-        screen.key(0x20);
-        wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
-        assert!(loud.try_recv().is_err());
-        // It is heard to its end, and is over then.
-        sleep(Duration::from_millis(600));
-        screen.key(0x20);
-        wait_for("the beginning", || (1..20).contains(&picture(&screen, window)).then_some(()));
-        screen.key(u32::from('a'));
-        loud.recv_timeout(LONG).unwrap();
-        wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
-        recorder.kill().unwrap();
-        recorder.wait().unwrap();
+        // The first is silent to its end, and the next is not. Each in a player of its own: nothing here waits for a picture that
+        // passes, as a busy machine may never show it.
+        for (keys, is_loud) in [("", false), ("a", true)] {
+            let film = bytes(include_str!("../../helper/films/tracks.mp4.hex"));
+            let beside = |folder: &Path| Some(sound_server(folder));
+            let name = format!("tracks{keys}.mp4");
+            let screen = Screen::with("800x600", &name, &film, &[], beside);
+            let (window, _) = screen.window();
+            see_picture(&screen, window, 0);
+            screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+            let (mut recorder, loud) = when_loud(&screen.folder, 0.001);
+            // While it plays.
+            screen.key(0x20);
+            for key in keys.chars() {
+                screen.key(u32::from(key));
+            }
+            if is_loud {
+                // On a busy machine the sound can begin so late that this short film is over before its tone. Then it is played again. If
+                // the key were lost, it would never be loud.
+                wait_for("the other track", || {
+                    let own = loud.recv_timeout(Duration::from_millis(700)).ok();
+                    if own.is_none() && picture(&screen, window) == 59 {
+                        screen.key(0x20);
+                    }
+                    own
+                });
+                // The first key came before anybody knew which tracks there are, most likely. This one does not.
+                screen.key(u32::from('a'));
+            }
+            wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
+            // What was loud was heard by now.
+            assert!(loud.try_recv().is_err());
+            recorder.kill().unwrap();
+            recorder.wait().unwrap();
+        }
     }
 
     #[test]
@@ -501,6 +517,17 @@ mod window {
         loud.recv_timeout(LONG).unwrap();
         recorder.kill().unwrap();
         recorder.wait().unwrap();
+    }
+
+    #[test]
+    fn q_quits() {
+        let mut screen = Screen::new("quits.ivf", &bytes(GREYS), &[]);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 0);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        screen.key(0x71);
+        let end = wait_for("the end of the player", || screen.player.try_wait().unwrap());
+        assert!(end.success(), "{end}");
     }
 
     /// With sound or none, and with a server for it or none, it goes to its end by itself.

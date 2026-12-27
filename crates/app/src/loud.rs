@@ -8,8 +8,12 @@ use crate::words;
 /// So many hundredths are one press of a key: twenty from silence to all.
 const STEP: u8 = 5;
 
-/// As loud as the film has it. More would be cut off where the film is at its loudest.
-pub(crate) const ALL: u8 = 100;
+/// As loud as the film has it.
+const ALL: u8 = 100;
+
+/// The most, for films that are too soft: 3.4 times the film's own, or 10.6 dB more. What would be cut off by that is made
+/// softer where it is loudest (`Limit` in the crate for sound). With twice as much, little but that would be left.
+pub(crate) const MOST: u8 = 150;
 
 /// How loud the user wants it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +33,7 @@ impl Volume {
     pub(crate) fn step(&mut self, is_louder: bool) {
         self.hundredths = if is_louder {
             self.is_muted = false;
-            self.hundredths.saturating_add(STEP).min(ALL)
+            self.hundredths.saturating_add(STEP).min(MOST)
         } else {
             self.hundredths.saturating_sub(STEP)
         };
@@ -38,7 +42,7 @@ impl Volume {
     /// As the slider has it. Whoever moves that wants to hear it as well.
     pub(crate) fn set(&mut self, hundredths: i64) {
         self.is_muted = false;
-        self.hundredths = u8::try_from(hundredths.max(0)).unwrap_or(ALL).min(ALL);
+        self.hundredths = u8::try_from(hundredths.max(0)).unwrap_or(MOST).min(MOST);
     }
 
     pub(crate) fn mute(&mut self) {
@@ -77,6 +81,8 @@ pub(crate) struct Said {
     pub(crate) is_silent: bool,
     /// Where the slider is. None if there is nothing to make louder.
     pub(crate) level: Option<i64>,
+    /// The same in words. It is always as wide, so that nothing beside it moves.
+    pub(crate) value: String,
     /// Which sound is heard, if there are others.
     pub(crate) track: Option<String>,
     /// Why nothing is heard, if there is something to say.
@@ -107,6 +113,7 @@ impl Said {
             is_on,
             is_silent,
             level,
+            value: level.map(|own| format!("{own:\u{2007}>3}%")).unwrap_or_default(),
             track,
             note,
         }
@@ -118,12 +125,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn volume_goes_in_steps_from_silence_to_all() {
+    fn volume_goes_in_steps_from_silence_to_more_than_all() {
         let mut own = Volume::default();
         assert_eq!(own.share().to_bits(), 1.0_f32.to_bits());
-        own.step(true);
-        assert_eq!(own, Volume::default());
-        for _ in 0..10 {
+        for _ in 0..20 {
+            own.step(true);
+        }
+        assert!((own.share() - 3.375).abs() < 1e-6);
+        for _ in 0..20 {
             own.step(false);
         }
         assert!((own.share() - 0.125).abs() < 1e-6);
@@ -157,10 +166,22 @@ mod tests {
         own.set(50);
         assert!((own.share() - 0.125).abs() < 1e-6);
         assert_eq!(Said::new(false, own, Hearing::Sound, None).level, Some(50));
-        for (to, wanted) in [(-1, 0), (0, 0), (100, 100), (101, 100), (i64::MAX, 100)] {
+        for (to, wanted) in [(-1, 0), (0, 0), (100, 100), (150, 150), (151, 150), (i64::MAX, 150)] {
             own.set(to);
             assert_eq!(Said::new(false, own, Hearing::Sound, None).level, Some(wanted), "{to}");
         }
+    }
+
+    #[test]
+    fn the_slider_has_its_value_beside_it() {
+        let value = |to| {
+            let mut own = Volume::default();
+            own.set(to);
+            Said::new(false, own, Hearing::Sound, None).value
+        };
+        assert_eq!([value(5), value(150)], ["\u{2007}\u{2007}5%", "150%"]);
+        let none = Hearing::None(Why::Said(Reason::NoFilm));
+        assert_eq!(Said::new(false, Volume::default(), none, None).value, "");
     }
 
     #[test]
