@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 use std::sync::atomic::AtomicBool;
 
-use capstan_paint::{Place, Plane, Samples};
+use capstan_paint::{Fields, Place, Plane, Samples};
 use capstan_talk::{LONGEST_SIDE, Reason};
 use paranoid_film::Track;
 
@@ -295,6 +295,8 @@ impl Picture {
                     matrix: matrix(format.matrix),
                     full: format.full,
                     place: if format.place == 2 { Place::Corner } else { Place::Left },
+                    // Its decoder says nothing of fields.
+                    fields: Fields::One,
                 })
             }
             Self::Mpeg(own) => {
@@ -317,6 +319,11 @@ impl Picture {
                     matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
                     full: false,
                     place: if info.is_mpeg2 { Place::Left } else { Place::Middle },
+                    fields: match (own.motion.is_progressive, own.motion.top_first) {
+                        (true, _) => Fields::One,
+                        (false, true) => Fields::UpperFirst,
+                        (false, false) => Fields::LowerFirst,
+                    },
                 })
             }
             #[cfg(feature = "h264")]
@@ -345,36 +352,51 @@ impl Picture {
                     full: info.is_full_range,
                     // The other places that there are lie nearer to the left one, and are hardly used.
                     place: if info.chroma_place == 2 { Place::Corner } else { Place::Left },
+                    // It says which lines are the earlier ones.
+                    fields: match own.fields {
+                        None | Some(paranoid_h264::Lines::All) => Fields::One,
+                        Some(paranoid_h264::Lines::Upper) => Fields::UpperFirst,
+                        Some(paranoid_h264::Lines::Lower) => Fields::LowerFirst,
+                    },
                 })
             }
             #[cfg(feature = "hevc")]
-            Self::Hevc(own) => {
-                let format = own.format;
-                let (light, colours) = parts(&own.planes, |own| Plane {
-                    width: own.width,
-                    height: own.height,
-                    samples: match &own.samples {
-                        paranoid_hevc::Samples::Narrow(own) => Samples::Narrow(own),
-                        paranoid_hevc::Samples::Wide(own) => Samples::Wide(own),
-                    },
-                })?;
-                // No film is known to have colours of another depth.
-                if colours.is_some() && format.depth != format.colour_depth {
-                    return Err(Reason::Unsupported);
-                }
-                Ok(capstan_paint::Picture {
-                    light,
-                    colours,
-                    halved: format.halved,
-                    depth: format.depth,
-                    matrix: matrix(format.matrix),
-                    full: format.full,
-                    // As for H.264: the others lie nearer to the left one.
-                    place: if format.place == 2 { Place::Corner } else { Place::Left },
-                })
-            }
+            Self::Hevc(own) => of_hevc(own, matrix),
         }
     }
+}
+
+/// [`Picture::to_paint`] for a picture of HEVC.
+#[cfg(feature = "hevc")]
+fn of_hevc(
+    own: &paranoid_hevc::Picture,
+    matrix: impl Fn(u8) -> u8,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let format = own.format;
+    let (light, colours) = parts(&own.planes, |own| Plane {
+        width: own.width,
+        height: own.height,
+        samples: match &own.samples {
+            paranoid_hevc::Samples::Narrow(own) => Samples::Narrow(own),
+            paranoid_hevc::Samples::Wide(own) => Samples::Wide(own),
+        },
+    })?;
+    // No film is known to have colours of another depth.
+    if colours.is_some() && format.depth != format.colour_depth {
+        return Err(Reason::Unsupported);
+    }
+    Ok(capstan_paint::Picture {
+        light,
+        colours,
+        halved: format.halved,
+        depth: format.depth,
+        matrix: matrix(format.matrix),
+        full: format.full,
+        // As for H.264: the others lie nearer to the left one.
+        place: if format.place == 2 { Place::Corner } else { Place::Left },
+        // As HEVC has them, each field is a picture of its own.
+        fields: Fields::One,
+    })
 }
 
 /// The most bits of a sample that can be painted.

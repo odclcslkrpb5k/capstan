@@ -2,7 +2,7 @@
 
 use std::num::NonZeroUsize;
 
-use crate::{Error, Plane, Samples};
+use crate::{Error, Fields, Plane, Samples};
 
 /// Bits behind the point of a place between two samples, and so of a weight.
 const POINT: u32 = 7;
@@ -74,6 +74,7 @@ pub(crate) struct Own<'a> {
     pub(crate) width: usize,
     pub(crate) height: usize,
     samples: Kept<'a>,
+    fields: Fields,
 }
 
 /// How many samples fall on one pixel, whole ones only.
@@ -85,18 +86,21 @@ pub(crate) fn block(from: usize, to: usize) -> NonZeroUsize {
 pub(crate) fn smaller<'a>(
     plane: &Plane<'a>,
     block: (NonZeroUsize, NonZeroUsize),
+    fields: Fields,
 ) -> Result<Own<'a>, Error> {
     let (width, height) = (plane.width, plane.height);
     let block = (block.0.get(), block.1.get());
     if block == (1, 1) {
-        return Ok(Own { width, height, samples: Kept::Theirs(plane.samples) });
+        return Ok(Own { width, height, samples: Kept::Theirs(plane.samples), fields });
     }
     let made = match plane.samples {
         Samples::Narrow(own) => averages(own, (width, height), block),
         Samples::Wide(own) => averages(own, (width, height), block),
     };
     let (width, height) = (width.div_ceil(block.0), height.div_ceil(block.1));
-    Ok(Own { width, height, samples: Kept::Made(made?) })
+    // Rows of both times are in each average.
+    let fields = if block.1 == 1 { fields } else { Fields::One };
+    Ok(Own { width, height, samples: Kept::Made(made?), fields })
 }
 
 fn averages<T: Copy + Into<u64>>(
@@ -173,26 +177,85 @@ impl Own<'_> {
     /// A row between two rows.
     pub(crate) fn row(&self, tap: Tap, out: &mut [i32]) {
         match &self.samples {
-            Kept::Theirs(Samples::Narrow(own)) => row(own, self.width, tap, out),
-            Kept::Theirs(Samples::Wide(own)) => row(own, self.width, tap, out),
-            Kept::Made(own) => row(own, self.width, tap, out),
+            Kept::Theirs(Samples::Narrow(own)) => self.any_row(own, tap, out),
+            Kept::Theirs(Samples::Wide(own)) => self.any_row(own, tap, out),
+            Kept::Made(own) => self.any_row(own, tap, out),
+        }
+    }
+
+    fn any_row<T: Copy + Into<i32>>(&self, samples: &[T], tap: Tap, out: &mut [i32]) {
+        let later = match self.fields {
+            Fields::One => return row(samples, self.width, tap, out),
+            Fields::UpperFirst => 1,
+            Fields::LowerFirst => 0,
+        };
+        let is_later = |number: usize| number % 2 == later;
+        if is_later(tap.at) {
+            self.later_row(samples, tap.at, |to, own| *to = own, out);
+        } else {
+            row(samples, self.width, Tap { weight: 0, ..tap }, out);
+        }
+        if tap.weight == 0 {
+            return;
+        }
+        let mix = |to: &mut i32, own| *to = between(*to, own, tap.weight);
+        if is_later(tap.next) {
+            self.later_row(samples, tap.next, mix, out);
+        } else {
+            for (to, own) in out.iter_mut().zip(whole(samples, self.width, tap.next)) {
+                mix(to, (*own).into());
+            }
+        }
+    }
+
+    /// A row that was taken later than those beside it. Where something moved it sticks out from both of them, and is like the next rows of its
+    /// own time: there it is moved towards them. A thin line that stays also sticks out, but is not like those, and is kept.
+    fn later_row<T: Copy + Into<i32>>(
+        &self,
+        samples: &[T],
+        number: usize,
+        put: impl Fn(&mut i32, i32),
+        out: &mut [i32],
+    ) {
+        let bottom = self.height.saturating_sub(1);
+        let row = |own: Option<usize>, other: Option<usize>| {
+            let there = |own: &usize| *own <= bottom;
+            let own = own.filter(there).or(other.filter(there)).unwrap_or(number);
+            whole(samples, self.width, own)
+        };
+        let [above, below] = [number.checked_sub(1), number.checked_add(1)];
+        let [far_above, far_below] = [number.checked_sub(2), number.checked_add(2)];
+        let beside = row(above, below).iter().zip(row(below, above));
+        let alike = row(far_above, far_below).iter().zip(row(far_below, far_above));
+        let rows = whole(samples, self.width, number).iter().zip(beside).zip(alike);
+        for (to, ((own, beside), alike)) in out.iter_mut().zip(rows) {
+            let own: i32 = (*own).into();
+            let [a, b]: [i32; 2] = [(*beside.0).into(), (*beside.1).into()];
+            let [c, d]: [i32; 2] = [(*alike.0).into(), (*alike.1).into()];
+            // (Samples have 16 bits at the most, so that nothing wraps.)
+            let slack = own.wrapping_sub(c).wrapping_abs().min(own.wrapping_sub(d).wrapping_abs());
+            let least = a.min(b).wrapping_sub(slack);
+            let most = a.max(b).wrapping_add(slack);
+            put(to, own.min(most).max(least));
         }
     }
 }
 
+/// A row as it is.
+fn whole<T>(samples: &[T], width: usize, number: usize) -> &[T] {
+    let from = number.saturating_mul(width);
+    samples.get(from..from.saturating_add(width)).unwrap_or(&[])
+}
+
 fn row<T: Copy + Into<i32>>(samples: &[T], width: usize, tap: Tap, out: &mut [i32]) {
-    let whole = |number: usize| {
-        let from = number.saturating_mul(width);
-        samples.get(from..from.saturating_add(width)).unwrap_or(&[])
-    };
-    let first = whole(tap.at);
+    let first = whole(samples, width, tap.at);
     if tap.weight == 0 {
         for (to, from) in out.iter_mut().zip(first) {
             *to = (*from).into();
         }
         return;
     }
-    for ((to, one), other) in out.iter_mut().zip(first).zip(whole(tap.next)) {
+    for ((to, one), other) in out.iter_mut().zip(first).zip(whole(samples, width, tap.next)) {
         *to = between((*one).into(), (*other).into(), tap.weight);
     }
 }

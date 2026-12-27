@@ -173,3 +173,6 @@ plant_window_from_elsewhere() { sed -i 's/^            self.stretches.clear();$/
 plant_window_never_left() { sed -i 's/^            let is_elsewhere = shown == Shown::Nothing || is_far(film, track, time);$/            let is_elsewhere = shown == Shown::Nothing \&\& is_far(film, track, time);/' "$index"; }
 plant_window_begins_with_its_sound() { sed -i 's/^const BEFORE: i64 = 1;$/const BEFORE: i64 = 0;/' "$sound"; }
 plant_hevc_settings_not_read() { sed -i 's/^                match track.setup(\*b"hvcC") {$/                match track.setup(*b"hvcC").map(|own| own.get(..23).unwrap_or(own)) {/' "$codec"; }
+plant_fields_not_told_apart() { sed -i 's/^        let is_later = |number: usize| number % 2 == later;$/        let is_later = |number: usize| number % 2 == later.max(7);/' "$paint_scale"; }
+plant_fields_the_wrong_way_round() { sed -i 's/^                    fields: match (own.motion.is_progressive, own.motion.top_first) {$/                    fields: match (own.motion.is_progressive, !own.motion.top_first) {/' "$codec"; }
+plant_thin_lines_lost() { sed -i 's/^            let slack = .*;$/            let slack = c.wrapping_sub(d).min(0);/' "$paint_scale"; }

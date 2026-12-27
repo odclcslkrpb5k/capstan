@@ -624,3 +624,34 @@ fn is_damaged_without(codec: &str, film: &str, settings: [u8; 4]) {
     let player = Player::new(&folder.film("bare", &film));
     assert_eq!(player.hear(), Event::Over(Why::Said(Reason::Damaged)));
 }
+
+/// An edge that goes 2 pixels to the right with each field, two of which make a picture: it is where the earlier one has it, in all rows.
+#[test]
+fn pictures_of_two_times_have_no_teeth() {
+    let folder = Folder::new("fields");
+    let films = [
+        ("upper.ts", include_str!("../films/fields-upper.ts.hex")),
+        ("lower.ts", include_str!("../films/fields-lower.ts.hex")),
+        #[cfg(feature = "h264")]
+        ("upper.mp4", include_str!("../films/fields-upper.mp4.hex")),
+        #[cfg(feature = "h264")]
+        ("lower.mp4", include_str!("../films/fields-lower.mp4.hex")),
+    ];
+    for (name, film) in films {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        assert!(matches!(player.hear(), Event::Film { .. }), "{name}");
+        for number in 0..10_u64 {
+            // 25 a second, and in the middle of each.
+            let at = number * 40_000_000 + 20_000_000;
+            player.want(number + 1, at, Which::Exact, (64, 48));
+            let (pixels, ..) = player.picture(number + 1, (64, 48));
+            let edge = usize::try_from(8 + 4 * number).unwrap();
+            for (y, row) in pixels.chunks(64 * 4).enumerate() {
+                // Green, which has the most of how light it is; and not beside the edge, where colours are between two.
+                let is_light = |x: usize| row[x * 4 + 1] > 120;
+                assert!(is_light(edge - 1), "{name}: picture {number}, row {y}");
+                assert!(!is_light(edge), "{name}: picture {number}, row {y}");
+            }
+        }
+    }
+}

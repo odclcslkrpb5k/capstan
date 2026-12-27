@@ -4,14 +4,14 @@ capstan-confine 0
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 37
 capstan-helper::bin/capstan-helper 15
-capstan-helper::helper 24
+capstan-helper::helper 25
 capstan-helper::sound 12
 capstan-keeper 0
 capstan-keeper-proof::bin/capstan-keeper-proof 0
 capstan-keeper-proof::keeper 16
 capstan-keeper-proof::listener 5
 capstan-paint 2
-capstan-paint::paint 14
+capstan-paint::paint 17
 capstan-sound 9
 capstan-sound::voice 8
 capstan-talk 0

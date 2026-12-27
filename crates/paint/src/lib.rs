@@ -61,6 +61,19 @@ pub enum Place {
     Middle,
 }
 
+/// When the rows of a picture were taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fields {
+    /// All at one time.
+    #[default]
+    One,
+    /// The first row and every other one after it at one time, and those between them later. What moved is not where it was then, so
+    /// they are only shown as far as they fit the earlier ones.
+    UpperFirst,
+    /// The first row is one of the later ones.
+    LowerFirst,
+}
+
 /// A decoded picture and what its numbers mean.
 #[derive(Debug, Clone, Copy)]
 pub struct Picture<'a> {
@@ -79,6 +92,8 @@ pub struct Picture<'a> {
     pub full: bool,
     /// Where the samples of colours lie.
     pub place: Place,
+    /// When its rows were taken.
+    pub fields: Fields,
 }
 
 /// Why nothing was painted.
@@ -123,9 +138,10 @@ pub fn paint(
     // Whole blocks of pixels that would fall on one.
     let whole = picture.light;
     let block = (scale::block(whole.width, width), scale::block(whole.height, height));
-    let light = scale::smaller(&whole, block)?;
+    let smaller = |plane| scale::smaller(plane, block, picture.fields);
+    let light = smaller(&whole)?;
     let colours = match &picture.colours {
-        Some([blue, red]) => Some([scale::smaller(blue, block)?, scale::smaller(red, block)?]),
+        Some([blue, red]) => Some([smaller(blue)?, smaller(red)?]),
         None => None,
     };
     let half = |own: bool, place| if own { Some(place) } else { None };

@@ -8,7 +8,7 @@ use std::error::Error;
 use std::num::NonZeroUsize;
 use std::time::Instant;
 
-use capstan_paint::{PIXEL, Picture, Place, Plane, Samples, paint};
+use capstan_paint::{Fields, PIXEL, Picture, Place, Plane, Samples, paint};
 
 /// Samples that differ from each to the next.
 fn samples(count: usize) -> Vec<u8> {
@@ -19,13 +19,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     let rounds: usize = std::env::args().nth(1).ok_or("speed ROUNDS")?.parse()?;
     let (light, blue, red) = (samples(1920 * 1080), samples(960 * 540), samples(960 * 540));
     println!("from 8 bits");
-    time([&light, &blue, &red].map(|own| Samples::Narrow(own)), rounds)?;
+    let narrow = [&light, &blue, &red].map(|own| Samples::Narrow(own));
+    time(narrow, Fields::One, rounds)?;
+    println!("from 8 bits, in two fields");
+    time(narrow, Fields::UpperFirst, rounds)?;
     let wide = [light, blue, red].map(|own| own.into_iter().map(u16::from).collect::<Vec<_>>());
     println!("from 16 bits");
-    time(wide.each_ref().map(|own| Samples::Wide(own)), rounds)
+    time(wide.each_ref().map(|own| Samples::Wide(own)), Fields::One, rounds)
 }
 
-fn time([light, blue, red]: [Samples<'_>; 3], rounds: usize) -> Result<(), Box<dyn Error>> {
+fn time(
+    [light, blue, red]: [Samples<'_>; 3],
+    fields: Fields,
+    rounds: usize,
+) -> Result<(), Box<dyn Error>> {
     let small = |samples| Plane { width: 960, height: 540, samples };
     let picture = Picture {
         light: Plane { width: 1920, height: 1080, samples: light },
@@ -35,6 +42,7 @@ fn time([light, blue, red]: [Samples<'_>; 3], rounds: usize) -> Result<(), Box<d
         matrix: 1,
         full: false,
         place: Place::Left,
+        fields,
     };
     for (width, height) in [(1920_usize, 1080_usize), (1280, 720), (2560, 1440)] {
         for threads in [1, 4] {

@@ -9,7 +9,7 @@
 
 use std::num::NonZeroUsize;
 
-use capstan_paint::{Error, PIXEL, Picture, Place, Plane, Samples, Turn, paint};
+use capstan_paint::{Error, Fields, PIXEL, Picture, Place, Plane, Samples, Turn, paint};
 use proptest::prelude::*;
 
 const ONE: NonZeroUsize = NonZeroUsize::MIN;
@@ -29,6 +29,7 @@ fn dot(numbers: [u16; 3], depth: u8, matrix: u8, full: bool) -> [u8; 3] {
         matrix,
         full,
         place: Place::Left,
+        fields: Fields::One,
     };
     let mut out = [9; PIXEL];
     paint(&picture, (1, 1), &mut out, ONE).unwrap();
@@ -106,6 +107,7 @@ fn what_is_not_said_is_guessed_from_the_height() {
             matrix: 2,
             full: false,
             place: Place::Left,
+            fields: Fields::One,
         };
         let mut out = vec![0; rows * PIXEL];
         paint(&picture, (1, rows), &mut out, ONE).unwrap();
@@ -124,6 +126,7 @@ fn greys(light: Plane<'_>, size: (usize, usize)) -> Vec<u8> {
         matrix: 1,
         full: true,
         place: Place::Left,
+        fields: Fields::One,
     };
     let mut out = vec![0; size.0 * size.1 * PIXEL];
     paint(&picture, size, &mut out, ONE).unwrap();
@@ -173,6 +176,7 @@ fn halved_colours_lie_where_they_should() {
             matrix: 6,
             full: true,
             place,
+            fields: Fields::One,
         };
         let mut out = [0; 8 * PIXEL];
         paint(&picture, (wide, high), &mut out, ONE).unwrap();
@@ -202,6 +206,7 @@ fn what_does_not_fit_is_refused() {
         matrix: 1,
         full: false,
         place: Place::Left,
+        fields: Fields::One,
     };
     let mut out = [0; 16];
     let mut on = |picture: Picture<'_>, size| paint(&picture, size, &mut out, ONE);
@@ -260,6 +265,7 @@ proptest! {
             matrix: 1,
             full: false,
             place: if corner { Place::Corner } else { Place::Left },
+            fields: Fields::One,
         };
         let mut out = vec![7; to.0 * to.1 * PIXEL];
         paint(&picture, to, &mut out, NonZeroUsize::new(threads).unwrap()).unwrap();
@@ -276,7 +282,7 @@ proptest! {
         let picture = Picture {
             light: plane(12, 10, &light),
             colours: Some([plane(6, 5, &light[..30]), plane(6, 5, &light[30..60])]),
-            halved: (true, true), depth: 8, matrix: 1, full: false, place: Place::Left,
+            halved: (true, true), depth: 8, matrix: 1, full: false, place: Place::Left, fields: Fields::One,
         };
         let (mut one, mut many) = (vec![1; to.0 * to.1 * PIXEL], vec![2; to.0 * to.1 * PIXEL]);
         paint(&picture, to, &mut one, ONE).unwrap();
@@ -302,6 +308,7 @@ fn bytes_are_painted_as_numbers_are() {
             matrix: 1,
             full: false,
             place: Place::Left,
+            fields: Fields::One,
         };
         let mut out = vec![0; size.0 * size.1 * PIXEL];
         paint(&picture, size, &mut out, ONE).unwrap();
@@ -312,5 +319,86 @@ fn bytes_are_painted_as_numbers_are() {
         let narrow = [&bytes[..], &bytes[..108], &bytes[200..308]].map(Samples::Narrow);
         let wide = [&numbers[..], &numbers[..108], &numbers[200..308]].map(Samples::Wide);
         assert_eq!(painted(narrow, size), painted(wide, size), "{size:?}");
+    }
+}
+
+/// As it is painted at this size, where rows were taken at two times.
+fn of_two_times(light: Plane<'_>, fields: Fields, size: (usize, usize)) -> Vec<u8> {
+    let picture = Picture {
+        light,
+        colours: None,
+        halved: (true, true),
+        depth: 8,
+        matrix: 1,
+        full: true,
+        place: Place::Left,
+        fields,
+    };
+    let mut out = vec![0; size.0 * size.1 * PIXEL];
+    paint(&picture, size, &mut out, ONE).unwrap();
+    out.chunks(PIXEL).map(|own| own[0]).collect()
+}
+
+/// A block that went to the right between the two times is where it was first, and has no teeth: at its own size and at others.
+#[test]
+fn what_moved_is_where_it_was_first() {
+    const SIZE: (usize, usize) = (24, 17);
+    let block = |from: usize, shift: &dyn Fn(usize) -> usize| -> Vec<u16> {
+        let pixels = (0..SIZE.0 * SIZE.1).map(|own| (own % SIZE.0, own / SIZE.0));
+        let is_in = |(x, y)| (from + shift(y)..from + shift(y) + 9).contains(&x);
+        pixels.map(|own| if is_in(own) { 200 } else { 40 }).collect()
+    };
+    for (fields, later) in [(Fields::UpperFirst, 1), (Fields::LowerFirst, 0)] {
+        let (woven, first) = (block(3, &|y| if y % 2 == later { 5 } else { 0 }), block(3, &|_| 0));
+        for size in [SIZE, (24, 40), (30, 11), (12, 17)] {
+            let [woven, first] = [(&woven, fields), (&first, Fields::One)]
+                .map(|(own, fields)| of_two_times(plane(SIZE.0, SIZE.1, own), fields, size));
+            assert_eq!(woven, first, "{fields:?} at {size:?}");
+        }
+    }
+}
+
+/// Where nothing moved all rows are of use: lines of one row, edges and slopes stay as they are. A line on a slope may lose as much as the
+/// slope has from one row to the next: 4 here.
+#[test]
+fn what_stays_keeps_its_thin_lines() {
+    let mut samples: Vec<u16> = (0..16 * 24).map(|own| 40 + own / 16 * 4 + own % 16).collect();
+    // Lines in rows of either kind, and an edge.
+    for y in [6, 11] {
+        samples[y * 16..(y + 1) * 16].fill(250);
+    }
+    samples[17 * 16..].fill(9);
+    let light = plane(16, 24, &samples);
+    let bytes: Vec<u8> = samples.iter().map(|own| u8::try_from(*own).unwrap()).collect();
+    for fields in [Fields::One, Fields::UpperFirst, Fields::LowerFirst] {
+        let own = of_two_times(light, fields, (16, 24));
+        let most = own.iter().zip(&bytes).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(most <= if fields == Fields::One { 0 } else { 4 }, "{fields:?}: {most}");
+    }
+}
+
+proptest! {
+    /// Rows of the first time are never touched, and the others stay within what is beside and what they were.
+    #[test]
+    fn only_later_rows_are_changed(
+        (width, height) in (1..9_usize, 1..12_usize), seed in any::<u64>(), upper in any::<bool>(),
+    ) {
+        let one = |own: usize| (seed.rotate_left(u32::try_from(own % 61).unwrap()) ^ u64::try_from(own * own).unwrap()) % 256;
+        let samples: Vec<u16> = (0..width * height).map(|own| u16::try_from(one(own)).unwrap()).collect();
+        let narrow: Vec<u8> = samples.iter().map(|own| u8::try_from(*own).unwrap()).collect();
+        let (fields, later) = if upper { (Fields::UpperFirst, 1) } else { (Fields::LowerFirst, 0) };
+        let out = of_two_times(plane(width, height, &samples), fields, (width, height));
+        let light = Plane { width, height, samples: Samples::Narrow(&narrow) };
+        prop_assert_eq!(&out, &of_two_times(light, fields, (width, height)));
+        for (at, own) in out.iter().enumerate() {
+            let y = at / width;
+            if y % 2 != later {
+                prop_assert_eq!(*own, narrow[at]);
+                continue;
+            }
+            let near = [y.checked_sub(1), Some(y), Some(y + 1).filter(|own| *own < height)];
+            let near = near.into_iter().flatten().map(|y| narrow[y * width + at % width]);
+            prop_assert!((near.clone().min()..=near.max()).contains(&Some(*own)));
+        }
     }
 }
