@@ -229,9 +229,10 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "paranoid-av1"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=2fd378051ed6edad3ca329284e5bcefd16c19d13#2fd378051ed6edad3ca329284e5bcefd16c19d13"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=71c04ca13b908cee67d5718cb9f227efc2565e03#71c04ca13b908cee67d5718cb9f227efc2565e03"
 dependencies = [
- "paranoid-pixels 0.1.0 (git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=2fd378051ed6edad3ca329284e5bcefd16c19d13)",
+ "paranoid-pixels 0.1.0 (git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=71c04ca13b908cee67d5718cb9f227efc2565e03)",
+ "paranoid-reel",
 ]
 
 [[package]]
@@ -245,7 +246,7 @@ dependencies = [
 [[package]]
 name = "paranoid-film"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=2fd378051ed6edad3ca329284e5bcefd16c19d13#2fd378051ed6edad3ca329284e5bcefd16c19d13"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=71c04ca13b908cee67d5718cb9f227efc2565e03#71c04ca13b908cee67d5718cb9f227efc2565e03"
 
 [[package]]
 name = "paranoid-font"
@@ -290,7 +291,7 @@ source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=25079f94a9bb3
 [[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=2fd378051ed6edad3ca329284e5bcefd16c19d13#2fd378051ed6edad3ca329284e5bcefd16c19d13"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=71c04ca13b908cee67d5718cb9f227efc2565e03#71c04ca13b908cee67d5718cb9f227efc2565e03"
 
 [[package]]
 name = "paranoid-png"
@@ -300,6 +301,11 @@ dependencies = [
  "paranoid-inflate",
  "paranoid-pixels 0.1.0 (git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=25079f94a9bb3c70c3bc21ff2695e0fcd61931b6)",
 ]
+
+[[package]]
+name = "paranoid-reel"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=71c04ca13b908cee67d5718cb9f227efc2565e03#71c04ca13b908cee67d5718cb9f227efc2565e03"
 
 [[package]]
 name = "paranoid-svg"

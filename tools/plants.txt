@@ -92,3 +92,5 @@ first_digit_lost|tests|a_time_can_be_typed
 glimpse_of_any_size|tests|what_is_out_of_bounds_is_refused
 film_ends_over_a_glimpse|tests|a_film_does_not_end_over_a_glimpse
 still_colours_swapped|tests|the_shuttle_has_stills_of_the_film
+work_ahead_starved|tests|a_drag_is_smooth
+near_frames_go_first|tests|a_drag_is_smooth

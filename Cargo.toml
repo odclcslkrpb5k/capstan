@@ -22,8 +22,8 @@ capstan-time = { path = "crates/time" }
 # Numbers of system calls and their flags, for the filter. Nothing of it is called.
 libc = "=0.2.192"
 # Containers and codecs, all from one commit.
-paranoid-av1 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "2fd378051ed6edad3ca329284e5bcefd16c19d13", features = ["threads"] }
-paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "2fd378051ed6edad3ca329284e5bcefd16c19d13" }
+paranoid-av1 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "71c04ca13b908cee67d5718cb9f227efc2565e03", features = ["threads"] }
+paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "71c04ca13b908cee67d5718cb9f227efc2565e03" }
 # Windows.
 paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "fde25dd3b440d68ff3b2aa8bf1bb4d98e3fc5b54" }
 # System calls as safe functions.

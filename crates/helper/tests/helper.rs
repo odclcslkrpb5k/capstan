@@ -307,7 +307,12 @@ fn what_is_no_film_is_said_to_be_none() {
     let greys = bytes(GREYS);
     let mut other = greys.clone();
     other[8..12].copy_from_slice(b"VP90");
+    // Packets of a transport stream, with nothing in them.
+    let mut packet = [0xFF; 188];
+    packet[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
+    let packets = packet.repeat(5000);
     for (name, own, reason) in [
+        ("packets", &packets[..], Reason::Unsupported),
         ("empty", &[][..], Reason::NoFilm),
         ("text", &[b'a'; 5000][..], Reason::NoFilm),
         ("header", &greys[..32], Reason::NoFilm),

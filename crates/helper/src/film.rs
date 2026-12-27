@@ -16,27 +16,31 @@ use paranoid_film::{Kind, Reader, Sample, Shown, Track};
 
 use crate::wishes::{Aim, Still};
 
-/// Pixels of the decoded frames that are held of the stretch in use: 24 of 4K, or 96 of 1080p. Each takes
-/// some 3 bytes.
-const PIXELS: u64 = 200_000_000;
+/// How many pixels of decoded frames are held. Each takes some 3 bytes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Room {
+    /// Of all stretches together. The one in use has what the others leave.
+    pub(crate) all: u64,
+    /// What one other may have.
+    pub(crate) next: u64,
+    /// What the others may have on top of that, together.
+    pub(crate) others: u64,
+}
 
-/// The same of all other stretches together, on top of that: 6 frames of 4K, or 24 of 1080p.
-const OTHERS: u64 = 50_000_000;
-
-/// What the stretch may have of [`PIXELS`] that was used last before the one in use, or that a drag comes to
-/// next: 9 frames of 4K, or 36 of 1080p. The one in use has the rest.
-const NEXT: u64 = 75_000_000;
+/// At 1080p: 120 frames, 36 and 24. At 4K: 30, 9 and 6. It is some 750 MB, and for a
+/// moment a third more while a neighbour is decoded ahead.
+const ROOM: Room = Room { all: 250_000_000, next: 75_000_000, others: 50_000_000 };
 
 /// How many frames the one in use needs at least: the 8 that AV1 lets one be made of, and that one. Where
-/// they are so large that the rest is less, there is no [`NEXT`].
+/// they are so large that the rest is less, there is no [`Room::next`].
 const LEAST: u64 = 9;
 
 /// The most pictures that are decoded before they are wanted: about a second of a slow drag. No more than
-/// half of [`PIXELS`], or they would drive each other out.
+/// half of [`Room::all`], or they would drive each other out.
 const AHEAD: u64 = 32;
 
 /// The most stretches of which the first picture is decoded ahead, for a drag that goes from stretch to
-/// stretch. No more than half of [`OTHERS`], for the same reason.
+/// stretch. No more than half of [`Room::others`], for the same reason.
 const FIRSTS: u64 = 8;
 
 /// How many pictures beside the wanted one come before those that are spread over the way: some 50 ms of a
@@ -54,9 +58,10 @@ const AT_A_TIME: usize = 4;
 /// frames are small, and each costs a little to look through.
 const STRETCHES: usize = 64;
 
-/// How many samples before and after the wanted one are looked through for a held frame: some seconds of
-/// film. Each look takes a little work for every frame before it.
-const LOOK: usize = 128;
+/// How many samples before and after the wanted one are looked through for a held frame: twice the 250 that
+/// encoders commonly put between key pictures. A drag that begins farther from one than this reaches would
+/// stop the work ahead with every wish. Each look takes a little work for every frame before it.
+const LOOK: usize = 512;
 
 /// The most work for one picture, in about a nanosecond each: ten minutes on one thread. A wish that
 /// replaces this one ends it sooner.
@@ -93,6 +98,24 @@ impl Look {
     }
 }
 
+/// By which it is decided what frames to keep: those that the pointer is nearest to. Whether a drag has passed
+/// them makes no difference that could be measured, as most turn round.
+struct Worth<'a> {
+    film: &'a paranoid_film::Film,
+    track: usize,
+    at: i64,
+}
+
+impl Worth<'_> {
+    /// Of a sample, counted from the first one of its stretch.
+    fn of(&self, first: usize, own: usize) -> u64 {
+        let Some(sample) = self.film.sample(self.track, first.saturating_add(own)) else {
+            return 0;
+        };
+        u64::MAX.saturating_sub(sample.shown.abs_diff(self.at))
+    }
+}
+
 /// Samples in a row, the first of which needs nothing before it.
 struct Stretch {
     first: usize,
@@ -123,6 +146,7 @@ impl Stretch {
         &mut self,
         own: usize,
         stop: &AtomicBool,
+        worth: impl Fn(usize) -> u64,
         each: impl Fn(),
     ) -> Result<Option<Picture>, Error> {
         let Self { run, data, .. } = self;
@@ -131,7 +155,7 @@ impl Stretch {
             each();
             data.get(own).map_or(&[][..], Vec::as_slice)
         };
-        run.picture(own, give, stop)
+        run.picture_by(own, give, stop, worth)
     }
 }
 
@@ -151,6 +175,9 @@ pub(crate) struct Film<'a> {
     threads: NonZeroUsize,
     /// The one used last is at the back.
     stretches: VecDeque<Stretch>,
+    pub(crate) room: Room,
+    /// The time that was wanted last, by which it is decided what to keep.
+    at: Offset,
 }
 
 impl<'a> Film<'a> {
@@ -163,6 +190,10 @@ impl<'a> Film<'a> {
             let end = wanted.end.max(wanted.start.saturating_add(AT_ONCE)).min(length);
             read(file, wanted.start, end.saturating_sub(wanted.start), &mut bytes)?;
             problem = reader.give(&bytes).err();
+            // Its index is made by reading all of it, and nothing in it can be decoded yet.
+            if reader.film().is_packed() {
+                return Err(Reason::Unsupported);
+            }
         }
         let index = reader.film();
         let (track, own) = match chosen(index.tracks()) {
@@ -183,7 +214,21 @@ impl<'a> Film<'a> {
         let look = Look { turn, matrix };
         let (second, shown) = (own.second, (own.starts, own.ends));
         let stretches = VecDeque::new();
-        Ok(Self { file, reader, track, second, shown, size, look, length, threads, stretches })
+        let (room, at) = (ROOM, Offset::default());
+        Ok(Self {
+            file,
+            reader,
+            track,
+            second,
+            shown,
+            size,
+            look,
+            length,
+            threads,
+            stretches,
+            room,
+            at,
+        })
     }
 
     pub(crate) fn size(&self) -> Size {
@@ -256,6 +301,7 @@ impl<'a> Film<'a> {
         stop: &AtomicBool,
         busy: &dyn Fn(u32),
     ) -> Result<Option<Found>, Reason> {
+        self.at = wish.at;
         let wanted = self.shown_at(self.units(wish.at));
         let mut stretch = match self.stretch(wanted, stop) {
             Ok(stretch) => stretch,
@@ -284,11 +330,17 @@ impl<'a> Film<'a> {
         self.make_room(&mut stretch);
         let left = stretch.left(number).unwrap_or(0);
         let count = Cell::new(u32::try_from(left).unwrap_or(u32::MAX));
-        let made = stretch.picture(number.saturating_sub(stretch.first), stop, || {
-            // It asks once for each frame, so this is progress, and not only a sign of life.
-            busy(count.get());
-            count.set(count.get().saturating_sub(1));
-        });
+        let (worth, first) = (self.worth(), stretch.first);
+        let made = stretch.picture(
+            number.saturating_sub(first),
+            stop,
+            |own| worth.of(first, own),
+            || {
+                // It asks once for each frame, so this is progress, and not only a sign of life.
+                busy(count.get());
+                count.set(count.get().saturating_sub(1));
+            },
+        );
         self.keep(stretch);
         match made {
             Ok(Some(picture)) => Ok(Some(Found::Picture { picture, from, until })),
@@ -356,6 +408,7 @@ impl<'a> Film<'a> {
     /// Decodes some of what is likely wanted next, while nobody waits. `between` is called before each
     /// frame, with whether it has been enough for once. False where there is nothing more to do.
     pub(crate) fn ahead(&mut self, aim: Aim, stop: &AtomicBool, between: &dyn Fn(bool)) -> bool {
+        self.at = aim.at;
         let Some(in_use) = self.stretches.back().map(|own| own.first) else { return false };
         for among in self.likely(aim) {
             // What is wrong with one picture may not matter to the next.
@@ -386,21 +439,27 @@ impl<'a> Film<'a> {
         let all = all.filter_map(|own| Some((stretch.run.needs(own).ok().flatten()?, own)));
         let least = all.min_by_key(|(needs, _)| (needs.frames, needs.pixels));
         let (needs, own) = least.unwrap_or_default();
-        let held = stretch.run.held();
         let is_in_use = stretch.first == in_use;
-        if needs.frames == 0 || (!is_in_use && held.saturating_add(needs.pixels) > self.next_room())
-        {
+        if needs.frames == 0 || (!is_in_use && needs.pixels > self.next_room()) {
             self.keep(stretch);
             return Ok(false);
         }
         if is_in_use {
             self.make_room(&mut stretch);
+        } else {
+            stretch.run.set_max_pixels(self.next_room());
         }
         let count = Cell::new(0_usize);
-        let made = stretch.picture(own, stop, || {
-            between(count.get() >= AT_A_TIME);
-            count.set(count.get().saturating_add(1));
-        });
+        let (worth, first) = (self.worth(), stretch.first);
+        let made = stretch.picture(
+            own,
+            stop,
+            |own| worth.of(first, own),
+            || {
+                between(count.get() >= AT_A_TIME);
+                count.set(count.get().saturating_add(1));
+            },
+        );
         self.keep(stretch);
         match made {
             Ok(_) | Err(Error::Stopped) => Ok(true),
@@ -413,17 +472,17 @@ impl<'a> Film<'a> {
     /// and the one after, one here and there in all of both, and then all the drag comes to in them.
     fn likely(&self, aim: Aim) -> Vec<RangeInclusive<usize>> {
         let pixels = self.pixels();
-        let all = self.on_the_way(aim, (PIXELS / 2).div_euclid(pixels).clamp(1, AHEAD));
+        let all = self.on_the_way(aim, (self.room.all / 2).div_euclid(pixels).clamp(1, AHEAD));
         let homes: Vec<_> = all.iter().filter_map(|own| self.home(*own).ok()).collect();
         let mut firsts = homes.clone();
         firsts.dedup();
-        let most = (OTHERS / 2).div_euclid(pixels).min(FIRSTS);
+        let most = (self.room.others / 2).div_euclid(pixels).min(FIRSTS);
         let is_near = |home: usize| firsts.iter().take(2).any(|own| *own == home);
         let near = all.iter().zip(&homes).filter(|(_, home)| is_near(**home)).map(|(own, _)| *own);
         let others = firsts.iter().skip(1).copied().zip(0..most).map(|(own, _)| own);
         let one = |own: usize| own..=own;
         let first = near.clone().take(1).chain(others).chain(near.clone().skip(1).take(SOON));
-        let spread = self.spread(aim, (PIXELS / 4).div_euclid(pixels).min(AHEAD), is_near);
+        let spread = self.spread(aim, (self.room.all / 4).div_euclid(pixels).min(AHEAD), is_near);
         first.map(one).chain(spread).chain(near.skip(1).map(one)).collect()
     }
 
@@ -545,17 +604,25 @@ impl<'a> Film<'a> {
     /// those used longer ago, none gets more than half of what they have together, so that a long one
     /// leaves room for the first frames of others.
     fn make_room(&mut self, in_use: &mut Stretch) {
-        let next = self.next_room();
-        let mut all = self.stretches.iter_mut().rev();
-        if let Some(own) = all.next() {
-            own.run.let_go(next);
-            in_use.run.let_go(PIXELS.saturating_sub(own.run.held()));
+        let (next, others) = (self.next_room(), self.room.others);
+        // Not by a method: that would hold on to the stretches too.
+        let (film, at) = (self.reader.film(), self.units(self.at));
+        let worth = Worth { film, track: self.track, at };
+        let mut rest = next.saturating_add(others);
+        let mut held = 0_u64;
+        // The one used last first.
+        for own in self.stretches.iter_mut().rev() {
+            own.run.let_go_by(rest.min(next.max(others / 2)), |number| worth.of(own.first, number));
+            rest = rest.saturating_sub(own.run.held());
+            held = held.saturating_add(own.run.held());
         }
-        let mut room = OTHERS;
-        for own in all {
-            own.run.let_go(room.min(OTHERS / 2));
-            room = room.saturating_sub(own.run.held());
-        }
+        let most = self.room.all.saturating_sub(held);
+        in_use.run.set_max_pixels(most);
+        in_use.run.let_go_by(most, |number| worth.of(in_use.first, number));
+    }
+
+    fn worth(&self) -> Worth<'_> {
+        Worth { film: self.reader.film(), track: self.track, at: self.units(self.at) }
     }
 
     /// Pixels of a picture.
@@ -565,8 +632,8 @@ impl<'a> Film<'a> {
 
     /// What the stretch may have that was used last before the one in use.
     fn next_room(&self) -> u64 {
-        let rest = PIXELS.saturating_sub(NEXT);
-        if self.pixels().saturating_mul(LEAST) > rest { 0 } else { NEXT }
+        let rest = self.room.all.saturating_sub(self.room.next).saturating_sub(self.room.others);
+        if self.pixels().saturating_mul(LEAST) > rest { 0 } else { self.room.next }
     }
 
     fn new_stretch(&self, first: usize) -> Stretch {
@@ -575,7 +642,7 @@ impl<'a> Film<'a> {
 
     fn new_run() -> Run {
         let side = capstan_talk::LONGEST_SIDE;
-        Run::new(paranoid_av1::Limits { max_side: side, max_pixels: PIXELS, max_work: WORK })
+        Run::new(paranoid_av1::Limits { max_side: side, max_pixels: ROOM.all, max_work: WORK })
     }
 
     /// The last sample up to one where decoding can begin. One below `least` is not looked for: then

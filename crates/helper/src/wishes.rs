@@ -29,14 +29,14 @@ pub(crate) struct Aim {
 /// The aim, and since when it is measured from where: a refresh or longer, as wishes may come so often
 /// that one is hardly away from the next.
 #[derive(Debug, Clone, Copy)]
-struct Track {
-    aim: Aim,
+pub(crate) struct Track {
+    pub(crate) aim: Aim,
     since: Instant,
     from: Offset,
 }
 
 impl Track {
-    fn followed(before: Option<Self>, at: Offset, now: Instant) -> Self {
+    pub(crate) fn followed(before: Option<Self>, at: Offset, now: Instant) -> Self {
         let Some(own) = before else {
             return Self { aim: Aim { at, step: 0, is_back: false }, since: now, from: at };
         };
@@ -67,7 +67,7 @@ pub(crate) struct Still {
 
 /// What a wish means to the work that is done ahead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Means {
+pub(crate) enum Means {
     /// Nothing: its answer is the picture that is shown.
     Same,
     /// The frame that is being decoded is likely of use to it, and is finished first.
@@ -77,7 +77,7 @@ enum Means {
 }
 
 impl Still {
-    fn means(&self, wish: &Wish) -> Means {
+    pub(crate) fn means(&self, wish: &Wish) -> Means {
         let (from, until) = self.shown;
         let is_quick = || self.quick.iter().any(|own| (own.0..own.1).contains(&wish.at));
         if wish.shown == Some(from) && (from..until).contains(&wish.at) {

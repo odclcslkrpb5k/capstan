@@ -244,8 +244,37 @@ to 158; at 1080p nothing changed. The distance there is that between keyframes.
 - Going back, the one before the pointer that is decoded may be seconds away. The picture on the screen stays
   while it is nearer. This took the worst from 3.8 s to 1.0 at 720p and from 3.8 to 1.8 at 1080p.
 
-**Still open:** those worst moments. The decoder lets go of what was used longest ago, and in a drag
-back that is what comes next.
+Those worst moments are the subject of the next section.
+
+## A drag, by a clock that is only counted (2026-12-26)
+
+**Question:** where do the worst moments of a drag come from?
+
+**Answer: from two faults of ours, and at 1080p from the speed of decoding.** A replay
+(`drag::measure` in the helper) takes the real film, choices and frames, but counts 9 ms for a
+frame and 4 for painting at 720p, 17 and 8 at 1080p. It gives the same numbers each time, and its worst
+distance for the fast drag at 720p (965 ms) was what the real clock had said (943 to 1007).
+
+- **Starved at the beginning.** A wish more than 64 pictures past the one on the screen ended the work
+  ahead, each time. A slow drag that began 84 pictures past a key picture showed nothing new for 999 ms;
+  now for 115.
+- **Too little room for the stretch just passed.** Decoding ahead made another one the last used, and it kept
+  27 frames at 720p. Now all stretches share one budget.
+- **What is nearest to the pointer stays,** instead of what was used last. In a slow drag over a
+  key picture the worst distance is 50 ms instead of 133. In the drags of the long films it made no
+  difference to speak of.
+
+By the real clock, ten seconds of the long films there and back, before and after in turn, two runs each of 8 s,
+load 3. Milliseconds:
+
+| | A new picture, p95 | Away from the pointer, median | p95 | Most |
+|---|---|---|---|---|
+| 720p before | 21, 21 | 43, 44 | 253, 259 | 941, 941 |
+| 720p after | 14, 16 | 36, 42 | 217, 229 | 308, 330 |
+| 1080p before | 44, 46 | 140, 127 | 671, 669 | 1294, 672 |
+| 1080p after | 33, 37 | 126, 127 | 670, 668 | 1105, 891 |
+
+At 1080p that drag comes past 60 pictures a second, which is about all that can be decoded.
 
 ## Startup, at rest (2026-12-26)
 

@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 24, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
+Status: draft 25, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
 play yet. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -140,10 +140,10 @@ capstan (player)                               capstan-helper (one per open file
 - **What a frame would cost is asked before it is chosen,** from headers alone: how many frames and
   pixels are still to be decoded.
 - **The film's data is read by stretches,** each from a place where decoding can begin. Up to 65 are
-  held under one budget: the one in use has 200 million pixels of frames, all others together 50
-  million more (24 frames of 1080p, some 150 MB), and all samples 512 MiB. What was used longest ago
-  goes first. So a drag back over the same places finds them decoded.
-  The stretch used last, or the one that a drag comes to next, has up to 75 million of the first 200.
+  held under one budget of 250 million pixels of frames (120 frames of 1080p, some 750 MB), and all
+  samples under 512 MiB. The others have up to 125 million together and 75 each, those used last first;
+  the one in use has all the rest. Within each, what is farthest from the pointer goes first. So a drag
+  back over the same places finds them decoded.
 - **Measured** ([trials](trials.md)): a picture near by takes 33 ms at 720p and 67 ms at 1080p,
   the exact one 0.8 and 2.4 s in films whose keyframes are far apart. So while dragging, and at an
   offset, something near has to come first.
@@ -296,9 +296,11 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   startup benchmark, with Cartouche's probe, which can time any program that shows a still picture.
   The helper can be killed at any moment: stand-ins that abort, hang, answer nonsense and die in the
   middle of a frame are among its first tests.
-- **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test: a
-  recorded drag is replayed, and what reached the screen is judged. Done 2026-12-26: dragging,
-  stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip.
+- **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test
+  (`a_drag_is_smooth`): a drag is replayed through the helper's own choosing, decoding and keeping of
+  frames, by a clock that is only counted, and what a user would see of it is judged. So it says the
+  same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
+  stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC; HEVC; Matroska and WebM with

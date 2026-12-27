@@ -2,6 +2,8 @@
 //! player, with a socket to it as standard input. It locks itself in before it reads a byte, and then
 //! answers wishes for pictures until the player goes away: `docs/plan.md`, section 3.
 
+#[cfg(test)]
+mod drag;
 mod film;
 mod wishes;
 
@@ -27,7 +29,7 @@ use paranoid_av1::Picture;
 use film::{Film, Found, Look};
 use wishes::Wishes;
 
-/// Address space: for the frames of [`film::PIXELS`], what is made of them, and each thread's stack.
+/// Address space: for the frames of [`film::Room`], what is made of them, and each thread's stack.
 const MEMORY: u64 = 4 << 30;
 
 /// How often in a row the helper works ahead for one wish, some frames each time. All there is to do takes

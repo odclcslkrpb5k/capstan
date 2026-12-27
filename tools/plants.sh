@@ -88,7 +88,7 @@ plant_exact_never_comes() { sed -i 's/self.is_done = which == Which::Exact || se
 plant_step_flickers() { sed -i 's/self.go(if is_forward { shown.until } else { before }, Way::Step);/self.go(if is_forward { shown.until } else { before }, Way::Jump);/' "$seek"; }
 plant_past_the_end() { sed -i 's/own.nanos().saturating_sub(1));/own.nanos().saturating_add(1));/' "$seek"; }
 plant_keys_swapped() { sed -i "s/Key::Char(',') => Message::Step(false),/Key::Char(',') => Message::Step(true),/; s/Key::Char('[.]') => Message::Step(true),/Key::Char('.') => Message::Step(false),/" "$player"; }
-plant_others_forgotten() { sed -i 's/own.run.let_go(room.min(OTHERS \/ 2));/own.run.let_go(room.min(1));/' "$film"; }
+plant_others_forgotten() { sed -i 's/own.run.let_go_by(rest.min(next.max(others \/ 2)),/own.run.let_go_by(rest.min(next.min(1)),/' "$film"; }
 plant_near_is_later() { sed -i 's/let Some(latest) = self.sample(wanted).map(|own| own.shown) else/let Some(latest) = self.sample(wanted).map(|_own| i64::MAX) else/' "$film"; }
 plant_against_the_drag() { sed -i 's/if self.is_back { from > own.from } else { from < own.from };/if self.is_back { from < own.from } else { from > own.from };/' "$seek"; }
 plant_late_answer_taken() { sed -i 's/self.asked.take_if(|own| own.number == number)/self.asked.take_if(|own| own.number >= number)/' "$seek"; }
@@ -107,3 +107,5 @@ plant_first_digit_lost() { sed -i "s/^        text.extend(digit);/        text.e
 plant_glimpse_of_any_size() { sed -i 's/<= LONGEST_GLIMPSE).then_some/<= LONGEST_SIDE).then_some/' "$talk"; }
 plant_film_ends_over_a_glimpse() { sed -i 's/self.no_glimpses |= !unsent;/self.no_glimpses |= unsent;/' "$helper"; }
 plant_still_colours_swapped() { sed -i 's/\[own\[2\], own\[1\], own\[0\], u8::MAX\]/[own[0], own[1], own[2], u8::MAX]/' "$player"; }
+plant_work_ahead_starved() { sed -i 's/^const LOOK: usize = 512;/const LOOK: usize = 128;/' "$film"; }
+plant_near_frames_go_first() { sed -i 's/u64::MAX.saturating_sub(sample.shown.abs_diff(self.at))/sample.shown.abs_diff(self.at)/' "$film"; }
