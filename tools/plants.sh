@@ -127,7 +127,7 @@ plant_settings_not_looked_at() { sed -i 's/^        own.new_run()?;$/        dro
 plant_bytes_averaged_otherwise() { sed -i 's/Samples::Narrow(own) => averages(own, (width, height), block),/Samples::Narrow(own) => averages(own, (width, height), (block.1, block.0)),/' "$paint_scale"; }
 plant_option_always_on() { sed -i 's/^h264 = \["dep:paranoid-h264", .*$/default = ["h264"]\n&/' crates/helper/Cargo.toml; }
 plant_sound_goes_on_from_elsewhere() { sed -i 's/^        if self.at != Some(from) {$/        if self.at.is_none() {/' "$sound"; }
-plant_sound_without_what_leads_to_it() { sed -i 's/^        self.next = own.saturating_sub(.*;$/        self.next = own.max(self.voice.lead());/' "$sound"; }
+plant_sound_without_what_leads_to_it() { sed -i 's/^        self.next = own.saturating_sub(.*;$/        self.next = own.max(lead.packets);/' "$sound"; }
 plant_sound_time_multiplied() { sed -i 's/^    scaled(place, (second.0, 1), (second.1, rate.get()))$/    scaled(place, second, (1, rate.get()))/' "$sound"; }
 plant_sound_too_loud_by_its_channels() { sed -i 's/^        let most = left.max(right).max(1.0);$/        let most = left.max(right).min(1.0);/' "$sound"; }
 plant_sound_not_made_harmless() { sed -i 's/ own.clamp(-1.0, 1.0) / own /' "$listener"; }
@@ -157,3 +157,5 @@ plant_mute_forgotten() { sed -i 's/^        self.is_muted = !self.is_muted;$/   
 plant_volume_not_heard() { sed -i 's/^            voice.set_share(self.volume.share());$/            voice.set_share(self.volume.share().max(1.0));/' "$player"; }
 plant_volume_jumps() { sed -i 's/^const RAMP: f32 = 480.0;$/const RAMP: f32 = 1.0;/' "$store"; }
 plant_silence_unexplained() { sed -i 's/^            Hearing::None(why) => Some(format!("Sound: {}", words::why(why))),$/            Hearing::None(why) => Some(words::why(why).repeat(0)),/' "$loud"; }
+plant_opus_begins_too_late() { sed -i 's/^const LEAD_OF_OPUS: u32 = 24_000;$/const LEAD_OF_OPUS: u32 = 3_840;/' "$codecs_of_sound"; }
+plant_mp3_begins_too_late() { sed -i 's/^            Self::Mpeg(_) => paranoid_mpa::Decoder::LEAD_THREE,$/            Self::Mpeg(_) => 0,/' "$codecs_of_sound"; }

@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 32, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 33, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264 and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -343,11 +343,11 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
   stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing, with the
-  space bar or a button; AC-3 and AAC sound in MP4; volume by keys, and muting; saying why there is no sound. Still
+  space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; volume by keys, and muting; saying why there is no sound. Still
   to come: volume by the mouse in steps, which wants a widget. Still to decide: whether a film plays as soon as it is opened.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC (in MP4 done 2026-12-27); HEVC; Matroska and WebM with
-  VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus come after AAC. So M3 is built with
+  VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus (in MP4 done 2026-12-27) come after AAC. So M3 is built with
   uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen, choosing tracks, subtitles (wanted, not critical), installing,
   releases.

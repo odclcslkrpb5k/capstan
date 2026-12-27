@@ -5,7 +5,7 @@ capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 37
 capstan-helper::bin/capstan-helper 13
 capstan-helper::helper 19
-capstan-helper::sound 8
+capstan-helper::sound 10
 capstan-keeper 0
 capstan-keeper-proof::bin/capstan-keeper-proof 0
 capstan-keeper-proof::keeper 16

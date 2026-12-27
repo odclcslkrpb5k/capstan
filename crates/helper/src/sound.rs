@@ -24,9 +24,10 @@ pub(crate) type Both = [f32; 2];
 /// them, have some 36 KB. What a file has beyond that is no sound.
 const PACKET: u32 = 64 << 10;
 
-/// The most packets that are decoded for one block. The shortest have 256 samples, so 16 are enough for one, and
-/// some come before. A file whose times make no sense gets silence, and not a helper that never answers.
-const PACKETS: u32 = 64;
+/// The most packets that are decoded for one block. The shortest are of Opus and have 120 samples: with those that come
+/// before the first after a jump that makes 235. A file whose times make no sense gets silence, and not a helper that
+/// never answers.
+const PACKETS: u32 = 256;
 
 /// So many packets are decoded to learn how many samples a second there are. That an HE-AAC film has twice as many as
 /// its file says is told by the first frame that has high sounds: the first, or the one after.
@@ -169,13 +170,14 @@ impl<'a> Sound<'a> {
         self.voice.reset();
         self.ready.clear();
         self.end = None;
-        let time = time(from, self.second, self.rate);
+        let lead = self.voice.lead();
+        let time = time(from.saturating_sub(lead.samples.into()), self.second, self.rate);
         let own = match self.reader.film().at(self.track, time) {
             Shown::Sample(own) => own,
             Shown::Nothing | Shown::NotYet => 0,
         };
         // One more, as a time that was rounded may tell of the one after.
-        self.next = own.saturating_sub(self.voice.lead().saturating_add(1));
+        self.next = own.saturating_sub(lead.packets.saturating_add(1));
     }
 
     /// Decodes the next packet. False where there is none.

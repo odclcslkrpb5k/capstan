@@ -148,10 +148,38 @@ fn how_many_samples_a_second_is_told_by_the_sound() {
     }
 }
 
-/// Films name it as they name AAC. It is told apart, and not taken for noise.
+/// Films name MP2 and MP3 as they name AAC, and a number tells them apart.
 #[test]
-fn mp3_is_not_taken_for_aac() {
-    let film = Film::new("mp3", &bytes(include_str!("../films/mp3.mp4.hex")));
+fn mp2_mp3_and_opus_are_where_the_film_has_them() {
+    has_the_tone("mp2", MP2, [0.25, 0.125], 48_000);
+    has_the_tone("mp3", MP3, [0.25, 0.125], 48_000);
+    has_the_tone("opus", OPUS[0], [0.25, 0.125], 48_000);
+    has_the_tone("opus-six", OPUS[1], [0.25 * SHARE; 2], 48_000);
+}
+
+const MP2: &str = include_str!("../films/mp2.mp4.hex");
+const MP3: &str = include_str!("../films/mp3.mp4.hex");
+const OPUS: [&str; 2] =
+    [include_str!("../films/opus.mp4.hex"), include_str!("../films/opus-six.mp4.hex")];
+
+#[test]
+fn mp2_mp3_and_opus_are_the_same_from_wherever_they_begin() {
+    is_the_same_from_anywhere("mp2-from", MP2, 0.0);
+    is_the_same_from_anywhere("mp3-from", MP3, 0.0);
+    // What was before fades, and never quite ends.
+    is_the_same_from_anywhere("opus-from", OPUS[0], 1e-6);
+    is_the_same_from_anywhere("opus-from-six", OPUS[1], 1e-6);
+}
+
+/// What is under AAC's name and is neither that nor MPEG sound is not taken for one of them.
+#[test]
+fn sound_of_no_known_kind_is_not_taken_for_noise() {
+    let mut film = bytes(MP3);
+    // The number of the kind, after what else its box has: 0x6B is MPEG-1 sound.
+    let esds = film.windows(4).position(|own| own == b"esds").unwrap();
+    let at = esds + film[esds..].iter().position(|own| *own == 0x6B).unwrap();
+    film[at] = 0xE1;
+    let film = Film::new("kind", &film);
     assert_eq!(film.listen().rate(), Err(Why::Said(Reason::Unsupported)));
 }
 

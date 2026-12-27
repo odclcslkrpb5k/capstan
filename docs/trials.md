@@ -386,6 +386,18 @@ the beginning. The most that a sample was off:
 We take 12, which is half a second. Plain AAC and AC-3 are the same to the bit. **Not answered:** films by other
 encoders, which may repeat their settings less often.
 
+**Opus** (two films by `libopus` as in Debian 13, two channels and six; entered at 26 places) names 80 ms in its standard. The most
+that a sample was off, of a tone at 0.25 and 0.18:
+
+| Before | Two channels | Six |
+|---|---|---|
+| 80 ms | 0.019 | 0.026 |
+| 160 ms | 0.0013 | 0.012 |
+| 240 ms | 0.00008 | 0.0057 |
+| 500 ms | 0.00000003 | 0.000000007 |
+
+We take 500 ms. MP2 and MP3 are the same to the bit, with 12 frames before.
+
 ## Sound on a busy machine (2026-12-27)
 
 **Question:** what does it take for sound not to break off while other programs want the processor?

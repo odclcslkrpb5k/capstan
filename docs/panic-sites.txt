@@ -338,8 +338,8 @@ capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::sound::Sou
 capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::sound::Sound>::serve -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::write_all_at)
 capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::sound::Sound>::serve -> core::slice::index::slice_index_fail (through <std::os::unix::net::stream::UnixStream as alloc::io::read::Read>::read_exact)
 capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::sound::Sound>::serve -> core::slice::index::slice_index_fail (through <std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
+capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::voice::Voice>::decode -> alloc::raw_vec::handle_error
 capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::voice::Voice>::decode -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::voice::Voice>::decode -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::voice::Voice>::new -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
 capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::wishes::Wishes>::listen -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as alloc::io::read::Read>::read_exact)
 capstan-helper bin=capstan-helper features=aac,h264: <capstan_helper::wishes::Wishes>::listen -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)

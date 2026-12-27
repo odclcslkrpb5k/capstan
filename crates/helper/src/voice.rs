@@ -1,6 +1,7 @@
 //! The decoders of sound behind one face: packets go in, and two channels come out.
 
 use capstan_talk::Reason;
+use paranoid_ac3::Place;
 use paranoid_film::Track;
 
 use crate::sound::{Both, Share};
@@ -12,8 +13,18 @@ pub(crate) struct Heard {
     pub(crate) all: Vec<Both>,
 }
 
+/// What has to be decoded before the first sound that is wanted, for that to be as it is in the whole film.
+pub(crate) struct Lead {
+    pub(crate) packets: usize,
+    /// And before those so many samples, where packets can be of any length.
+    pub(crate) samples: u32,
+}
+
 pub(crate) enum Voice {
     Ac3(Box<paranoid_ac3::Decoder>),
+    /// MP2 and MP3.
+    Mpeg(Box<paranoid_mpa::Decoder>),
+    Opus(Box<paranoid_opus::Decoder>),
     #[cfg(feature = "aac")]
     Aac(Box<paranoid_aac::Decoder>),
 }
@@ -23,7 +34,11 @@ impl Voice {
     pub(crate) fn new(track: &Track) -> Option<Self> {
         match &track.codec {
             b"ac-3" | b"ec-3" => Some(Self::Ac3(Box::new(paranoid_ac3::Decoder::new()))),
-            // Films name MP3 so too, which this decoder finds out.
+            b"mpga" => Some(Self::Mpeg(Box::new(paranoid_mpa::Decoder::new()))),
+            b"Opus" => {
+                let own = paranoid_opus::Decoder::new(track.setup(*b"dOps")?).ok()?;
+                Some(Self::Opus(Box::new(own)))
+            }
             #[cfg(feature = "aac")]
             b"mp4a" => {
                 let own = paranoid_aac::Decoder::new(track.setup(*b"esds")?).ok()?;
@@ -33,18 +48,23 @@ impl Voice {
         }
     }
 
-    /// How many frames before the first that is wanted have to be decoded.
-    pub(crate) fn lead(&self) -> usize {
-        match self {
+    pub(crate) fn lead(&self) -> Lead {
+        let packets = match self {
             Self::Ac3(_) => paranoid_ac3::Decoder::LEAD,
+            // Which of both it is, is told by its frames. MP2 would do with less.
+            Self::Mpeg(_) => paranoid_mpa::Decoder::LEAD_THREE,
+            Self::Opus(_) => return Lead { packets: 0, samples: LEAD_OF_OPUS },
             #[cfg(feature = "aac")]
             Self::Aac(_) => LEAD,
-        }
+        };
+        Lead { packets, samples: 0 }
     }
 
     pub(crate) fn reset(&mut self) {
         match self {
             Self::Ac3(own) => own.reset(),
+            Self::Mpeg(own) => own.reset(),
+            Self::Opus(own) => own.reset(),
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
         }
@@ -64,6 +84,24 @@ impl Voice {
                     heard.push(Heard { rate: frame.rate, all });
                 }
             }
+            Self::Mpeg(own) => {
+                own.push(bytes).map_err(|_error| Reason::TooMuch)?;
+                own.finish();
+                while let Some(frame) = own.frame() {
+                    let places: &[_] = match frame.channels {
+                        1 => &[Place::Center],
+                        _ => &[Place::Left, Place::Right],
+                    };
+                    let all = Share::new(places, SIDE, SIDE, false).mix_all(frame.samples)?;
+                    heard.push(Heard { rate: frame.rate, all });
+                }
+            }
+            Self::Opus(own) => {
+                let frame = own.frame(bytes);
+                let places: Vec<_> = frame.places.iter().map(|own| same_as_opus(*own)).collect();
+                let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
+                heard.push(Heard { rate: paranoid_opus::RATE, all });
+            }
             #[cfg(feature = "aac")]
             Self::Aac(own) => {
                 let frame = own.frame(bytes);
@@ -76,6 +114,11 @@ impl Voice {
     }
 }
 
+/// How many samples of Opus come before the first that is wanted: half a second. Its standard has 80 ms (RFC 7845, 4.6),
+/// after which the test's films are off by a tenth of their tone, and after this by nothing that counts.
+const LEAD_OF_OPUS: u32 = 24_000;
+const _: () = assert!(LEAD_OF_OPUS >= paranoid_opus::LEAD, "it needs so many at the least");
+
 /// How many frames of AAC come before the first that is wanted. The decoder itself needs one. But HE-AAC tells how its high
 /// sounds and its two sides are made only now and then, and until it does the sound can be off by almost a third. This
 /// is half a second of it, in which its encoders are to say it again. 4 were too few for the test's film, and 8 enough.
@@ -84,16 +127,36 @@ const LEAD: usize = 12;
 #[cfg(feature = "aac")]
 const _: () = assert!(LEAD >= paranoid_aac::Decoder::LEAD, "it needs so many at the least");
 
-/// How loud the centre and the sides are in two channels, as AAC does not say: the root of a half, which is
-/// what ITU-R BS.775 has for it.
-#[cfg(feature = "aac")]
+/// How loud the centre and the sides are in two channels, where the film does not say: the root of a half, which
+/// is what ITU-R BS.775 has for it.
 const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
-/// Both decoders have names of their own for where a speaker is.
+/// Each decoder has names of its own for where a speaker is.
+fn same_as_opus(own: paranoid_opus::Place) -> Place {
+    use paranoid_opus::Place as From;
+    match own {
+        From::Left => Place::Left,
+        From::Right => Place::Right,
+        From::Center => Place::Center,
+        From::Low => Place::Low,
+        From::BackLeft => Place::BackLeft,
+        From::BackRight => Place::BackRight,
+        From::BackCenter => Place::BackCenter,
+        From::SideLeft => Place::SideLeft,
+        From::SideRight => Place::SideRight,
+        From::Further(own) => further(own),
+    }
+}
+
+/// Nobody says where these are. They come in pairs mostly, and are to be heard.
+fn further(own: u8) -> Place {
+    if own.is_multiple_of(2) { Place::SideLeft } else { Place::SideRight }
+}
+
+/// See [`same_as_opus`].
 #[cfg(feature = "aac")]
-fn same(own: paranoid_aac::Place) -> paranoid_ac3::Place {
+fn same(own: paranoid_aac::Place) -> Place {
     use paranoid_aac::Place as From;
-    use paranoid_ac3::Place;
     match own {
         From::Left => Place::Left,
         From::Right => Place::Right,
@@ -108,8 +171,7 @@ fn same(own: paranoid_aac::Place) -> paranoid_ac3::Place {
         From::TopFrontLeft => Place::TopFrontLeft,
         From::TopFrontRight => Place::TopFrontRight,
         From::SecondLow => Place::SecondLow,
-        // Nobody says where these are. They come in pairs mostly, and are to be heard.
-        From::Further(own) if own.is_multiple_of(2) => Place::SideLeft,
-        From::SideRight | From::Further(_) => Place::SideRight,
+        From::SideRight => Place::SideRight,
+        From::Further(own) => further(own),
     }
 }
