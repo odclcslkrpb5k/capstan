@@ -7,12 +7,15 @@ use std::io::{self, Read as _, Write as _};
 use std::os::fd::AsFd as _;
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{env, process, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
-use capstan_talk::{Answer, Ask, Buffer, Glimpse, LENGTH, Reason, Size, Wish, take_over};
+use capstan_talk::{
+    Answer, Ask, BLOCK_BYTES, Buffer, Glimpse, LENGTH, Listen, Rate, Reason, SOUND, Size, Told,
+    Wish, take_over,
+};
 use capstan_time::Offset;
 
 type Done = Result<(), Box<dyn Error>>;
@@ -42,6 +45,9 @@ fn main() -> Done {
         _ => {}
     }
     let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    if env::args_os().nth(2).is_some_and(|own| own == SOUND) {
+        return sound(&case, &path, &mut talk, first);
+    }
     let buffers = take_over(&talk)?.map(File::from);
     let film = open_film(&path)?;
     if case != "not_locked_in" {
@@ -73,6 +79,47 @@ fn main() -> Done {
         match Ask::read(&message)? {
             Ask::Wish(wish) => answer(&case, &mut talk, &buffers, &wish)?,
             Ask::Glimpse(own) => glimpse(&case, &mut talk, &buffers, own)?,
+        }
+    }
+}
+
+/// The stand-in for the helper for sound.
+fn sound(case: &str, path: &Path, talk: &mut UnixStream, first: bool) -> Done {
+    let [shared] = take_over(talk)?.map(File::from);
+    let film = open_film(path)?;
+    if case != "not_locked_in" {
+        lock_in(
+            &Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &[shared.as_fd()] },
+            LIMITS,
+        )?;
+    }
+    let rate = if case == "another_film_later" && !first { 44_100 } else { 48_000 };
+    let its = Told::Sound(Rate::new(rate).ok_or("no rate")?);
+    let first = match case {
+        "no_film" => Told::Nothing(Reason::NoFilm),
+        "block_first" => Told::Block { number: 1 },
+        _ => its,
+    };
+    talk.write_all(&first.write())?;
+    loop {
+        let mut message = [0; LENGTH];
+        talk.read_exact(&mut message)?;
+        let Listen { number, from } = Listen::read(&message)?;
+        match case {
+            "aborts" | "another_film_later" => process::abort(),
+            "hangs" => thread::sleep(FOR_EVER),
+            "nonsense" => talk.write_all(&[0xff; LENGTH])?,
+            // The place that was asked for, as the first sample; and what is no sound.
+            _ => {
+                let from = f32::from(u16::try_from(from)?) / 65_536.0;
+                let all = [from, 7.0, -7.0, f32::NAN, f32::INFINITY, -0.5];
+                let mut block: Vec<_> = all.iter().flat_map(|own| own.to_le_bytes()).collect();
+                block.resize(if case == "short" { 8 } else { BLOCK_BYTES }, 0);
+                shared.write_all_at(&block, 0)?;
+                // Else all is as it should be, so that nothing but the number tells.
+                let more = u64::from(case == "another_number");
+                talk.write_all(&Told::Block { number: number.saturating_add(more) }.write())?;
+            }
         }
     }
 }

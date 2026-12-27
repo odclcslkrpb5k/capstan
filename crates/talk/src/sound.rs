@@ -1,0 +1,109 @@
+//! What the player and its second helper, the one for sound, say to each other: `docs/plan.md`, section 3.
+//!
+//! The player asks for a block of sound, always of the same length, and the helper puts it where both can
+//! see it. So no message about sound has a length or a place in it.
+
+use crate::{Malformed, Message, Reader, Reason, message};
+
+/// What the helper is told after the name of the film, to be the one for sound.
+pub const SOUND: &str = "sound";
+
+/// Channels of what is played: left and right. The helper makes two of however many there are.
+pub const CHANNELS: usize = 2;
+
+/// How many samples of each channel are in a block. At 48,000 a second that is 85 ms: few questions, and
+/// little is thrown away as the user goes elsewhere.
+pub const BLOCK: usize = 4096;
+
+/// The bytes of a block: numbers of 32 bits, the lowest byte first, one of each channel and then the next.
+pub const BLOCK_BYTES: usize = BLOCK * CHANNELS * 4;
+
+/// The fewest and the most samples a second that make sense: a telephone's, and those of the best studios.
+const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
+
+/// How many samples a second there are of each channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rate(u32);
+
+impl Rate {
+    /// None where it is out of bounds.
+    #[must_use]
+    pub fn new(rate: u32) -> Option<Self> {
+        RATES.contains(&rate).then_some(Self(rate))
+    }
+
+    /// Samples a second.
+    #[must_use]
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// Asks for a block of sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Listen {
+    /// Larger with each. The answer repeats it.
+    pub number: u64,
+    /// The first sample, counted from the beginning of the film.
+    pub from: u64,
+}
+
+impl Listen {
+    /// As it is sent.
+    #[must_use]
+    pub fn write(self) -> Message {
+        message(&[&[3], &self.number.to_le_bytes(), &self.from.to_le_bytes()])
+    }
+
+    /// # Errors
+    /// Where it is none, or not written as [`Self::write`] does.
+    pub fn read(message: &Message) -> Result<Self, Malformed> {
+        let mut rest = Reader(message);
+        if rest.byte()? != 3 {
+            return Err(Malformed);
+        }
+        let own = Self { number: rest.u64()?, from: rest.u64()? };
+        rest.end()?;
+        Ok(own)
+    }
+}
+
+/// What the helper for sound says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// First of all: that there is sound.
+    Sound(Rate),
+    /// Instead of that: that there is none to be had.
+    Nothing(Reason),
+    /// A block is where both can see it.
+    Block {
+        /// The number of the question.
+        number: u64,
+    },
+}
+
+impl Told {
+    /// As it is sent.
+    #[must_use]
+    pub fn write(self) -> Message {
+        match self {
+            Self::Sound(rate) => message(&[&[7], &rate.0.to_le_bytes()]),
+            Self::Nothing(reason) => message(&[&[8], &[reason.number()]]),
+            Self::Block { number } => message(&[&[9], &number.to_le_bytes()]),
+        }
+    }
+
+    /// # Errors
+    /// Where it is no such thing, or not written as [`Self::write`] does.
+    pub fn read(message: &Message) -> Result<Self, Malformed> {
+        let mut rest = Reader(message);
+        let own = match rest.byte()? {
+            7 => Self::Sound(Rate::new(rest.u32()?).ok_or(Malformed)?),
+            8 => Self::Nothing(rest.reason()?),
+            9 => Self::Block { number: rest.u64()? },
+            _ => return Err(Malformed),
+        };
+        rest.end()?;
+        Ok(own)
+    }
+}

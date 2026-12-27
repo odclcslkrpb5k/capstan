@@ -23,6 +23,7 @@ capstan-time = { path = "crates/time" }
 libc = "=0.2.192"
 # Containers and codecs, all from one commit.
 paranoid-av1 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "5c15c5fce26c724907ed03e0f6737cc081b5a13d", features = ["threads"] }
+paranoid-ac3 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "5c15c5fce26c724907ed03e0f6737cc081b5a13d" }
 paranoid-film = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "5c15c5fce26c724907ed03e0f6737cc081b5a13d" }
 paranoid-h264 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "5c15c5fce26c724907ed03e0f6737cc081b5a13d", features = ["threads"] }
 # Windows.
@@ -87,6 +88,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.paranoid-film]
+opt-level = 2
+
+[profile.dev.package.paranoid-ac3]
 opt-level = 2
 
 [profile.dev.package.paranoid-reel]

@@ -3,8 +3,8 @@
 #![expect(clippy::unwrap_used, reason = "in a test, a panic is the report")]
 
 use capstan_talk::{
-    Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_GLIMPSE, LONGEST_SIDE, Malformed,
-    Message, Reason, Size, Which, Wish,
+    Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_GLIMPSE, LONGEST_SIDE, Listen,
+    Malformed, Message, Rate, Reason, Size, Told, Which, Wish,
 };
 use capstan_time::Offset;
 use proptest::prelude::*;
@@ -37,14 +37,25 @@ fn glimpses() -> impl Strategy<Value = Glimpse> {
     })
 }
 
-fn answers() -> impl Strategy<Value = Answer> {
-    let reason = prop_oneof![
+fn reasons() -> impl Strategy<Value = Reason> {
+    prop_oneof![
         Just(Reason::Unreadable),
         Just(Reason::NoFilm),
         Just(Reason::Unsupported),
         Just(Reason::Damaged),
         Just(Reason::TooMuch),
-    ];
+    ]
+}
+
+fn told() -> impl Strategy<Value = Told> {
+    prop_oneof![
+        (8_000..=192_000_u32).prop_filter_map("in bounds", |own| Rate::new(own).map(Told::Sound)),
+        reasons().prop_map(Told::Nothing),
+        any::<u64>().prop_map(|number| Told::Block { number }),
+    ]
+}
+
+fn answers() -> impl Strategy<Value = Answer> {
     let span = (0..u64::MAX).prop_flat_map(|from| (Just(from), from.saturating_add(1)..=u64::MAX));
     prop_oneof![
         (sizes(), times()).prop_map(|(size, length)| Answer::Film { size, length }),
@@ -52,7 +63,7 @@ fn answers() -> impl Strategy<Value = Answer> {
             let (from, until) = (Offset::from_nanos(span.0), Offset::from_nanos(span.1));
             Answer::Shown { number, buffer, size, from, until }
         }),
-        (any::<u64>(), reason).prop_map(|(number, reason)| Answer::Failed { number, reason }),
+        (any::<u64>(), reasons()).prop_map(|(number, reason)| Answer::Failed { number, reason }),
         any::<(u64, u32)>().prop_map(|(number, left)| Answer::Busy { number, left }),
         any::<u64>().prop_map(|number| Answer::Same { number }),
         any::<(u64, bool)>().prop_map(|(number, is_there)| Answer::Glimpse { number, is_there }),
@@ -61,7 +72,7 @@ fn answers() -> impl Strategy<Value = Answer> {
 
 /// Mostly zeros and small numbers, so that a good part of them is nearly a message.
 fn bytes() -> impl Strategy<Value = Message> {
-    prop::array::uniform::<_, LENGTH>(prop_oneof![4 => Just(0), 2 => 0..5_u8, 1 => any::<u8>()])
+    prop::array::uniform::<_, LENGTH>(prop_oneof![4 => Just(0), 2 => 0..10_u8, 1 => any::<u8>()])
 }
 
 proptest! {
@@ -73,6 +84,19 @@ proptest! {
     #[test]
     fn a_glimpse_is_read_as_it_was_written(own in glimpses()) {
         prop_assert_eq!(Ask::read(&own.write()), Ok(Ask::Glimpse(own)));
+    }
+
+    #[test]
+    fn what_is_said_of_sound_is_read_as_it_was_written(
+        told in told(),
+        (number, from) in any::<(u64, u64)>(),
+    ) {
+        let listen = Listen { number, from };
+        prop_assert_eq!(Told::read(&told.write()), Ok(told));
+        prop_assert_eq!(Listen::read(&listen.write()), Ok(listen));
+        // Neither is taken for anything that is said of pictures.
+        prop_assert_eq!(Answer::read(&told.write()), Err(Malformed));
+        prop_assert_eq!(Ask::read(&listen.write()), Err(Malformed));
     }
 
     #[test]
@@ -89,6 +113,12 @@ proptest! {
         }
         if let Ok(answer) = Answer::read(&bytes) {
             prop_assert_eq!(answer.write(), bytes);
+        }
+        if let Ok(told) = Told::read(&bytes) {
+            prop_assert_eq!(told.write(), bytes);
+        }
+        if let Ok(own) = Listen::read(&bytes) {
+            prop_assert_eq!(own.write(), bytes);
         }
     }
 
@@ -128,6 +158,10 @@ fn a_picture_is_shown_for_some_time() {
 
 #[test]
 fn what_is_out_of_bounds_is_refused() {
+    assert_eq!([7_999, 192_001, u32::MAX].map(Rate::new), [None; 3]);
+    let mut own = Told::Sound(Rate::new(8_000).unwrap()).write();
+    own[1] -= 1;
+    assert_eq!(Told::read(&own), Err(Malformed));
     assert_eq!(Buffer::new(BUFFERS), None);
     for (width, height) in [(0, 1), (1, 0), (LONGEST_SIDE + 1, 1), (1, LONGEST_SIDE + 1)] {
         assert_eq!(Size::new(width, height), None);

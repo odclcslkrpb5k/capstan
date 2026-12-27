@@ -176,26 +176,13 @@ pub(crate) struct Film<'a> {
 impl<'a> Film<'a> {
     /// Reads the index.
     pub(crate) fn read(file: &'a File, length: u64, threads: NonZeroUsize) -> Result<Self, Reason> {
-        let mut reader = Reader::new(length, paranoid_film::Limits::default());
-        let mut bytes = Vec::new();
-        let mut problem = None;
-        while let Some(wanted) = reader.wants() {
-            let end = wanted.end.max(wanted.start.saturating_add(AT_ONCE)).min(length);
-            read(file, wanted.start, end.saturating_sub(wanted.start), &mut bytes)?;
-            problem = reader.give(&bytes).err();
-            // Its index is made by reading all of it, and nothing in it can be decoded yet.
-            if reader.film().is_packed() {
-                return Err(Reason::Unsupported);
-            }
-        }
+        let (reader, problem) = open(file, length)?;
         let index = reader.film();
         let (track, codec, own) = match chosen(index.tracks()) {
             Ok(own) => own,
             // Why there are no tracks says more than that there are none.
             Err(reason) => {
-                return Err(problem
-                    .filter(|_| index.tracks().is_empty())
-                    .map_or(reason, why_no_index));
+                return Err(problem.filter(|_| index.tracks().is_empty()).unwrap_or(reason));
             }
         };
         if index.count(track) == 0 {
@@ -753,8 +740,25 @@ fn seen(size: (u32, u32), pixel: (u32, u32), turn: Turn) -> Option<Size> {
     if turn.is_sideways() { Size::new(size.1, wide) } else { Size::new(wide, size.1) }
 }
 
+/// Reads the index of a film as far as it goes, and says why it goes no further, if it is not whole.
+pub(crate) fn open(file: &File, length: u64) -> Result<(Reader, Option<Reason>), Reason> {
+    let mut reader = Reader::new(length, paranoid_film::Limits::default());
+    let mut bytes = Vec::new();
+    let mut problem = None;
+    while let Some(wanted) = reader.wants() {
+        let end = wanted.end.max(wanted.start.saturating_add(AT_ONCE)).min(length);
+        read(file, wanted.start, end.saturating_sub(wanted.start), &mut bytes)?;
+        problem = reader.give(&bytes).err();
+        // Its index is made by reading all of it, and nothing in it can be decoded yet.
+        if reader.film().is_packed() {
+            return Err(Reason::Unsupported);
+        }
+    }
+    Ok((reader, problem.map(why_no_index)))
+}
+
 /// Reads so many bytes of a file, or as many as there are.
-fn read(file: &File, at: u64, length: u64, bytes: &mut Vec<u8>) -> Result<(), Reason> {
+pub(crate) fn read(file: &File, at: u64, length: u64, bytes: &mut Vec<u8>) -> Result<(), Reason> {
     let length = usize::try_from(length).ok().filter(|own| *own <= HELD).ok_or(Reason::TooMuch)?;
     bytes.clear();
     bytes.try_reserve_exact(length).map_err(|_error| Reason::TooMuch)?;

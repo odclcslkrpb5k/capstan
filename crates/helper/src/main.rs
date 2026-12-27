@@ -1,11 +1,13 @@
-//! Capstan's helper: the only process that reads a film. `capstan-helper FILM`, started by the
-//! player, with a socket to it as standard input. It locks itself in before it reads a byte, and then
-//! answers wishes for pictures until the player goes away: `docs/plan.md`, section 3.
+//! Capstan's helper: the only program that reads a film. `capstan-helper FILM` makes pictures of it, and
+//! `capstan-helper FILM sound` sound: two processes, so that neither waits for the other or ends with it.
+//! The player starts both, with a socket to it as standard input. Each locks itself in before it reads
+//! a byte, and then answers until the player goes away: `docs/plan.md`, section 3.
 
 mod codec;
 #[cfg(test)]
 mod drag;
 mod film;
+mod sound;
 mod wishes;
 
 use std::error::Error;
@@ -23,7 +25,9 @@ use std::{env, panic, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Turn, paint};
-use capstan_talk::{Answer, Ask, Glimpse, LONGEST_SIDE, Reason, Size, Wish, take_over};
+use capstan_talk::{
+    Answer, Ask, BLOCK_BYTES, Glimpse, LONGEST_SIDE, Reason, SOUND, Size, Told, Wish, take_over,
+};
 use capstan_time::Offset;
 
 use codec::Picture;
@@ -33,6 +37,10 @@ use wishes::Wishes;
 /// Address space: for the frames of [`film::Room`], what is made of them, and each thread's stack.
 const MEMORY: u64 = 4 << 30;
 
+/// Address space of the helper for sound: for the index, which is 64 MiB at the most and for a moment twice that,
+/// and little else.
+const MEMORY_OF_SOUND: u64 = 512 << 20;
+
 /// How often in a row the helper works ahead for one wish, some frames each time. All there is to do takes
 /// less. Should frames ever drive each other out, this ends it, and not the battery.
 const MOST_TURNS: u32 = 128;
@@ -41,44 +49,72 @@ const MOST_TURNS: u32 = 128;
 const MOST_THREADS: usize = 4;
 
 fn main() -> ExitCode {
-    let Some(path) = env::args_os().nth(1) else { return ExitCode::FAILURE };
-    match run(&path) {
+    let mut told = env::args_os().skip(1);
+    let done = match (told.next(), told.next()) {
+        (Some(path), None) => run(&path),
+        (Some(path), Some(what)) if what == SOUND => listen(&path),
+        _ => return ExitCode::FAILURE,
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         // Nobody can be told: the player sees that it ended.
         Err(_) => ExitCode::FAILURE,
     }
 }
 
-/// Ends well when the player closes the socket.
+/// Opens a film, and locks this process in with that and the socket, and what is shared with the player.
+/// None where it cannot be opened: that is said from behind the lock too, or the player would not listen.
+fn lock<const COUNT: usize>(
+    path: &OsStr,
+    talk: &UnixStream,
+    shared: &[File; COUNT],
+    limits: Limits,
+) -> Result<Option<(File, u64)>, Box<dyn Error>> {
+    let opened = open_film(Path::new(path)).and_then(|file| {
+        let length = file.metadata()?.len();
+        Ok((file, length))
+    });
+    let opened = opened.ok();
+    let each = shared.each_ref().map(|own| own.as_fd());
+    // With no film there is nothing to read, and the socket's number in its place allows nothing new.
+    let film = opened.as_ref().map_or(talk.as_fd(), |(file, _)| file.as_fd());
+    lock_in(&Reach { talk: talk.as_fd(), film, buffers: &each }, limits)?;
+    Ok(opened)
+}
+
+/// The helper for sound. Ends well when the player closes the socket.
+fn listen(path: &OsStr) -> Result<(), Box<dyn Error>> {
+    let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let shared = take_over(&talk)?.map(File::from);
+    let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(BLOCK_BYTES)? };
+    let film = lock(path, &talk, &shared, limits)?;
+    let opened = film
+        .as_ref()
+        .ok_or(Reason::Unreadable)
+        .and_then(|(file, length)| contained(|| sound::Sound::read(file, *length)));
+    let mut sound = match opened {
+        Ok(own) => own,
+        Err(reason) => return Ok(talk.write_all(&Told::Nothing(reason).write())?),
+    };
+    talk.write_all(&Told::Sound(sound.rate()).write())?;
+    let [shared] = shared;
+    sound.serve(&mut talk, &shared)
+}
+
+/// The helper for pictures. Ends well when the player closes the socket.
 fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
     // It looks into files, so it is asked before the lock.
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get).min(MOST_THREADS);
     let threads = NonZeroUsize::new(threads).unwrap_or(NonZeroUsize::MIN);
     let talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let buffers = take_over(&talk)?.map(File::from);
-    let opened = open_film(Path::new(path)).and_then(|file| {
-        let length = file.metadata()?.len();
-        Ok((file, length))
-    });
-    // A file that cannot be opened is said from behind the lock too, or the player would not listen.
-    let (file, length) = match opened {
-        Ok((file, length)) => (Some(file), length),
-        Err(_) => (None, 0),
-    };
-    let each = buffers.each_ref().map(|buffer| buffer.as_fd());
     let side = u64::from(LONGEST_SIDE);
     let buffer = side.saturating_mul(side).saturating_mul(u64::try_from(PIXEL)?);
-    // With no film there is nothing to read, and the socket's number in its place allows nothing new.
-    let reach = Reach {
-        talk: talk.as_fd(),
-        film: file.as_ref().map_or(talk.as_fd(), |file| file.as_fd()),
-        buffers: &each,
-    };
-    lock_in(&reach, Limits { memory: MEMORY, buffer })?;
+    let opened = lock(path, &talk, &buffers, Limits { memory: MEMORY, buffer })?;
 
     let mut out = &talk;
     let none = |reason| Answer::Failed { number: 0, reason }.write();
-    let Some(file) = file else { return Ok(out.write_all(&none(Reason::Unreadable))?) };
+    let Some((file, length)) = opened else { return Ok(out.write_all(&none(Reason::Unreadable))?) };
     let mut playing = match Film::read(&file, length, threads) {
         Ok(own) => own,
         Err(reason) => return Ok(out.write_all(&none(reason))?),

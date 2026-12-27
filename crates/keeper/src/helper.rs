@@ -1,10 +1,11 @@
 //! One helper, from its start until it is asked to end or breaks.
 
-use std::fs::File;
+use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read as _, Write as _};
-use std::os::fd::{AsFd as _, OwnedFd};
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,7 +14,7 @@ use capstan_confine::{ENVIRONMENT, is_locked_in};
 use capstan_talk::{Answer, Glimpse, LENGTH, Message, Reason, Wish, hand_over};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-use crate::{Broken, Event, Keeping, Setup, open};
+use crate::{Broken, Event, Keeping, open};
 
 /// Bytes of a pixel.
 const PIXEL: u64 = 4;
@@ -36,16 +37,22 @@ pub(crate) enum End {
 }
 
 /// A running helper. Dropping it kills it.
+#[derive(Debug)]
 pub(crate) struct Helper {
     child: Option<Child>,
     talk: UnixStream,
 }
 
 impl Helper {
-    pub(crate) fn start(setup: &Setup, glimpses: &File) -> io::Result<Self> {
+    /// Starts one with what it is told, and gives it the memory that it shares with the player.
+    pub(crate) fn start(
+        program: &Path,
+        told: &[&OsStr],
+        shared: &[BorrowedFd<'_>],
+    ) -> io::Result<Self> {
         let (talk, theirs) = UnixStream::pair()?;
-        let child = Command::new(&setup.program)
-            .arg(&setup.film)
+        let child = Command::new(program)
+            .args(told)
             .env_clear()
             .env(ENVIRONMENT.0, ENVIRONMENT.1)
             .stdin(Stdio::from(OwnedFd::from(theirs)))
@@ -55,14 +62,51 @@ impl Helper {
         // From here on it is killed if anything fails.
         let own = Self { child: Some(child), talk };
         // It fails where the helper has ended already. That is found, and counted, as it is listened to.
-        let [first, second, third, fourth] = setup.buffers.each_ref().map(|own| own.as_fd());
-        drop(hand_over(&own.talk, [first, second, third, fourth, glimpses.as_fd()]));
+        drop(hand_over(&own.talk, shared));
         own.talk.set_nonblocking(true)?;
         Ok(own)
     }
 
-    fn is_locked_in(&self) -> bool {
+    pub(crate) fn is_locked_in(&self) -> bool {
         self.child.as_ref().is_some_and(|child| is_locked_in(child.id()).unwrap_or(false))
+    }
+
+    /// Whether a message was sent. It was not where the helper has not read what was sent before.
+    pub(crate) fn send(&self, message: &Message) -> Result<bool, Broken> {
+        match (&self.talk).write(message) {
+            Ok(LENGTH) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(false),
+            // The system takes so short a message whole or not at all.
+            Ok(_) | Err(_) => Err(Broken::Ended),
+        }
+    }
+
+    /// Reads what has come, a message at most. `part` holds what there is of one that is not whole.
+    pub(crate) fn receive(&self, part: &mut Vec<u8>) -> Result<Option<Message>, Broken> {
+        let mut bytes = [0; LENGTH];
+        let wanted = LENGTH.saturating_sub(part.len());
+        let room = bytes.get_mut(..wanted).ok_or(Broken::Nonsense)?;
+        let count = match (&self.talk).read(room) {
+            Ok(0) => return Err(Broken::Ended),
+            Ok(count) => count,
+            Err(error)
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
+            {
+                return Ok(None);
+            }
+            Err(_) => return Err(Broken::Ended),
+        };
+        part.extend(bytes.iter().take(count));
+        let whole = Message::try_from(part.as_slice()).ok();
+        if whole.is_some() {
+            part.clear();
+        }
+        Ok(whole)
+    }
+
+    /// Until something of it can be read, or the time is over.
+    pub(crate) fn wait(&self, most: Duration) -> Result<(), Broken> {
+        wait(&mut [PollFd::new(&self.talk, PollFlags::IN)], Some(most))
     }
 }
 
@@ -133,7 +177,7 @@ impl<H: FnMut(Event)> Keeping<H> {
             (course.wish, course.unsent) = (new, true);
         }
         if let (true, true, Some(wish)) = (course.film, course.unsent, course.wish) {
-            course.unsent = !send(&helper.talk, &wish.write())?;
+            course.unsent = !helper.send(&wish.write())?;
         }
         if let Some(own) = glimpse {
             if self.no_glimpses {
@@ -146,7 +190,7 @@ impl<H: FnMut(Event)> Keeping<H> {
         if let (true, false, Some((own, unsent @ true))) =
             (course.film, course.unsent, &mut course.glimpse)
         {
-            *unsent = !send(&helper.talk, &own.write())?;
+            *unsent = !helper.send(&own.write())?;
         }
         let busy = !course.film || course.wish.is_some();
         let left = self.setup.patience.saturating_sub(course.since.elapsed());
@@ -162,12 +206,7 @@ impl<H: FnMut(Event)> Keeping<H> {
     fn wait(&self, helper: &Helper, send: bool, most: Option<Duration>) -> Result<(), Broken> {
         let talk = if send { PollFlags::IN | PollFlags::OUT } else { PollFlags::IN };
         let mut on = [PollFd::new(&helper.talk, talk), PollFd::new(&self.bell, PollFlags::IN)];
-        let most = most.and_then(|own| Timespec::try_from(own).ok());
-        match poll(&mut on, most.as_ref()) {
-            Ok(_) | Err(rustix::io::Errno::INTR) => {}
-            // Out of memory, at worst. The next helper may do better.
-            Err(_) => return Err(Broken::Ended),
-        }
+        wait(&mut on, most)?;
         // However often it was rung.
         drop((&self.bell).read(&mut [0; 64]));
         Ok(())
@@ -175,22 +214,7 @@ impl<H: FnMut(Event)> Keeping<H> {
 
     /// Reads what has come, a message at most.
     fn listen(&mut self, helper: &Helper, course: &mut Course) -> Result<Option<End>, Broken> {
-        let mut bytes = [0; LENGTH];
-        let wanted = LENGTH.saturating_sub(course.part.len());
-        let room = bytes.get_mut(..wanted).ok_or(Broken::Nonsense)?;
-        let count = match (&helper.talk).read(room) {
-            Ok(0) => return Err(Broken::Ended),
-            Ok(count) => count,
-            Err(error)
-                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
-            {
-                return Ok(None);
-            }
-            Err(_) => return Err(Broken::Ended),
-        };
-        course.part.extend(bytes.iter().take(count));
-        let Ok(message) = Message::try_from(course.part.as_slice()) else { return Ok(None) };
-        course.part.clear();
+        let Some(message) = helper.receive(&mut course.part)? else { return Ok(None) };
         let answer = Answer::read(&message).map_err(|_malformed| Broken::Nonsense)?;
         self.judge(helper, course, answer)
     }
@@ -304,12 +328,12 @@ impl<H: FnMut(Event)> Keeping<H> {
     }
 }
 
-/// Whether it was sent. It was not where the helper has not read what was sent before.
-fn send(mut talk: &UnixStream, message: &Message) -> Result<bool, Broken> {
-    match talk.write(message) {
-        Ok(LENGTH) => Ok(true),
-        Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(false),
-        // The system takes so short a message whole or not at all.
-        Ok(_) | Err(_) => Err(Broken::Ended),
+/// Until one of these is ready, or the time is over.
+fn wait(on: &mut [PollFd<'_>], most: Option<Duration>) -> Result<(), Broken> {
+    let most = most.and_then(|own| Timespec::try_from(own).ok());
+    match poll(on, most.as_ref()) {
+        Ok(_) | Err(rustix::io::Errno::INTR) => Ok(()),
+        // Out of memory, at worst. The next helper may do better.
+        Err(_) => Err(Broken::Ended),
     }
 }

@@ -5,10 +5,11 @@
 //! which never waits for the helper, the file or a full socket.
 
 mod helper;
+mod listener;
 
 use std::fs::File;
 use std::io::{self, Write as _};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -20,6 +21,7 @@ use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
 use helper::{End, Helper};
+pub use listener::Listener;
 
 /// Helpers in a row that may break with no picture in between. After that it is the film, or the
 /// system, and one more helper would not do better.
@@ -197,13 +199,19 @@ struct Keeping<H> {
 }
 
 impl<H: FnMut(Event)> Keeping<H> {
+    fn start(&self) -> io::Result<Helper> {
+        let [first, second, third, fourth] = self.setup.buffers.each_ref().map(|own| own.as_fd());
+        let shared = [first, second, third, fourth, self.glimpses.as_fd()];
+        Helper::start(&self.setup.program, &[self.setup.film.as_os_str()], &shared)
+    }
+
     fn run(mut self) {
         let mut broken = 0_u32;
         // The wish that helpers broke over, and how many.
         let mut tried: Option<(Wish, u32)> = None;
         loop {
             let again = tried.map(|(wish, _)| wish);
-            let Ok(helper) = Helper::start(&self.setup, &self.glimpses) else {
+            let Ok(helper) = self.start() else {
                 return (self.hear)(Event::Over(Why::NotStarted));
             };
             let (how, over, showed) = match self.serve(&helper, again) {

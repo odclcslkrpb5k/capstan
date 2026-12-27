@@ -19,6 +19,9 @@ helper_main=crates/helper/src/main.rs
 film=crates/helper/src/film.rs
 wishes=crates/helper/src/wishes.rs
 codec=crates/helper/src/codec.rs
+sound=crates/helper/src/sound.rs
+listener=crates/keeper/src/listener.rs
+talk_sound=crates/talk/src/sound.rs
 paint_colour=crates/paint/src/colour.rs
 paint_scale=crates/paint/src/scale.rs
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
@@ -118,3 +121,11 @@ plant_frames_counted_twice() { sed -i 's/find(|had| had.0 == own)/find(|had| had
 plant_settings_not_looked_at() { sed -i 's/^        own.new_run()?;$/        drop(own.new_run());/' "$film"; }
 plant_bytes_averaged_otherwise() { sed -i 's/Samples::Narrow(own) => averages(own, (width, height), block),/Samples::Narrow(own) => averages(own, (width, height), (block.1, block.0)),/' "$paint_scale"; }
 plant_option_always_on() { sed -i 's/^h264 = \["dep:paranoid-h264"\]/default = ["h264"]\n&/' crates/helper/Cargo.toml; }
+plant_sound_goes_on_from_elsewhere() { sed -i 's/^        if self.at != Some(from) {$/        if self.at.is_none() {/' "$sound"; }
+plant_sound_without_what_leads_to_it() { sed -i 's/^        self.next = own.saturating_sub(.*;$/        self.next = own;/' "$sound"; }
+plant_sound_time_multiplied() { sed -i 's/^    scaled(place, (second.0, 1), (second.1, rate.get()))$/    scaled(place, second, (1, rate.get()))/' "$sound"; }
+plant_sound_too_loud_by_its_channels() { sed -i 's/^        let most = left.max(right).max(1.0);$/        let most = left.max(right).min(1.0);/' "$sound"; }
+plant_sound_not_made_harmless() { sed -i 's/ own.clamp(-1.0, 1.0) / own /' "$listener"; }
+plant_sound_believed_unlocked() { sed -i 's/^        if !helper.is_locked_in() {$/        if helper.is_locked_in() \&\& self.rate.is_some() {/' "$listener"; }
+plant_sound_of_any_number() { sed -i 's/^        if Told::read(&hear(helper, self.patience)?) != Ok(Told::Block { number }) {$/        if Told::read(\&hear(helper, self.patience)?).is_err() {/' "$listener"; }
+plant_sound_at_any_rate() { sed -i 's/^        RATES.contains(&rate).then_some(Self(rate))$/        (rate >= *RATES.start()).then_some(Self(rate))/' "$talk_sound"; }

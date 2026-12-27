@@ -6,12 +6,14 @@
 //! what was asked.
 
 mod handover;
+mod sound;
 
 use std::fmt;
 
 use capstan_time::Offset;
 
 pub use handover::{hand_over, take_over};
+pub use sound::{BLOCK, BLOCK_BYTES, CHANNELS, Listen, Rate, SOUND, Told};
 
 /// The length of every message, in bytes: the longest, a [`Answer::Shown`], and some room.
 pub const LENGTH: usize = 48;
@@ -282,6 +284,10 @@ impl Reader<'_> {
         Buffer::new(self.byte()?).ok_or(Malformed)
     }
 
+    fn reason(&mut self) -> Result<Reason, Malformed> {
+        Reason::ALL.get(usize::from(self.byte()?)).copied().ok_or(Malformed)
+    }
+
     /// The rest is not used, and must be zero.
     fn end(&self) -> Result<(), Malformed> {
         if self.0.iter().all(|byte| *byte == 0) { Ok(()) } else { Err(Malformed) }
@@ -400,8 +406,7 @@ impl Answer {
             }
             3 => {
                 let number = rest.u64()?;
-                let reason = Reason::ALL.get(usize::from(rest.byte()?)).ok_or(Malformed)?;
-                Self::Failed { number, reason: *reason }
+                Self::Failed { number, reason: rest.reason()? }
             }
             4 => Self::Busy { number: rest.u64()?, left: rest.u32()? },
             5 => Self::Same { number: rest.u64()? },

@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 27, 2026-12-27. Films in MP4 can be dragged through and played in silence: AV1, and H.264
+Status: draft 28, 2026-12-27. Films in MP4 can be dragged through and played in silence: AV1, and H.264
 as a build option. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -51,11 +51,11 @@ section 4 says what is shown meanwhile.
 ## 3. Processes
 
 ```text
-capstan (player)                               capstan-helper (one per open file)
+capstan (player)                               capstan-helper (one for pictures, one for sound)
   window, shuttle, keys, clock                   opens the file, then locks itself in
   audio out, to the sound server      requests   container -> index
   restarts or replaces the helper  ------------> video decoder threads -> colours, scaling
-  parses no media                  <------------ audio decoder -> samples
+  parses no media                  <------------   or: audio decoder -> two channels
                                       answers
       | hands out frame buffers                      | writes finished pixels
       v                                              v
@@ -101,6 +101,19 @@ capstan (player)                               capstan-helper (one per open file
 - **The helper** (`crates/helper`) says what the film is, then answers one wish at a time. A thread
   listens for the next one, which stops the decoder within a frame. A panic over one picture is
   contained, and costs that picture only (Engineer).
+- **Sound has a helper of its own,** the same program, told so. A picture that takes seconds cannot
+  keep sound waiting, and a decoder that breaks costs one of the two (Eliminate). The film is opened and
+  its index read twice, which is paid after the first picture. It can have 512 MiB of address space.
+  - The player asks for a block from some place on: always 4096 samples of two channels, which the helper
+    puts where both can see it. So no message about sound has a length (Eliminate). The player copies the
+    block, and only then looks at it: what is no number becomes silence, and nothing is louder than the
+    loudest (Engineer).
+  - More channels than two are mixed as the film says, made less loud by so much that they never sum up
+    to more than the loudest. That is quieter than some players are.
+  - Wherever it begins, a block is to the bit what it would be if all before had been decoded.
+  - A helper that breaks over a block is replaced; the second time that block is silent. After four in
+    a row there is no more sound, and the film goes on.
+  - So far: AC-3 and E-AC-3 in MP4. MP2 comes with the files that have it.
 - **Painting** (`crates/paint`): colours by the numbers of ITU-T H.273, 8 to 12 bits, at the size of
   the surface, in whole numbers and on threads. High dynamic range is not mapped yet and looks
   dull. It is here as no other project of the family needs it so far; should one, it belongs in
@@ -312,7 +325,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
   stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing in
-  silence, with the space bar. Still to decide: whether a film plays as soon as it is opened.
+  silence, with the space bar; the helper for sound, which nobody listens to yet. Still to decide: whether a film plays as soon as it is opened.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 (in MP4 done 2026-12-27) with AAC; HEVC; Matroska and WebM with
   VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus come after AAC. So M3 is built with
