@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 40, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 41, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -358,8 +358,9 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   (done 2026-12-27); Matroska and WebM with
   VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus (in MP4 done 2026-12-27) come after AAC. So M3 is built with
   uncompressed sound, or with the first of these to exist.
-- **M5, daily use.** Fullscreen, choosing tracks, subtitles (wanted, not critical), installing,
-  releases.
+- **M5, daily use.** Fullscreen (done), choosing tracks of sound (done 2026-12-27: a key, or a button where there are several, goes to the
+  next one that can be played. The helper for sound is told its number and begins anew, and the film waits as after a jump), subtitles
+  (wanted, not critical), installing, releases.
 - **Stretch goals:** playlists and network streams. A stream brings its own hostile input, so it
   will need a process of its own that talks to the network and to nothing else. And files of sound
   alone, as paranoid-codecs brings them, with pictures of the sound if they are wanted: its waveform and

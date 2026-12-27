@@ -10,7 +10,7 @@ use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 
-use capstan_talk::{BLOCK, BLOCK_BYTES, LENGTH, Listen, Rate, Reason, Told};
+use capstan_talk::{BLOCK, BLOCK_BYTES, LENGTH, Language, Listen, Rate, Reason, Told};
 use paranoid_ac3::Place;
 use paranoid_film::{Kind, Track};
 
@@ -64,6 +64,8 @@ impl Piece {
 pub(crate) struct Sound<'a> {
     index: Index<'a>,
     track: usize,
+    /// What the player is told of it.
+    its: capstan_talk::Track,
     rate: Rate,
     /// Units of time in a second, over so many.
     second: (u32, u32),
@@ -86,29 +88,38 @@ pub(crate) struct Sound<'a> {
 }
 
 impl<'a> Sound<'a> {
-    /// Reads the index.
-    pub(crate) fn read(file: &'a File, length: u64) -> Result<Self, Reason> {
-        Self::read_most(file, length, Most::default())
+    /// Reads the index. `wanted` is the number of a track among those that can be played, or none for the one that is meant for all.
+    pub(crate) fn read(file: &'a File, length: u64, wanted: Option<u8>) -> Result<Self, Reason> {
+        Self::read_most(file, length, wanted, Most::default())
     }
 
     /// The same, but it says how much of a film in packets is read.
-    fn read_most(file: &'a File, length: u64, most: Most) -> Result<Self, Reason> {
+    fn read_most(
+        file: &'a File,
+        length: u64,
+        wanted: Option<u8>,
+        most: Most,
+    ) -> Result<Self, Reason> {
         let (index, problem) = Index::open(file, length, most)?;
         let tracks = index.film().tracks();
-        let (track, own, mut voice) = match chosen(tracks) {
+        let Chosen { at: track, number, count, mut voice } = match chosen(tracks, wanted) {
             Ok(own) => own,
             Err(reason) => {
                 return Err(problem.filter(|_| tracks.is_empty()).unwrap_or(reason));
             }
         };
+        let own = tracks.get(track).ok_or(Reason::Damaged)?;
         let (second, starts, ends) = (own.second, own.starts, own.ends);
+        let language = own.language.and_then(Language::new);
         let said = own.sound.map_or(0, |own| own.rate);
         let rate = first_rate(&index, track, &mut voice).or(Rate::new(said));
         let rate = rate.ok_or(Reason::Unsupported)?;
+        let its = capstan_talk::Track { rate, number, count, language };
         let heard = (place(starts, second, rate), ends.map(|own| place(own, second, rate)));
         let own = Self {
             index,
             track,
+            its,
             rate,
             second,
             heard,
@@ -123,8 +134,8 @@ impl<'a> Sound<'a> {
         Ok(own)
     }
 
-    pub(crate) fn rate(&self) -> Rate {
-        self.rate
+    pub(crate) fn track(&self) -> capstan_talk::Track {
+        self.its
     }
 
     /// Answers until the player goes away.
@@ -387,15 +398,30 @@ fn scaled(own: i64, by: (u32, u32), over: (u32, u32)) -> i64 {
     i64::try_from(near).unwrap_or(if near < 0 { i64::MIN } else { i64::MAX })
 }
 
-/// The track to hear: of those that can be decoded, the first that is meant to be.
-fn chosen(tracks: &[Track]) -> Result<(usize, &Track, Voice), Reason> {
+/// The track that is to be heard.
+struct Chosen {
+    /// Among all of the film.
+    at: usize,
+    /// Among those that can be played, and how many of these there are.
+    number: u8,
+    count: u8,
+    voice: Voice,
+}
+
+/// The sound with this number, among those that can be played; or, without one, that which is meant to be heard if nobody chooses, or the
+/// first.
+fn chosen(tracks: &[Track], wanted: Option<u8>) -> Result<Chosen, Reason> {
     let sounds = || tracks.iter().enumerate().filter(|(_, own)| own.kind == Kind::Sound);
-    let known = |only: bool| {
-        let mut own = sounds().filter(move |(_, own)| own.is_default || !only);
-        own.find_map(|(at, own)| Some((at, own, Voice::new(own)?)))
-    };
     let nothing = if sounds().next().is_some() { Reason::Unsupported } else { Reason::NoFilm };
-    known(true).or_else(|| known(false)).ok_or(nothing)
+    let known = sounds().filter_map(|(at, own)| Some((at, own.is_default, Voice::new(own)?)));
+    // (No film has more of them than a number has room for.)
+    let known: Vec<_> = known.take(u8::MAX.into()).collect();
+    let count = u8::try_from(known.len()).map_err(|_too_many| Reason::TooMuch)?;
+    let meant = || known.iter().position(|own| own.1).unwrap_or(0);
+    let which = wanted.map(usize::from).filter(|own| *own < known.len()).unwrap_or_else(meant);
+    let number = u8::try_from(which).map_err(|_too_many| Reason::TooMuch)?;
+    let (at, _, voice) = known.into_iter().nth(which).ok_or(nothing)?;
+    Ok(Chosen { at, number, count, voice })
 }
 
 #[cfg(test)]
@@ -462,12 +488,14 @@ mod tests {
     fn sound_of_a_long_film_is_the_same_as_of_a_short_one() {
         let file = slow();
         let length = file.metadata().unwrap().len();
-        let mut whole = Sound::read_most(&file, length, Most { short: u64::MAX, head: 0 }).unwrap();
-        let mut long = Sound::read_most(&file, length, Most { short: 0, head: 1 << 20 }).unwrap();
+        let mut whole =
+            Sound::read_most(&file, length, None, Most { short: u64::MAX, head: 0 }).unwrap();
+        let mut long =
+            Sound::read_most(&file, length, None, Most { short: 0, head: 1 << 20 }).unwrap();
         assert!(long.index.is_long() && !whole.index.is_long());
-        assert_eq!(long.rate(), whole.rate());
+        assert_eq!(long.track(), whole.track());
         let block = u64::try_from(BLOCK).unwrap();
-        let second = u64::from(whole.rate().get());
+        let second = u64::from(whole.track().rate.get());
         for from in [0, 40, 41, 7, 55, 0, 23, 24] {
             for next in 0..3 {
                 let at = from * second + 77 + next * block;

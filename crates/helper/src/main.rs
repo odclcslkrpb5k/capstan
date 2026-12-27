@@ -1,5 +1,5 @@
 //! Capstan's helper: the only program that reads a film. `capstan-helper FILM` makes pictures of it, and
-//! `capstan-helper FILM sound` sound: two processes, so that neither waits for the other or ends with it.
+//! `capstan-helper FILM sound [NUMBER]` sound: two processes, so that neither waits for the other or ends with it.
 //! The player starts both, with a socket to it as standard input. Each locks itself in before it reads
 //! a byte, and then answers until the player goes away: `docs/plan.md`, section 3.
 
@@ -52,9 +52,12 @@ const MOST_THREADS: usize = 4;
 
 fn main() -> ExitCode {
     let mut told = env::args_os().skip(1);
-    let done = match (told.next(), told.next()) {
-        (Some(path), None) => run(&path),
-        (Some(path), Some(what)) if what == SOUND => listen(&path),
+    let done = match (told.next(), told.next(), told.next()) {
+        (Some(path), None, _) => run(&path),
+        (Some(path), Some(what), wanted) if what == SOUND => {
+            // What is no number is as none: the player hears which it is.
+            listen(&path, wanted.and_then(|own| own.to_str()?.parse().ok()))
+        }
         _ => return ExitCode::FAILURE,
     };
     match done {
@@ -85,7 +88,7 @@ fn lock<const COUNT: usize>(
 }
 
 /// The helper for sound. Ends well when the player closes the socket.
-fn listen(path: &OsStr) -> Result<(), Box<dyn Error>> {
+fn listen(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
     let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let shared = take_over(&talk)?.map(File::from);
     let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(BLOCK_BYTES)? };
@@ -93,12 +96,12 @@ fn listen(path: &OsStr) -> Result<(), Box<dyn Error>> {
     let opened = film
         .as_ref()
         .ok_or(Reason::Unreadable)
-        .and_then(|(file, length)| contained(|| sound::Sound::read(file, *length)));
+        .and_then(|(file, length)| contained(|| sound::Sound::read(file, *length, wanted)));
     let mut sound = match opened {
         Ok(own) => own,
         Err(reason) => return Ok(talk.write_all(&Told::Nothing(reason).write())?),
     };
-    talk.write_all(&Told::Sound(sound.rate()).write())?;
+    talk.write_all(&Told::Sound(sound.track()).write())?;
     let [shared] = shared;
     sound.serve(&mut talk, &shared)
 }

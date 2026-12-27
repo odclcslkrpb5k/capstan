@@ -14,7 +14,7 @@ use std::{env, thread};
 
 use capstan_keeper::{Event, Keeper, Listener, Setup};
 use capstan_sound::{News, Voice, users_server};
-use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Wish};
+use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Track, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
     App, Buffer, Buffers, Button, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key, Label,
@@ -66,7 +66,10 @@ const LEAP: u64 = 5_000_000_000;
 enum Message {
     Helper(Event),
     Screen(FilmNews),
-    Sound(News),
+    /// From the voice with this number.
+    Sound(u64, News),
+    /// To hear another track.
+    NextTrack,
     Late,
     Shuttle(Shuttling),
     /// Play, or stop.
@@ -109,6 +112,8 @@ struct Widgets {
     play: Id<Button<Message>>,
     sound: Id<Button<Message>>,
     volume: Id<Shuttle<Message>>,
+    /// Which sound is heard, where there are others, and a way to the next.
+    track: Id<Button<Message>>,
     /// Why nothing is heard.
     note: Id<Label>,
 }
@@ -126,9 +131,15 @@ struct Strip {
 
 struct Player {
     keeper: Keeper,
-    /// The film and what reads its sound, until the first picture is there: nothing is to keep that waiting.
-    silent: Option<(PathBuf, PathBuf)>,
+    /// What reads the film's sound, and the film.
+    source: (PathBuf, PathBuf),
+    /// No sound was looked for yet: nothing is to keep the first picture waiting.
+    is_silent: bool,
     voice: Option<Voice>,
+    /// Counts them, as one that is done with may still say something.
+    voices: u64,
+    /// The one that is heard, or looked for.
+    track: Option<Track>,
     volume: Volume,
     hearing: Hearing,
     /// What the controls say already.
@@ -170,7 +181,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
     let (say, heard) = channel();
     let program = helper().map_err(|error| format!("where is {HELPER}? {error}"))?;
     let files = files(&buffers).map_err(|error| format!("no more files can be open: {error}"))?;
-    let silent = Some((program.clone(), request.file.clone()));
+    let source = (program.clone(), request.file.clone());
     let setup = Setup { program, film: request.file.clone(), buffers: files, patience: PATIENCE };
     // Before anything else: the film is read while the window system is asked for.
     let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or_default())
@@ -182,8 +193,11 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
         forward(program, heard)?;
         Ok(Player {
             keeper,
-            silent,
+            source,
+            is_silent: true,
             voice: None,
+            voices: 0,
+            track: None,
             volume: Volume::default(),
             hearing: Hearing::default(),
             said: None,
@@ -271,6 +285,7 @@ fn key(own: Key) -> Option<Message> {
         Key::Up => Message::Volume(true),
         Key::Down => Message::Volume(false),
         Key::Char('m') => Message::Mute,
+        Key::Char('a') => Message::NextTrack,
         Key::Left => Message::Leap(false),
         Key::Right => Message::Leap(true),
         Key::Char(',') => Message::Step(false),
@@ -327,6 +342,9 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     let volume = Shuttle::new(ALL.into()).on_move(Message::Slide).wheel(NOTCH);
     let volume = ui.add_view(row, volume, Size::new(NARROW, 0))?;
     ui.limit_width(volume, WIDE)?;
+    let track = ui.add(row, Button::new("", Message::NextTrack))?;
+    ui.set_tip(track, "Next sound track")?;
+    ui.set_visible(track, false)?;
     let clock = ui.add_expanding(row, Label::new(words::clock(Offset::default())))?;
     let shuttle = Shuttle::new(0).on_move(Message::Shuttle).on_stills(Message::Stills);
     let shuttle = ui.add_view(controls, shuttle, Size::new(100, 0))?;
@@ -349,6 +367,7 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
         play,
         sound,
         volume,
+        track,
         note,
     })
 }
@@ -406,7 +425,7 @@ impl Player {
 
     /// Lets the controls say what is so, if they do not yet.
     fn set_said(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
-        let said = Said::new(self.pace.is_on(), self.volume, self.hearing);
+        let said = Said::new(self.pace.is_on(), self.volume, self.hearing, self.track);
         let Some((window, own)) = self.shown else { return Ok(()) };
         let Some(ui) = program.window(window) else { return Ok(()) };
         if self.said.as_ref() == Some(&said) {
@@ -420,6 +439,8 @@ impl Player {
         if let Some(level) = said.level {
             ui.update_view(own.volume, |slider| slider.set_position(level))?;
         }
+        ui.set_text(own.track, said.track.as_deref().unwrap_or_default())?;
+        ui.set_visible(own.track, said.track.is_some())?;
         ui.set_text(own.note, said.note.as_deref().unwrap_or_default())?;
         ui.set_visible(own.note, said.note.is_some())?;
         self.said = Some(said);
@@ -658,11 +679,33 @@ impl Player {
 
     /// Looks for the film's sound, the first time.
     fn begin_sound(&mut self, program: &Program<Message>) {
-        let Some((helper, film)) = self.silent.take() else { return };
-        let open = move || Listener::new(helper, film, PATIENCE_FOR_SOUND);
+        if std::mem::take(&mut self.is_silent) {
+            self.listen(program, None);
+        }
+    }
+
+    /// Goes to the next track, if there are others. After the last comes the first.
+    fn next_track(&mut self, program: &Program<Message>) {
+        let Some(own) = &mut self.track else { return };
+        let next = own.number.saturating_add(1).checked_rem(own.count).unwrap_or(0);
+        if next == own.number {
+            return;
+        }
+        // Even if that one breaks, the one after it can be had.
+        (own.number, own.language) = (next, None);
+        self.pace.seek_sound();
+        self.listen(program, Some(next));
+    }
+
+    /// Looks for a track, or for the one that is meant for all. What was heard is over.
+    fn listen(&mut self, program: &Program<Message>, track: Option<u8>) {
+        let (helper, film) = self.source.clone();
+        let open = move || Listener::new(helper, film, track, PATIENCE_FOR_SOUND);
+        self.voices = self.voices.saturating_add(1);
+        let number = self.voices;
         let proxy = program.proxy();
         // Once the window is gone nobody listens, and nobody needs to.
-        let hear = move |news| proxy.send(Message::Sound(news)).unwrap_or_default();
+        let hear = move |news| proxy.send(Message::Sound(number, news)).unwrap_or_default();
         // With no thread to be had, the film is silent.
         self.voice = Voice::start(open, users_server, hear).ok();
         if self.voice.is_none() {
@@ -673,12 +716,15 @@ impl Player {
     fn hear_sound(&mut self, program: &mut Program<Message>, news: News) -> Result<(), UiError> {
         let now = Time::now().nanos();
         self.hearing = match news {
-            News::Found | News::Heard { .. } => Hearing::Sound,
+            News::Found(_) | News::Heard { .. } => Hearing::Sound,
             News::Unheard => Hearing::Unheard,
             News::Over(why) => Hearing::None(why),
         };
         match news {
-            News::Found => self.pace.find_sound(),
+            News::Found(track) => {
+                self.track = Some(track);
+                self.pace.find_sound();
+            }
             News::Heard { number, line } => self.pace.hear(number, line),
             News::Unheard => self.pace.hear_nothing(now),
             News::Over(_) => self.pace.end_sound(now),
@@ -779,8 +825,13 @@ impl Player {
                 self.say(program, Some("Looking for the picture"))
             }
             Message::Screen(news) => self.hear_screen(program, news),
-            Message::Sound(news) => self.hear_sound(program, news),
+            Message::Sound(number, news) if number == self.voices => self.hear_sound(program, news),
+            Message::NextTrack => {
+                self.next_track(program);
+                Ok(())
+            }
             Message::Late
+            | Message::Sound(..)
             | Message::Shuttle(Shuttling::Cancelled)
             | Message::Slide(Shuttling::Cancelled) => Ok(()),
             Message::Shuttle(

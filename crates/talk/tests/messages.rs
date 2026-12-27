@@ -3,8 +3,8 @@
 #![expect(clippy::unwrap_used, reason = "in a test, a panic is the report")]
 
 use capstan_talk::{
-    Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_GLIMPSE, LONGEST_SIDE, Listen,
-    Malformed, Message, Rate, Reason, Size, Told, Which, Wish,
+    Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_GLIMPSE, LONGEST_SIDE, Language, Listen,
+    Malformed, Message, Rate, Reason, Size, Told, Track, Which, Wish,
 };
 use capstan_time::Offset;
 use proptest::prelude::*;
@@ -47,9 +47,21 @@ fn reasons() -> impl Strategy<Value = Reason> {
     ]
 }
 
+fn tracks() -> impl Strategy<Value = Track> {
+    let rates = (8_000..=192_000_u32).prop_filter_map("in bounds", Rate::new);
+    let counts = (1..=u8::MAX).prop_flat_map(|count| (0..count, Just(count)));
+    let languages = prop::array::uniform3(b'a'..=b'z').prop_map(Language::new);
+    (rates, counts, languages).prop_map(|(rate, (number, count), language)| Track {
+        rate,
+        number,
+        count,
+        language,
+    })
+}
+
 fn told() -> impl Strategy<Value = Told> {
     prop_oneof![
-        (8_000..=192_000_u32).prop_filter_map("in bounds", |own| Rate::new(own).map(Told::Sound)),
+        tracks().prop_map(Told::Sound),
         reasons().prop_map(Told::Nothing),
         any::<u64>().prop_map(|number| Told::Block { number }),
     ]
@@ -159,9 +171,15 @@ fn a_picture_is_shown_for_some_time() {
 #[test]
 fn what_is_out_of_bounds_is_refused() {
     assert_eq!([7_999, 192_001, u32::MAX].map(Rate::new), [None; 3]);
-    let mut own = Told::Sound(Rate::new(8_000).unwrap()).write();
-    own[1] -= 1;
-    assert_eq!(Told::read(&own), Err(Malformed));
+    let track = Track { rate: Rate::new(8_000).unwrap(), number: 1, count: 2, language: None };
+    let own = Told::Sound(track).write();
+    // A rate too low; a track that is not among those there are; no letters, and those for no language.
+    for (at, value) in [(1, 0x3F), (5, 2), (6, 1), (7, b'A'), (9, b'a')] {
+        let mut own = own;
+        own[at] = value;
+        assert_eq!(Told::read(&own), Err(Malformed), "{at}");
+    }
+    assert_eq!([*b"und", *b"En\0", *b"EN ", [0; 3]].map(Language::new), [None; 4]);
     assert_eq!(Buffer::new(BUFFERS), None);
     for (width, height) in [(0, 1), (1, 0), (LONGEST_SIDE + 1, 1), (1, LONGEST_SIDE + 1)] {
         assert_eq!(Size::new(width, height), None);

@@ -85,6 +85,12 @@ impl Pace {
         }
     }
 
+    /// Other sound is looked for, and the film waits for it at the next picture.
+    pub(crate) fn seek_sound(&mut self) {
+        self.sound = Sound::Sought;
+        self.begin_anew();
+    }
+
     /// There is no more sound.
     pub(crate) fn end_sound(&mut self, now: u64) {
         self.go_on(now);
@@ -317,6 +323,22 @@ mod tests {
         let number = own.sound().unwrap().number;
         own.hear(number - 1, Line { film: film(0), seen: 0 });
         assert_eq!(due(&mut own, 5160, 310), 317);
+    }
+
+    #[test]
+    fn other_sound_begins_where_the_film_is() {
+        let mut own = playing();
+        own.find_sound();
+        due(&mut own, 0, 1000);
+        heard(&mut own, 0, 1500);
+        due(&mut own, 40, 1540);
+        own.seek_sound();
+        // What was heard before is over, and the film waits at its next picture.
+        assert_eq!(own.sound(), None);
+        assert_eq!(due(&mut own, 80, 1580), 1580);
+        assert_eq!(own.due(film(120), 1620 * MS), None);
+        own.find_sound();
+        assert_eq!(own.sound().map(|own| own.from), Some(film(80)));
     }
 
     #[test]

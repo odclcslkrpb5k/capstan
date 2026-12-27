@@ -19,7 +19,7 @@ In priority order, it aims for:
 and H.264 and HEVC films if built for it, with sound in AC-3, E-AC-3 (Dolby
 Digital), MP2, MP3 or Opus, and AAC if built for it: `capstan [--at TIME] [--paused] FILE`. A film plays as
 it is opened, unless `--paused` is given. The space bar plays and stops. Drag the shuttle, or use the keys: left and right for five seconds, `,` and
-`.` for one picture, Home and End, up and down for louder and softer (or the slider), `m` to mute, and `f` for the whole screen. To go to a time, type it, as in
+`.` for one picture, Home and End, up and down for louder and softer (or the slider), `m` to mute, `a` for another sound track, and `f` for the whole screen. To go to a time, type it, as in
 `1:23:45.678`, and press Enter. [The plan](docs/plan.md) has the design, the milestones, and what is
 still open.
 

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use capstan_keeper::{Listener, Why};
-use capstan_talk::{BLOCK, Reason};
+use capstan_talk::{BLOCK, Language, Reason};
 
 const STEREO: &str = include_str!("../films/ac3.mp4.hex");
 const SIX: &str = include_str!("../films/eac3.mp4.hex");
@@ -44,8 +44,12 @@ impl Film {
     }
 
     fn listen(&self) -> Listener {
+        self.listen_to(None)
+    }
+
+    fn listen_to(&self, track: Option<u8>) -> Listener {
         let program = env!("CARGO_BIN_EXE_capstan-helper").into();
-        Listener::new(program, self.0.clone(), Duration::from_secs(5)).unwrap()
+        Listener::new(program, self.0.clone(), track, Duration::from_secs(5)).unwrap()
     }
 }
 
@@ -77,7 +81,7 @@ fn loudest(all: &[f32]) -> f32 {
 fn has_the_tone(name: &str, film: &str, loud: [f32; 2], from: usize) {
     let film = Film::new(name, &bytes(film));
     let mut listener = film.listen();
-    assert_eq!(listener.rate().map(|own| u64::from(own.get())), Ok(RATE));
+    assert_eq!(listener.track().map(|own| u64::from(own.rate.get())), Ok(RATE));
     let all = all(&mut listener);
     for (own, loud) in loud.into_iter().enumerate() {
         let side = side(&all, own);
@@ -144,7 +148,7 @@ fn how_many_samples_a_second_is_told_by_the_sound() {
         assert_eq!(film[at..at + 4], (48_000_u32 << 16).to_be_bytes(), "{name}");
         film[at..at + 4].copy_from_slice(&(24_000_u32 << 16).to_be_bytes());
         let film = Film::new(name, &film);
-        assert_eq!(film.listen().rate().map(|own| u64::from(own.get())), Ok(RATE), "{name}");
+        assert_eq!(film.listen().track().map(|own| u64::from(own.rate.get())), Ok(RATE), "{name}");
     }
 }
 
@@ -204,14 +208,14 @@ fn sound_of_no_known_kind_is_not_taken_for_noise() {
     let at = esds + film[esds..].iter().position(|own| *own == 0x6B).unwrap();
     film[at] = 0xE1;
     let film = Film::new("kind", &film);
-    assert_eq!(film.listen().rate(), Err(Why::Said(Reason::Unsupported)));
+    assert_eq!(film.listen().track(), Err(Why::Said(Reason::Unsupported)));
 }
 
 #[cfg(not(feature = "aac"))]
 #[test]
 fn a_build_without_aac_says_so() {
     let film = Film::new("aac-none", &bytes(include_str!("../films/aac.mp4.hex")));
-    assert_eq!(film.listen().rate(), Err(Why::Said(Reason::Unsupported)));
+    assert_eq!(film.listen().track(), Err(Why::Said(Reason::Unsupported)));
 }
 
 /// Wherever it begins, it is to the bit what is heard there by who hears all of the film.
@@ -251,11 +255,11 @@ fn a_film_with_nothing_to_hear_says_so() {
         ("cut", cut[..200].to_vec(), Reason::Damaged),
     ] {
         let film = Film::new(name, &film);
-        assert_eq!(film.listen().rate(), Err(Why::Said(reason)), "{name}");
+        assert_eq!(film.listen().track(), Err(Why::Said(reason)), "{name}");
     }
     let program = env!("CARGO_BIN_EXE_capstan-helper").into();
-    let mut gone = Listener::new(program, "/nowhere".into(), Duration::from_secs(5)).unwrap();
-    assert_eq!(gone.rate(), Err(Why::Said(Reason::Unreadable)));
+    let mut gone = Listener::new(program, "/nowhere".into(), None, Duration::from_secs(5)).unwrap();
+    assert_eq!(gone.track(), Err(Why::Said(Reason::Unreadable)));
 }
 
 /// What is broken costs what it is part of, and the rest is heard.
@@ -273,4 +277,29 @@ fn damage_is_heard_only_where_it_is() {
     let other = own.iter().zip(&all).filter(|(own, all)| own.to_bits() != all.to_bits()).count();
     // No more than the frames that were hit, and one after them.
     assert!((1..=1536 * 2 * 6).contains(&other), "{other}");
+}
+
+/// Four tracks: a tone in English; one in FLAC, which is not there yet; silence in German, which is the one that is meant for all; and
+/// a tone in no language, whose right side is the louder one.
+#[test]
+fn each_track_can_be_heard_that_can_be_played() {
+    let film = Film::new("tracks", &bytes(include_str!("../films/tracks.mp4.hex")));
+    let [english, german] = [*b"eng", *b"ger"].map(Language::new);
+    for (wanted, number, language, loud) in [
+        (None, 1, german, [0.0, 0.0]),
+        (Some(0), 0, english, [0.25, 0.125]),
+        (Some(1), 1, german, [0.0, 0.0]),
+        (Some(2), 2, None, [0.125, 0.25]),
+        // There is none, so it is as if nobody had chosen.
+        (Some(3), 1, german, [0.0, 0.0]),
+    ] {
+        let mut listener = film.listen_to(wanted);
+        let own = listener.track().unwrap();
+        assert_eq!((own.number, own.count, own.language), (number, 3, language), "{wanted:?}");
+        let all = all(&mut listener);
+        for (own, loud) in loud.into_iter().enumerate() {
+            let most = loudest(&side(&all, own));
+            assert!((most - loud).abs() < 0.03, "{wanted:?}: {most} for {loud}");
+        }
+    }
 }

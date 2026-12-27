@@ -176,3 +176,6 @@ plant_hevc_settings_not_read() { sed -i 's/^                match track.setup(\*
 plant_fields_not_told_apart() { sed -i 's/^        let is_later = |number: usize| number % 2 == later;$/        let is_later = |number: usize| number % 2 == later.max(7);/' "$paint_scale"; }
 plant_fields_the_wrong_way_round() { sed -i 's/^                    fields: match (own.motion.is_progressive, own.motion.top_first) {$/                    fields: match (own.motion.is_progressive, !own.motion.top_first) {/' "$codec"; }
 plant_thin_lines_lost() { sed -i 's/^            let slack = .*;$/            let slack = c.wrapping_sub(d).min(0);/' "$paint_scale"; }
+plant_track_not_told() { sed -i 's/^        told.extend(wanted.as_deref());$/        told.extend(wanted.as_deref().filter(|own| own.is_empty()));/' "$listener"; }
+plant_track_for_all_ignored() { sed -i 's/position(|own| own\.1)/position(|own| own.0 == 0)/' "$sound"; }
+plant_key_for_tracks_does_nothing() { sed -i "s/^        Key::Char('a') => Message::NextTrack,$/        Key::Char('a') => Message::Late,/" "$player"; }

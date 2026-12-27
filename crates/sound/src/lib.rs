@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use std::{io, panic, thread};
 
 use capstan_keeper::{Listener, Why};
-use capstan_talk::{BLOCK, Rate};
+use capstan_talk::{BLOCK, Rate, Track};
 use capstan_time::Offset;
 
 pub use line::Line;
@@ -49,11 +49,11 @@ const AGAIN: Duration = Duration::from_secs(2);
 
 /// Where the sound comes from.
 pub trait Source {
-    /// How many samples a second there are.
+    /// What it is, and how many samples a second it has.
     ///
     /// # Errors
     /// Why there is no sound.
-    fn rate(&mut self) -> Result<Rate, Why>;
+    fn track(&mut self) -> Result<Track, Why>;
 
     /// [`BLOCK`] samples from some place on, left and right in turn, each from -1 to 1.
     ///
@@ -63,8 +63,8 @@ pub trait Source {
 }
 
 impl Source for Listener {
-    fn rate(&mut self) -> Result<Rate, Why> {
-        Self::rate(self)
+    fn track(&mut self) -> Result<Track, Why> {
+        Self::track(self)
     }
 
     fn block(&mut self, from: u64) -> Result<Vec<f32>, Why> {
@@ -84,8 +84,8 @@ pub struct Run {
 /// What the player hears of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum News {
-    /// The film has sound: once, before all else but [`News::Over`].
-    Found,
+    /// The film has this sound: once, before all else but [`News::Over`].
+    Found(Track),
     /// A run is heard, and this moment of the film at that time. It comes again and again.
     Heard {
         /// The number of the run.
@@ -253,8 +253,9 @@ fn work<S: Source>(
     find: &impl Fn() -> Option<PathBuf>,
     hear: &mut impl FnMut(News),
 ) -> Result<(), Why> {
-    let rate = source.rate()?;
-    hear(News::Found);
+    let track = source.track()?;
+    let rate = track.rate;
+    hear(News::Found(track));
     let mut server = None;
     while let Some(run) = want.run() {
         let mut course = Course::new(run);

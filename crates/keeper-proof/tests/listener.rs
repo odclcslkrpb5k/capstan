@@ -26,7 +26,7 @@ impl Player {
         let film = folder.join(case);
         fs::write(&film, "film").unwrap();
         let program = env!("CARGO_BIN_EXE_capstan-keeper-proof").into();
-        let listener = Listener::new(program, film, PATIENCE).unwrap();
+        let listener = Listener::new(program, film, Some(3), PATIENCE).unwrap();
         Self { listener, folder, case: case.to_owned() }
     }
 
@@ -49,7 +49,7 @@ fn heard(from: f32) -> [f32; 6] {
 #[test]
 fn a_block_is_what_was_asked_for_and_never_too_loud() {
     let mut player = Player::new("good");
-    assert_eq!(player.listener.rate().unwrap().get(), 48_000);
+    assert_eq!(player.listener.track().map(|own| (own.rate.get(), own.number)), Ok((48_000, 3)));
     for (from, own) in [(1, 1.0), (4096, 4096.0), (7, 7.0)] {
         let block = player.listener.block(from).unwrap();
         assert_eq!(block.len(), BLOCK * CHANNELS);
@@ -90,13 +90,13 @@ fn a_helper_for_sound_that_is_not_locked_in_is_not_believed() {
         ("hangs_first", Broken::Hung),
     ] {
         let mut player = Player::new(case);
-        assert_eq!(player.listener.rate(), Err(Why::Broke(how)), "{case}");
+        assert_eq!(player.listener.track(), Err(Why::Broke(how)), "{case}");
     }
 }
 
 #[test]
 fn that_there_is_no_sound_is_said_at_once() {
     let mut player = Player::new("no_film");
-    assert_eq!(player.listener.rate(), Err(Why::Said(Reason::NoFilm)));
+    assert_eq!(player.listener.track(), Err(Why::Said(Reason::NoFilm)));
     assert_eq!(player.helpers(), 1);
 }

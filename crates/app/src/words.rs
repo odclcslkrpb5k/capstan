@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use capstan_keeper::{Broken, Why};
-use capstan_talk::Reason;
+use capstan_talk::{Language, Reason, Track};
 use capstan_time::Offset;
 
 /// Characters of a name that are shown.
@@ -36,6 +36,59 @@ pub(crate) fn clock(at: Offset) -> String {
     format!("{hour}:{minute:02}:{second:02}.{thousandths:03}")
 }
 
+/// Languages by the letters that films have for them: some have two, the second of which is of the language's own name. All others are shown
+/// by their letters.
+const LANGUAGES: [(&str, &str); 33] = [
+    ("ara", "Arabic"),
+    ("ces", "Czech"),
+    ("chi", "Chinese"),
+    ("cze", "Czech"),
+    ("dan", "Danish"),
+    ("deu", "German"),
+    ("dut", "Dutch"),
+    ("ell", "Greek"),
+    ("eng", "English"),
+    ("fin", "Finnish"),
+    ("fra", "French"),
+    ("fre", "French"),
+    ("ger", "German"),
+    ("gre", "Greek"),
+    ("heb", "Hebrew"),
+    ("hin", "Hindi"),
+    ("hun", "Hungarian"),
+    ("ita", "Italian"),
+    ("jpn", "Japanese"),
+    ("kor", "Korean"),
+    ("nld", "Dutch"),
+    ("nor", "Norwegian"),
+    ("pol", "Polish"),
+    ("por", "Portuguese"),
+    ("ron", "Romanian"),
+    ("rum", "Romanian"),
+    ("rus", "Russian"),
+    ("spa", "Spanish"),
+    ("swe", "Swedish"),
+    ("tur", "Turkish"),
+    ("ukr", "Ukrainian"),
+    ("vie", "Vietnamese"),
+    ("zho", "Chinese"),
+];
+
+fn language(own: Language) -> String {
+    let letters: String = own.letters().iter().collect();
+    let known = LANGUAGES.iter().find(|(own, _)| *own == letters);
+    known.map_or(letters, |(_, name)| (*name).to_owned())
+}
+
+/// Which sound it is, of how many: short, as it is in the row of the controls.
+pub(crate) fn track(own: Track) -> String {
+    let which = format!("{}/{}", own.number.saturating_add(1), own.count);
+    match own.language {
+        Some(own) => format!("{} {which}", language(own)),
+        None => which,
+    }
+}
+
 pub(crate) fn why(why: Why) -> &'static str {
     match why {
         Why::Said(Reason::Unreadable) => "it cannot be read, or is no file",
@@ -59,6 +112,17 @@ mod tests {
         let own = |nanos| clock(Offset::from_nanos(nanos));
         assert_eq!(own(0), "0:00:00.000");
         assert_eq!(own(5_025_678_999_999), "1:23:45.678");
+    }
+
+    #[test]
+    fn a_track_is_named_by_its_language() {
+        let rate = capstan_talk::Rate::new(48_000).unwrap();
+        let own = |letters: &[u8; 3]| {
+            track(Track { rate, number: 1, count: 3, language: Language::new(*letters) })
+        };
+        assert_eq!(own(b"ger"), "German 2/3");
+        assert_eq!(own(b"tlh"), "tlh 2/3");
+        assert_eq!(own(b"und"), "2/3");
     }
 
     #[test]

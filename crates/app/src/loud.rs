@@ -1,7 +1,7 @@
 //! How loud a film is, and what its buttons say. All of it follows from what is so, and nothing is set by hand.
 
 use capstan_keeper::Why;
-use capstan_talk::Reason;
+use capstan_talk::{Reason, Track};
 
 use crate::words;
 
@@ -77,12 +77,14 @@ pub(crate) struct Said {
     pub(crate) is_silent: bool,
     /// Where the slider is. None if there is nothing to make louder.
     pub(crate) level: Option<i64>,
+    /// Which sound is heard, if there are others.
+    pub(crate) track: Option<String>,
     /// Why nothing is heard, if there is something to say.
     pub(crate) note: Option<String>,
 }
 
 impl Said {
-    pub(crate) fn new(is_on: bool, volume: Volume, hearing: Hearing) -> Self {
+    pub(crate) fn new(is_on: bool, volume: Volume, hearing: Hearing, track: Option<Track>) -> Self {
         let sound = match hearing {
             Hearing::None(_) => "No sound",
             Hearing::Unknown | Hearing::Sound | Hearing::Unheard if volume.is_muted => "Muted",
@@ -97,8 +99,17 @@ impl Said {
             Hearing::Unheard => Some("No sound server plays it".to_owned()),
             Hearing::None(why) => Some(format!("Sound: {}", words::why(why))),
         };
+        let track = track.filter(|own| own.count > 1).map(words::track);
         let is_silent = level.is_none() || volume.is_muted || volume.hundredths == 0;
-        Self { play: if is_on { "Pause" } else { "Play" }, sound, is_on, is_silent, level, note }
+        Self {
+            play: if is_on { "Pause" } else { "Play" },
+            sound,
+            is_on,
+            is_silent,
+            level,
+            track,
+            note,
+        }
     }
 }
 
@@ -145,16 +156,16 @@ mod tests {
         own.mute();
         own.set(50);
         assert!((own.share() - 0.125).abs() < 1e-6);
-        assert_eq!(Said::new(false, own, Hearing::Sound).level, Some(50));
+        assert_eq!(Said::new(false, own, Hearing::Sound, None).level, Some(50));
         for (to, wanted) in [(-1, 0), (0, 0), (100, 100), (101, 100), (i64::MAX, 100)] {
             own.set(to);
-            assert_eq!(Said::new(false, own, Hearing::Sound).level, Some(wanted), "{to}");
+            assert_eq!(Said::new(false, own, Hearing::Sound, None).level, Some(wanted), "{to}");
         }
     }
 
     #[test]
     fn why_nothing_is_heard_is_said() {
-        let said = |hearing| Said::new(false, Volume::default(), hearing);
+        let said = |hearing| Said::new(false, Volume::default(), hearing, None);
         for hearing in [Hearing::Unknown, Hearing::Sound] {
             let own = said(hearing);
             assert_eq!((own.sound, own.level, own.note), ("Sound", Some(100), None));
@@ -171,15 +182,25 @@ mod tests {
     #[test]
     fn the_button_says_what_it_does() {
         let said = |is_on| {
-            let own = Said::new(is_on, Volume::default(), Hearing::Sound);
+            let own = Said::new(is_on, Volume::default(), Hearing::Sound, None);
             (own.play, own.is_on)
         };
         assert_eq!((said(false), said(true)), (("Play", false), ("Pause", true)));
     }
 
     #[test]
+    fn a_track_is_only_named_where_there_are_others() {
+        let rate = capstan_talk::Rate::new(48_000).unwrap();
+        let said = |count| {
+            let track = Track { rate, number: 0, count, language: None };
+            Said::new(true, Volume::default(), Hearing::Sound, Some(track)).track
+        };
+        assert_eq!([said(1), said(2)], [None, Some("1/2".to_owned())]);
+    }
+
+    #[test]
     fn the_loudspeaker_is_crossed_out_where_nothing_is_heard() {
-        let is_silent = |volume, hearing| Said::new(true, volume, hearing).is_silent;
+        let is_silent = |volume, hearing| Said::new(true, volume, hearing, None).is_silent;
         let mut own = Volume::default();
         assert!(!is_silent(own, Hearing::Sound));
         assert!(is_silent(own, Hearing::None(Why::Said(Reason::NoFilm))));

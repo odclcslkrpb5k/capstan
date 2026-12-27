@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use capstan_keeper::Why;
 use capstan_sound::{Line, News, Run, Source, Voice};
-use capstan_talk::{BLOCK, Rate, Reason};
+use capstan_talk::{BLOCK, Rate, Reason, Track};
 use capstan_time::Offset;
 use rustix::time::{ClockId, clock_gettime};
 
@@ -41,9 +41,14 @@ struct Counting {
     until: u64,
 }
 
+/// What the source says that it is.
+fn track() -> Track {
+    Track { rate: Rate::new(RATE).unwrap(), number: 0, count: 1, language: None }
+}
+
 impl Source for Counting {
-    fn rate(&mut self) -> Result<Rate, Why> {
-        Ok(Rate::new(RATE).unwrap())
+    fn track(&mut self) -> Result<Track, Why> {
+        Ok(track())
     }
 
     fn block(&mut self, from: u64) -> Result<Vec<f32>, Why> {
@@ -245,7 +250,7 @@ fn what_is_played_is_what_the_film_has_from_there_on() {
     let server = Server::new("exact");
     let recorder = server.record(CALM);
     let player = Player::new(&server, NO_END);
-    assert_eq!(player.hear(), News::Found);
+    assert_eq!(player.hear(), News::Found(track()));
     let mut before = 0..0;
     for (number, ms) in [(1, 0), (2, 61_500), (3, 3_250)] {
         player.play(number, ms);
@@ -313,7 +318,7 @@ fn a_server_that_goes_away_is_found_again() {
     let mut server = Server::new("lost");
     let player = Player::new(&server, NO_END);
     player.play(1, 0);
-    assert_eq!(player.hear(), News::Found);
+    assert_eq!(player.hear(), News::Found(track()));
     let before = player.line(1);
     server.kill();
     while player.hear() != News::Unheard {}
@@ -333,7 +338,7 @@ fn a_film_goes_on_without_any_server() {
     server.kill();
     let player = Player::new(&server, NO_END);
     player.play(1, 0);
-    assert_eq!([player.hear(), player.hear()], [News::Found, News::Unheard]);
+    assert_eq!([player.hear(), player.hear()], [News::Found(track()), News::Unheard]);
     // Again for each run, as somebody may wait for it.
     player.play(2, 0);
     assert_eq!(player.hear(), News::Unheard);

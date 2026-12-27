@@ -1,7 +1,7 @@
 //! The player's side of the helper for sound. Its blocks are asked for one at a time, by a thread that
 //! may wait: it is the player's thread for sound, which has some seconds of it in hand.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::marker::PhantomData;
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use capstan_talk::{BLOCK_BYTES, Listen, Message, Rate, SOUND, Told};
+use capstan_talk::{BLOCK_BYTES, Listen, Message, SOUND, Told, Track};
 use rustix::fs::MemfdFlags;
 
 use crate::helper::Helper;
@@ -28,8 +28,10 @@ pub struct Listener {
     /// Where the helper puts a block.
     shared: File,
     helper: Option<Helper>,
+    /// Which sound is wanted, if not the one that is meant for all.
+    wanted: Option<u8>,
     /// What the first helper said. Every later one must say the same.
-    rate: Option<Rate>,
+    track: Option<Track>,
     number: u64,
     /// Helpers in a row that broke with no block in between.
     broken: u32,
@@ -37,24 +39,39 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Starts nothing yet.
+    /// Starts nothing yet. `wanted` is the number of a track, or none for the one that is meant for all.
     ///
     /// # Errors
     /// Where the system gives no memory to share.
-    pub fn new(program: PathBuf, film: PathBuf, patience: Duration) -> io::Result<Self> {
+    pub fn new(
+        program: PathBuf,
+        film: PathBuf,
+        wanted: Option<u8>,
+        patience: Duration,
+    ) -> io::Result<Self> {
         let shared = File::from(rustix::fs::memfd_create("sound", MemfdFlags::CLOEXEC)?);
-        let (helper, rate, here) = (None, None, PhantomData);
-        Ok(Self { program, film, patience, shared, helper, rate, number: 0, broken: 0, here })
+        Ok(Self {
+            program,
+            film,
+            patience,
+            shared,
+            helper: None,
+            wanted,
+            track: None,
+            number: 0,
+            broken: 0,
+            here: PhantomData,
+        })
     }
 
-    /// How many samples a second there are.
+    /// What is heard.
     ///
     /// # Errors
     /// Why there is no sound, for good.
-    pub fn rate(&mut self) -> Result<Rate, Why> {
+    pub fn track(&mut self) -> Result<Track, Why> {
         loop {
             match self.started() {
-                Ok(rate) => return Ok(rate),
+                Ok(track) => return Ok(track),
                 Err(Lost::Over(why)) => return Err(why),
                 Err(Lost::Helper(how)) => self.lose(how)?,
             }
@@ -89,29 +106,31 @@ impl Listener {
     }
 
     /// There is a helper after this, that said what sound there is.
-    fn started(&mut self) -> Result<Rate, Lost> {
-        if let (Some(_), Some(rate)) = (&self.helper, self.rate) {
-            return Ok(rate);
+    fn started(&mut self) -> Result<Track, Lost> {
+        if let (Some(_), Some(track)) = (&self.helper, self.track) {
+            return Ok(track);
         }
-        let told = [self.film.as_os_str(), OsStr::new(SOUND)];
+        let wanted = self.wanted.map(|own| OsString::from(own.to_string()));
+        let mut told = vec![self.film.as_os_str(), OsStr::new(SOUND)];
+        told.extend(wanted.as_deref());
         let helper = Helper::start(&self.program, &told, &[self.shared.as_fd()])
             .map_err(|_error| Lost::Over(Why::NotStarted))?;
         let told = hear(&helper, self.patience)?;
         if !helper.is_locked_in() {
             return Err(Lost::Helper(Broken::NotLockedIn));
         }
-        let rate = match Told::read(&told).map_err(|_malformed| Broken::Nonsense)? {
-            Told::Sound(rate) => rate,
-            Told::Nothing(reason) if self.rate.is_none() => {
+        let track = match Told::read(&told).map_err(|_malformed| Broken::Nonsense)? {
+            Told::Sound(track) => track,
+            Told::Nothing(reason) if self.track.is_none() => {
                 return Err(Lost::Over(Why::Said(reason)));
             }
             Told::Nothing(_) | Told::Block { .. } => return Err(Broken::Nonsense.into()),
         };
-        if self.rate.is_some_and(|own| own != rate) {
+        if self.track.is_some_and(|own| own != track) {
             return Err(Broken::Nonsense.into());
         }
-        (self.helper, self.rate) = (Some(helper), Some(rate));
-        Ok(rate)
+        (self.helper, self.track) = (Some(helper), Some(track));
+        Ok(track)
     }
 
     fn ask(&mut self, from: u64, bytes: &mut [u8]) -> Result<(), Broken> {

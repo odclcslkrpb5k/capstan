@@ -25,6 +25,7 @@
 #   reviewed in that project (its docs/panics.md). The rest is memory running out, and the
 #   standard library's checks of its own channels and threads. A film's content has no part in any:
 #   the player gets fixed messages, checked before they are used, and shows no text from a film.
+#   A track's name (words::track) is made of a number and three small letters that were checked, or a name of ours (reviewed 2026-12-27).
 # capstan-helper: a film is read here, so any of these may be brought about by one, and costs a helper,
 #   which the player replaces. They are memory running out (what a film asks for is reserved with an
 #   error first, so that little is left), and the standard library's own checks: of threads, and of a
@@ -48,17 +49,6 @@ capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_er
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
 capstan bin=capstan: <capstan::player::Player>::ask -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::focus)
 capstan bin=capstan: <capstan::player::Player>::ask -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::set_text)
-capstan bin=capstan: <capstan::player::Player>::begin_sound -> llvm.trap (through <paranoid_ui::program::Program>::proxy)
-capstan bin=capstan: <capstan::player::Player>::begin_sound -> std::process::abort (through <paranoid_ui::program::Program>::proxy)
-capstan bin=capstan: <capstan::player::Player>::begin_sound::{closure#1} -> <alloc::vec::Vec<_, _>>::remove::assert_failed (through <paranoid_ui::program::Proxy>::send)
-capstan bin=capstan: <capstan::player::Player>::begin_sound::{closure#1} -> alloc::alloc::handle_alloc_error (through <paranoid_ui::program::Proxy>::send)
-capstan bin=capstan: <capstan::player::Player>::begin_sound::{closure#1} -> alloc::raw_vec::handle_error (through <paranoid_ui::program::Proxy>::send)
-capstan bin=capstan: <capstan::player::Player>::begin_sound::{closure#1} -> core::option::unwrap_failed (through <paranoid_ui::program::Proxy>::send)
-capstan bin=capstan: <capstan::player::Player>::begin_sound::{closure#1} -> core::panicking::panic (through <paranoid_ui::program::Proxy>::send)
-capstan bin=capstan: <capstan::player::Player>::begin_sound::{closure#1} -> core::panicking::panic_fmt (through <paranoid_ui::program::Proxy>::send)
-capstan bin=capstan: <capstan::player::Player>::begin_sound::{closure#1} -> core::result::unwrap_failed (through <paranoid_ui::program::Proxy>::send)
-capstan bin=capstan: <capstan::player::Player>::begin_sound::{closure#1} -> llvm.trap (through <paranoid_ui::program::Proxy>::send)
-capstan bin=capstan: <capstan::player::Player>::begin_sound::{closure#1} -> std::process::abort (through <paranoid_ui::program::Proxy>::send)
 capstan bin=capstan: <capstan::player::Player>::fail -> alloc::raw_vec::handle_error (through alloc::fmt::format)
 capstan bin=capstan: <capstan::player::Player>::go_typed -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::go_typed -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
@@ -79,6 +69,18 @@ capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#2} -> llvm.
 capstan bin=capstan: <capstan::player::Player>::leave -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::leave -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
 capstan bin=capstan: <capstan::player::Player>::leave -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::set_text)
+capstan bin=capstan: <capstan::player::Player>::listen -> alloc::raw_vec::handle_error (through <(std::path::PathBuf, std::path::PathBuf) as core::clone::Clone>::clone)
+capstan bin=capstan: <capstan::player::Player>::listen -> llvm.trap (through <paranoid_ui::program::Program>::proxy)
+capstan bin=capstan: <capstan::player::Player>::listen -> std::process::abort (through <paranoid_ui::program::Program>::proxy)
+capstan bin=capstan: <capstan::player::Player>::listen::{closure#1} -> <alloc::vec::Vec<_, _>>::remove::assert_failed (through <paranoid_ui::program::Proxy>::send)
+capstan bin=capstan: <capstan::player::Player>::listen::{closure#1} -> alloc::alloc::handle_alloc_error (through <paranoid_ui::program::Proxy>::send)
+capstan bin=capstan: <capstan::player::Player>::listen::{closure#1} -> alloc::raw_vec::handle_error (through <paranoid_ui::program::Proxy>::send)
+capstan bin=capstan: <capstan::player::Player>::listen::{closure#1} -> core::option::unwrap_failed (through <paranoid_ui::program::Proxy>::send)
+capstan bin=capstan: <capstan::player::Player>::listen::{closure#1} -> core::panicking::panic (through <paranoid_ui::program::Proxy>::send)
+capstan bin=capstan: <capstan::player::Player>::listen::{closure#1} -> core::panicking::panic_fmt (through <paranoid_ui::program::Proxy>::send)
+capstan bin=capstan: <capstan::player::Player>::listen::{closure#1} -> core::result::unwrap_failed (through <paranoid_ui::program::Proxy>::send)
+capstan bin=capstan: <capstan::player::Player>::listen::{closure#1} -> llvm.trap (through <paranoid_ui::program::Proxy>::send)
+capstan bin=capstan: <capstan::player::Player>::listen::{closure#1} -> std::process::abort (through <paranoid_ui::program::Proxy>::send)
 capstan bin=capstan: <capstan::player::Player>::say -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::say -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
 capstan bin=capstan: <capstan::player::Player>::say -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::set_text)
@@ -121,17 +123,17 @@ capstan bin=capstan: <capstan_keeper::Keeping<capstan::player::play::{closure#3}
 capstan bin=capstan: <capstan_keeper::Keeping<capstan::player::play::{closure#3}>>::glimpsed -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::read_exact_at)
 capstan bin=capstan: <capstan_keeper::Keeping<capstan::player::play::{closure#3}>>::run -> core::result::unwrap_failed (through core::ptr::drop_glue)
 capstan bin=capstan: <capstan_keeper::Keeping<capstan::player::play::{closure#3}>>::step -> core::option::expect_failed (through <core::time::Duration>::saturating_sub)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> alloc::raw_vec::handle_error (through <&str as core::convert::Into>::into)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> core::result::unwrap_failed (through <std::thread::builder::Builder>::spawn)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> core::result::unwrap_failed (through core::ptr::drop_glue)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> llvm.trap (through <std::thread::builder::Builder>::spawn)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> std::process::abort (through <std::thread::builder::Builder>::spawn)
-capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}>::{closure#0} -> core::result::unwrap_failed (through core::ptr::drop_glue)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> alloc::raw_vec::handle_error (through <&str as core::convert::Into>::into)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> core::result::unwrap_failed (through <std::thread::builder::Builder>::spawn)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> core::result::unwrap_failed (through core::ptr::drop_glue)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> llvm.trap (through <std::thread::builder::Builder>::spawn)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> std::process::abort (through <std::thread::builder::Builder>::spawn)
+capstan bin=capstan: <capstan_sound::Voice>::start::<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}>::{closure#0} -> core::result::unwrap_failed (through core::ptr::drop_glue)
 capstan bin=capstan: <capstan_sound::store::Share as core::clone::Clone>::clone -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
 capstan bin=capstan: <paranoid_ui::shuttle::Shuttle<capstan::player::Message> as paranoid_ui::view::View<capstan::player::Message>>::event -> alloc::raw_vec::handle_error
 capstan bin=capstan: <paranoid_ui::shuttle::Shuttle<capstan::player::Message> as paranoid_ui::view::View<capstan::player::Message>>::event -> core::panicking::panic_fmt
@@ -142,8 +144,8 @@ capstan bin=capstan: <paranoid_ui::shuttle::Shuttle<capstan::player::Message> as
 capstan bin=capstan: <paranoid_ui::shuttle::Shuttle<capstan::player::Message>>::tell -> alloc::raw_vec::handle_error
 capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::Keeper>::start<capstan::player::play::{closure#3}>::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::Keeper>::start<capstan::player::play::{closure#3}>::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::result::unwrap_failed
-capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<<capstan_sound::Voice>::start<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}>::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
-capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<<capstan_sound::Voice>::start<capstan_keeper::listener::Listener, <capstan::player::Player>::begin_sound::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}>::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::result::unwrap_failed
+capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<<capstan_sound::Voice>::start<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}>::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<<capstan_sound::Voice>::start<capstan_keeper::listener::Listener, <capstan::player::Player>::listen::{closure#0}, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}>::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::result::unwrap_failed
 capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<capstan::player::forward::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<capstan::player::forward::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::result::unwrap_failed
 capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<capstan::player::forward::{closure#1}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
@@ -156,6 +158,7 @@ capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (thr
 capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::add_view)
 capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::hide_pointer)
 capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::keep_from_keyboard)
+capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_tip)
 capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
 capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (through <paranoid_ui::widget::Entry>::hint)
 capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (through <paranoid_ui::widget::Label>::new)
@@ -243,15 +246,18 @@ capstan bin=capstan: capstan::player::play::{closure#5} -> llvm.trap (through <a
 capstan bin=capstan: capstan::player::play::{closure#5} -> llvm.trap (through <paranoid_ui::program::Program>::keep_alive)
 capstan bin=capstan: capstan::player::play::{closure#6} -> core::result::unwrap_failed (through <paranoid_ui::app::RunError as alloc::string::ToString>::to_string)
 capstan bin=capstan: capstan::words::clock -> alloc::raw_vec::handle_error (through alloc::fmt::format)
+capstan bin=capstan: capstan::words::language -> alloc::raw_vec::handle_error (through <core::slice::iter::Iter as core::iter::traits::iterator::Iterator>::collect)
+capstan bin=capstan: capstan::words::language::{closure#1} -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::to_owned)
 capstan bin=capstan: capstan::words::name -> alloc::raw_vec::handle_error (through <alloc::string::String as core::iter::traits::collect::Extend>::extend)
 capstan bin=capstan: capstan::words::name -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
-capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> core::option::unwrap_failed (through core::ptr::drop_glue)
-capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
-capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> core::result::unwrap_failed (through core::ptr::drop_glue)
-capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}> -> llvm.trap (through core::ptr::drop_glue)
-capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}>::{closure#0} -> core::option::unwrap_failed (through <core::option::Option>::insert)
-capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}>::{closure#0} -> core::result::unwrap_failed (through <core::option::Option>::insert)
-capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::begin_sound::{closure#1}>::{closure#0} -> llvm.trap (through <core::option::Option>::insert)
+capstan bin=capstan: capstan::words::track -> alloc::raw_vec::handle_error (through alloc::fmt::format)
+capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> core::option::unwrap_failed (through core::ptr::drop_glue)
+capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
+capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> core::result::unwrap_failed (through core::ptr::drop_glue)
+capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}> -> llvm.trap (through core::ptr::drop_glue)
+capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}>::{closure#0} -> core::option::unwrap_failed (through <core::option::Option>::insert)
+capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}>::{closure#0} -> core::result::unwrap_failed (through <core::option::Option>::insert)
+capstan bin=capstan: capstan_sound::work::<capstan_keeper::listener::Listener, pulseaudio::socket_path_from_env, <capstan::player::Player>::listen::{closure#1}>::{closure#0} -> llvm.trap (through <core::option::Option>::insert)
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
 capstan-confine: <std::thread::lifecycle::spawn_unchecked<capstan_confine::settle_glibc::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
@@ -440,6 +446,8 @@ capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::run::{
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::run::{closure#1} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::run::{closure#1} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::run::{closure#1}::{closure#2} -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
+capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::sound::chosen -> alloc::raw_vec::handle_error (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::collect)
+capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::sound::chosen -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::collect)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_talk::handover::take_over::<1> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_talk::handover::take_over::<1> -> core::panicking::panic (through rustix::net::send_recv::msg::recvmsg)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_talk::handover::take_over::<1> -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)
@@ -470,6 +478,9 @@ capstan-keeper: <capstan_keeper::helper::Helper>::start -> llvm.trap (through co
 capstan-keeper: <capstan_keeper::listener::Listener>::ask -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::read_exact_at)
 capstan-keeper: <capstan_keeper::listener::Listener>::block -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
 capstan-keeper: <capstan_keeper::listener::Listener>::new -> core::option::expect_failed (through rustix::fs::memfd_create::memfd_create)
+capstan-keeper: <capstan_keeper::listener::Listener>::started -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new_uninit)
+capstan-keeper: <capstan_keeper::listener::Listener>::started -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+capstan-keeper: <capstan_keeper::listener::Listener>::started::{closure#0} -> alloc::raw_vec::handle_error (through <u8 as alloc::string::ToString>::to_string)
 capstan-keeper: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop::{closure#0}, core::result::Result<std::process::ExitStatus, core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan-keeper: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop::{closure#0}, core::result::Result<std::process::ExitStatus, core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
 capstan-keeper: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop::{closure#0}, core::result::Result<std::process::ExitStatus, core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort

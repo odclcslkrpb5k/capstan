@@ -5,7 +5,7 @@
 
 use crate::{Malformed, Message, Reader, Reason, message};
 
-/// What the helper is told after the name of the film, to be the one for sound.
+/// What the helper is told after the name of the film, to be the one for sound. The number of a [`Track`] may follow.
 pub const SOUND: &str = "sound";
 
 /// Channels of what is played: left and right. The helper makes two of however many there are.
@@ -37,6 +37,38 @@ impl Rate {
     pub fn get(self) -> u32 {
         self.0
     }
+}
+
+/// A language by the three letters that ISO 639-2 has for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Language([u8; 3]);
+
+impl Language {
+    /// None where these are not three small letters, or say that it is not known.
+    #[must_use]
+    pub fn new(letters: [u8; 3]) -> Option<Self> {
+        let is_one = letters.iter().all(u8::is_ascii_lowercase) && letters != *b"und";
+        is_one.then_some(Self(letters))
+    }
+
+    /// Its letters.
+    #[must_use]
+    pub fn letters(self) -> [char; 3] {
+        self.0.map(char::from)
+    }
+}
+
+/// What is heard, of all the sound that a film has: one language, or what those who made it say of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Track {
+    /// Samples a second.
+    pub rate: Rate,
+    /// Which it is, of those that can be played: the first is 0.
+    pub number: u8,
+    /// How many of those there are: more than `number`.
+    pub count: u8,
+    /// If the film says.
+    pub language: Option<Language>,
 }
 
 /// Asks for a block of sound.
@@ -72,7 +104,7 @@ impl Listen {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Told {
     /// First of all: that there is sound.
-    Sound(Rate),
+    Sound(Track),
     /// Instead of that: that there is none to be had.
     Nothing(Reason),
     /// A block is where both can see it.
@@ -87,7 +119,12 @@ impl Told {
     #[must_use]
     pub fn write(self) -> Message {
         match self {
-            Self::Sound(rate) => message(&[&[7], &rate.0.to_le_bytes()]),
+            Self::Sound(own) => message(&[
+                &[7],
+                &own.rate.0.to_le_bytes(),
+                &[own.number, own.count],
+                &own.language.map_or([0; 3], |own| own.0),
+            ]),
             Self::Nothing(reason) => message(&[&[8], &[reason.number()]]),
             Self::Block { number } => message(&[&[9], &number.to_le_bytes()]),
         }
@@ -98,7 +135,16 @@ impl Told {
     pub fn read(message: &Message) -> Result<Self, Malformed> {
         let mut rest = Reader(message);
         let own = match rest.byte()? {
-            7 => Self::Sound(Rate::new(rest.u32()?).ok_or(Malformed)?),
+            7 => {
+                let rate = Rate::new(rest.u32()?).ok_or(Malformed)?;
+                let (number, count) = (rest.byte()?, rest.byte()?);
+                let letters = [rest.byte()?, rest.byte()?, rest.byte()?];
+                let language = Language::new(letters);
+                if number >= count || (language.is_none() && letters != [0; 3]) {
+                    return Err(Malformed);
+                }
+                Self::Sound(Track { rate, number, count, language })
+            }
             8 => Self::Nothing(rest.reason()?),
             9 => Self::Block { number: rest.u64()? },
             _ => return Err(Malformed),

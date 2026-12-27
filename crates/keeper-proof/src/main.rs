@@ -14,7 +14,7 @@ use std::{env, process, thread};
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_talk::{
     Answer, Ask, BLOCK_BYTES, Buffer, Glimpse, LENGTH, Listen, Rate, Reason, SOUND, Size, Told,
-    Wish, take_over,
+    Track, Wish, take_over,
 };
 use capstan_time::Offset;
 
@@ -94,7 +94,10 @@ fn sound(case: &str, path: &Path, talk: &mut UnixStream, first: bool) -> Done {
         )?;
     }
     let rate = if case == "another_film_later" && !first { 44_100 } else { 48_000 };
-    let its = Told::Sound(Rate::new(rate).ok_or("no rate")?);
+    let rate = Rate::new(rate).ok_or("no rate")?;
+    // Which one it was told to be.
+    let number = env::args_os().nth(3).map_or(Ok(0), |own| own.to_string_lossy().parse())?;
+    let its = Told::Sound(Track { rate, number, count: number.saturating_add(1), language: None });
     let first = match case {
         "no_film" => Told::Nothing(Reason::NoFilm),
         "block_first" => Told::Block { number: 1 },
