@@ -60,7 +60,7 @@ mod dies {
     use super::{FORBIDDEN, run};
     cases! { "before ", Some(FORBIDDEN) =>
         open_a_file create_a_file delete_a_file connect connect_here start_a_program memory_file
-        read_a_buffer write_the_film write_another_file read_another_file read_without_a_place
+        read_a_buffer write_the_film write_another_file read_another_file ask_a_device read_without_a_place
         write_an_error resize_a_buffer ask_about_a_file copy_a_descriptor kill_the_player
         outlive_the_player lift_a_limit lock_in_again
     }

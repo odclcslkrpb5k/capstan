@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use capstan_keeper::{Broken, Event, Keeper, Setup, Why};
-use capstan_talk::{Buffer, Glimpse, Reason, Size, Which, Wish};
+use capstan_talk::{Buffer, Glimpse, Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
@@ -78,7 +78,7 @@ fn film() -> Event {
 fn wish(number: u64) -> Wish {
     let buffer = Buffer::new(u8::try_from(number % 4).unwrap()).unwrap();
     let (at, size) = (Offset::from_nanos(15), Size::new(8, 4).unwrap());
-    Wish { number, at, which: Which::Exact, buffer, size, shown: None }
+    Wish { number, at, which: Which::Exact, buffer, size, turn: Quarters::default(), shown: None }
 }
 
 fn shown(number: u64) -> Event {

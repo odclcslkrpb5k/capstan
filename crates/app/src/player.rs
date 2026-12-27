@@ -14,7 +14,7 @@ use std::{env, thread};
 
 use capstan_keeper::{Event, Keeper, Listener, Setup};
 use capstan_sound::{News, Voice, users_server};
-use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Track, Wish};
+use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Track, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
     App, Buffer, Buffers, Button, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key, Label,
@@ -25,7 +25,7 @@ use paranoid_ui::{
 use crate::args::Request;
 use crate::loud::{Hearing, MOST, Said, Volume};
 use crate::pace::Pace;
-use crate::seek::{Asked, Came, Seeker, Way};
+use crate::seek::{Asked, Came, Seeker, View, Way};
 use crate::words;
 
 /// The program that reads films, beside this one.
@@ -93,6 +93,8 @@ enum Message {
     /// It is not to be typed after all.
     Leave,
     Fullscreen,
+    /// Clockwise, or back.
+    Turn(bool),
     Quit,
     Rest(bool),
 }
@@ -152,7 +154,9 @@ struct Player {
     buffers: Buffers,
     name: String,
     seeker: Seeker,
+    /// As large as it is seen, turned as the user wants it.
     film: Option<Size>,
+    turn: Quarters,
     /// How much room the window has for pictures, once there is one.
     room: Option<Size>,
     /// The buffer that the helper may be writing to.
@@ -211,6 +215,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             name: words::name(&request.file),
             seeker: Seeker::new(request.at),
             film: None,
+            turn: Quarters::default(),
             room: None,
             asked: None,
             pace,
@@ -300,6 +305,8 @@ fn key(own: Key) -> Option<Message> {
         Key::End => Message::End,
         Key::Char('f') => Message::Fullscreen,
         Key::Char('q') => Message::Quit,
+        Key::Char('r') => Message::Turn(false),
+        Key::Char('R') => Message::Turn(true),
         Key::Char('g') => Message::Ask(None),
         Key::Char(own) if own.is_ascii_digit() => Message::Ask(Some(own)),
         Key::Escape => Message::Leave,
@@ -381,6 +388,11 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     })
 }
 
+/// A size once it is turned.
+fn turned(size: Size, by: Quarters) -> Size {
+    if by.is_sideways() { Size::new(size.h(), size.w()) } else { size }
+}
+
 /// The size that the helper says, for the toolkit.
 fn ours(size: capstan_talk::Size) -> Size {
     let pixels = |own: u32| i32::try_from(own).unwrap_or(1);
@@ -399,7 +411,7 @@ impl Player {
         program: &'a mut Program<Message>,
     ) -> Result<Option<(&'a mut Ui<Message>, Widgets)>, UiError> {
         if self.shown.is_none() {
-            let window = Window::new(format!("{} - Capstan", self.name));
+            let window = Window::new(self.name.clone());
             let window = window.size(self.film.unwrap_or(NO_FILM)).fitting();
             self.shown = program.open(window, |ui| build(ui, &self.buffers))?;
             self.alive = None;
@@ -473,7 +485,8 @@ impl Player {
         let Some(at) = self.strip.left.front() else { return };
         self.strip.number = self.strip.number.saturating_add(1);
         let own = theirs(self.strip.size)
-            .and_then(|size| Glimpse::new(self.strip.number, time(*at), size));
+            .and_then(|size| Glimpse::new(self.strip.number, time(*at), size))
+            .map(|own| own.with(self.turn));
         if let Some(own) = own {
             self.keeper.glimpse(own);
         }
@@ -513,10 +526,31 @@ impl Player {
         let Some(own) = self.asked.or_else(|| self.free.last().copied()) else { return };
         let size = self.room.map_or(film, |room| fitted(film, room));
         let (Some(buffer), Some(size)) = (buffer_of(own), theirs(size)) else { return };
-        let Some(Asked { number, at, which, size, shown }) = self.seeker.ask(size) else { return };
+        let view = View { size, turn: self.turn };
+        let Some(Asked { number, at, which, shown, .. }) = self.seeker.ask(view) else { return };
         self.free.retain(|free| *free != own);
         self.asked = Some(own);
-        self.keeper.want(Wish { number, at, which, buffer, size, shown });
+        self.keeper.want(Wish { number, at, which, buffer, size, turn: self.turn, shown });
+    }
+
+    /// Turns the film by a quarter, within the window as it is. What was made for the other way is of no use.
+    fn turn(&mut self, program: &mut Program<Message>, is_back: bool) -> Result<(), UiError> {
+        let Some(film) = self.film else { return Ok(()) };
+        self.film = Some(Size::new(film.h(), film.w()));
+        self.turn = self.turn.turned(is_back);
+        let made = [self.next.take().map(|own| own.0), self.waiting.take()];
+        self.free.extend(made.into_iter().flatten().map(|own| own.buffer));
+        self.seeker.lost();
+        self.want();
+        // A small one that is still on its way is known by its number.
+        self.strip.number = self.strip.number.saturating_add(1);
+        self.strip.left.clear();
+        if let Some((window, own)) = self.shown
+            && let Some(ui) = program.window(window)
+        {
+            ui.update_view(own.shuttle, Shuttle::clear_stills)?;
+        }
+        self.set_strip(program)
     }
 
     /// Plays, or stops at the picture that is there.
@@ -639,7 +673,7 @@ impl Player {
     fn hear(&mut self, program: &mut Program<Message>, event: Event) -> Result<(), UiError> {
         match event {
             Event::Film { size, length } => {
-                self.film = Some(ours(size));
+                self.film = Some(turned(ours(size), self.turn));
                 self.seeker.set_length(length);
                 self.want();
                 self.set_strip(program)?;
@@ -822,6 +856,7 @@ impl Player {
         }
         match message {
             Message::Play => self.play(program),
+            Message::Turn(is_back) => self.turn(program, is_back),
             Message::Quit => {
                 // As if the user had closed it.
                 if let Some((window, _)) = self.shown {

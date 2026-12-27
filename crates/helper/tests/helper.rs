@@ -17,7 +17,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use capstan_keeper::{Event, Keeper, Setup, Why};
-use capstan_talk::{Buffer, Glimpse, Reason, Size, Which, Wish};
+use capstan_talk::{Buffer, Glimpse, Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
@@ -59,9 +59,13 @@ impl Player {
     }
 
     fn want(&self, number: u64, at: u64, which: Which, (width, height): (u32, u32)) {
-        let buffer = Buffer::new(u8::try_from(number % 4).unwrap()).unwrap();
         let (at, size) = (Offset::from_nanos(at), Size::new(width, height).unwrap());
-        self.keeper.want(Wish { number, at, which, buffer, size, shown: None });
+        self.want_turned(number, at, which, size, Quarters::default());
+    }
+
+    fn want_turned(&self, number: u64, at: Offset, which: Which, size: Size, turn: Quarters) {
+        let buffer = Buffer::new(u8::try_from(number % 4).unwrap()).unwrap();
+        self.keeper.want(Wish { number, at, which, buffer, size, turn, shown: None });
     }
 
     /// The pixels of a picture, its times, and nothing else heard before it.
@@ -219,7 +223,15 @@ fn the_picture_that_is_shown_is_not_made_again() {
         let want = |number, picture: u64, which| {
             let shown = Some(Offset::from_nanos(begins(shown)));
             let at = Offset::from_nanos(begins(picture + 1) - 1);
-            player.keeper.want(Wish { number, at, which, buffer, size, shown });
+            player.keeper.want(Wish {
+                number,
+                at,
+                which,
+                buffer,
+                size,
+                turn: Quarters::default(),
+                shown,
+            });
         };
         want(1, 30, which);
         assert_eq!(player.hear(), Event::Same { number: 1 });
@@ -471,6 +483,25 @@ fn pictures_are_upright_and_their_pixels_square() {
         let at = (y * 48 + x) * 4;
         let own = &pixels[at..at + 3];
         assert!(own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 12), "{own:?} at {x}, {y}");
+    }
+    // Turned on by the user, it lies as it does in the file, and a small one goes with it.
+    let (size, turn) = (Size::new(64, 48).unwrap(), Quarters::new(1).unwrap());
+    player.want_turned(2, Offset::default(), Which::Exact, size, turn);
+    let (pixels, ..) = player.picture(2, (64, 48));
+    let small = Size::new(12, 9).unwrap();
+    player.keeper.glimpse(Glimpse::new(1, Offset::default(), small).unwrap().with(turn));
+    let Event::Glimpse { pixels: Some(few), .. } = player.hear() else { panic!("no glimpse") };
+    for (x, y, wanted) in
+        [(1, 1, [0, 0, 255]), (3, 1, [0, 255, 0]), (1, 3, [255, 0, 0]), (3, 3, [255, 255, 255])]
+    {
+        for (pixels, wide, high) in [(&pixels, 64, 48), (&few, 12, 9)] {
+            let at = (y * high / 4 * wide + x * wide / 4) * 4;
+            let own = &pixels[at..at + 3];
+            assert!(
+                own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 12),
+                "{own:?} at {x}, {y}"
+            );
+        }
     }
     // Its pixels are twice as wide as high.
     let film = include_str!("../films/quarters-wide.mp4.hex");

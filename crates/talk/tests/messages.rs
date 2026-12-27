@@ -4,7 +4,7 @@
 
 use capstan_talk::{
     Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_GLIMPSE, LONGEST_SIDE, Language, Listen,
-    Malformed, Message, Rate, Reason, Size, Told, Track, Which, Wish,
+    Malformed, Message, Quarters, Rate, Reason, Size, Told, Track, Which, Wish,
 };
 use capstan_time::Offset;
 use proptest::prelude::*;
@@ -22,19 +22,32 @@ fn times() -> impl Strategy<Value = Offset> {
     any::<u64>().prop_map(Offset::from_nanos)
 }
 
+fn turns() -> impl Strategy<Value = Quarters> {
+    (0..4_u8).prop_filter_map("in bounds", Quarters::new)
+}
+
 fn wishes() -> impl Strategy<Value = Wish> {
     let which = prop_oneof![Just(Which::Exact), Just(Which::Near)];
     let shown = prop::option::of(times());
-    (any::<u64>(), times(), which, buffers(), sizes(), shown).prop_map(
-        |(number, at, which, buffer, size, shown)| Wish { number, at, which, buffer, size, shown },
+    (any::<u64>(), times(), which, buffers(), sizes(), turns(), shown).prop_map(
+        |(number, at, which, buffer, size, turn, shown)| Wish {
+            number,
+            at,
+            which,
+            buffer,
+            size,
+            turn,
+            shown,
+        },
     )
 }
 
 fn glimpses() -> impl Strategy<Value = Glimpse> {
     let side = || prop_oneof![Just(LONGEST_GLIMPSE), 1..=LONGEST_GLIMPSE];
-    (any::<u64>(), times(), side(), side()).prop_filter_map("in bounds", |(number, at, w, h)| {
-        Glimpse::new(number, at, Size::new(w, h)?)
-    })
+    (any::<u64>(), times(), side(), side(), turns())
+        .prop_filter_map("in bounds", |(number, at, w, h, turn)| {
+            Some(Glimpse::new(number, at, Size::new(w, h)?)?.with(turn))
+        })
 }
 
 fn reasons() -> impl Strategy<Value = Reason> {
@@ -196,4 +209,12 @@ fn what_is_out_of_bounds_is_refused() {
     let mut bytes = glimpse(LONGEST_GLIMPSE).unwrap().write();
     bytes[21] = 1;
     assert_eq!(Ask::read(&bytes), Err(Malformed));
+    // And how it is turned comes after that.
+    let mut bytes = glimpse(1).unwrap().write();
+    bytes[25] = 4;
+    assert_eq!(Ask::read(&bytes), Err(Malformed));
+    assert_eq!(Quarters::new(4), None);
+    let own = Quarters::default();
+    assert_eq!([own.turned(false).number(), own.turned(true).number()], [1, 3]);
+    assert_eq!(own.turned(true).turned(false), own);
 }

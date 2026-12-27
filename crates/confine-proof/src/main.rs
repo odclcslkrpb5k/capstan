@@ -33,6 +33,7 @@ fn main() -> Done {
         talk: talk.as_fd(),
         film: film.as_fd(),
         buffers: &[buffer.as_fd()],
+        device: None,
     };
     if case == "another_thread" {
         // It never ends: on a busy machine the lock may take seconds to refuse.
@@ -118,6 +119,7 @@ fn act(case: &str, film: &File, buffer: &File, other: &File) -> Done {
         "write_the_film" => drop(film.write_at(b"x", 0)),
         "write_another_file" => drop(other.write_at(b"x", 0)),
         "read_another_file" => drop(other.read_at(&mut [0; 4], 0)),
+        "ask_a_device" => drop(rustix::io::ioctl_fionread(other)),
         "read_without_a_place" => drop((&mut &*film).read(&mut [0; 4])),
         "write_an_error" => drop(io::stderr().write_all(b"x")),
         "resize_a_buffer" => drop(buffer.set_len(1)),
@@ -130,8 +132,12 @@ fn act(case: &str, film: &File, buffer: &File, other: &File) -> Done {
         "outlive_the_player" => drop(rustix::process::set_parent_process_death_signal(None)),
         "lift_a_limit" => drop(rustix::process::getrlimit(Resource::As)),
         "lock_in_again" => {
-            let reach =
-                capstan_confine::Reach { talk: film.as_fd(), film: other.as_fd(), buffers: &[] };
+            let reach = capstan_confine::Reach {
+                talk: film.as_fd(),
+                film: other.as_fd(),
+                buffers: &[],
+                device: None,
+            };
             capstan_confine::lock_in(&reach, LIMITS)?;
         }
         _ => return Err("no such case".into()),

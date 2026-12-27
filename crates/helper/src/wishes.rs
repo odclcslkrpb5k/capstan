@@ -98,6 +98,10 @@ struct Slot {
     glimpse: Option<Glimpse>,
     end: bool,
     track: Option<Track>,
+    /// The last wish was of a drag.
+    is_drag: bool,
+    /// No drag waits for anything, and the first picture is out: small ones may be made beside the rest.
+    is_calm: bool,
     /// Only while the helper works ahead: so it never says anything at the same time as the listener.
     still: Option<Still>,
 }
@@ -108,6 +112,9 @@ pub(crate) struct Wishes {
     slot: Mutex<Slot>,
     came: Condvar,
     stop: AtomicBool,
+    /// For whoever makes small pictures: that there may be something to do, and that a drag began.
+    calm: Condvar,
+    drag: AtomicBool,
 }
 
 impl Wishes {
@@ -125,13 +132,18 @@ impl Wishes {
             let wish = match ask {
                 Some(Ask::Wish(wish)) => Some(wish),
                 Some(Ask::Glimpse(own)) => {
-                    // It stops nothing: it is made when there is time.
                     slot.glimpse = Some(own);
-                    self.came.notify_one();
+                    self.calm.notify_one();
                     continue;
                 }
                 None => None,
             };
+            // One that plays leaves time for small pictures, and a drag has none to give.
+            slot.is_drag = wish.is_some_and(|own| own.which == Which::Near);
+            if slot.is_drag || wish.is_none() {
+                slot.is_calm = false;
+                self.drag.store(true, Ordering::Release);
+            }
             let now = Instant::now();
             slot.track = wish.map(|own| Track::followed(slot.track, own.at, now)).or(slot.track);
             let means = wish.zip(slot.still.as_ref()).map(|(own, still)| (own, still.means(&own)));
@@ -150,26 +162,53 @@ impl Wishes {
             slot.wish = wish;
             self.came.notify_one();
             if slot.end {
+                self.calm.notify_one();
                 return;
             }
         }
     }
 
-    /// Waits for the next wish, or something for the film strip where there is none. None where there will be
-    /// no more.
-    pub(crate) fn next(&self) -> Option<Ask> {
+    /// Lets small pictures be made.
+    fn calm_down(&self, slot: &mut Slot) {
+        slot.is_calm = true;
+        self.calm.notify_one();
+    }
+
+    /// Waits for the next wish. None where there will be no more.
+    pub(crate) fn next(&self) -> Option<Wish> {
         let mut slot = self.open();
         slot.still = None;
-        let none = |slot: &mut Slot| slot.wish.is_none() && slot.glimpse.is_none() && !slot.end;
+        if slot.track.is_some() && slot.wish.is_none() && !slot.end {
+            self.calm_down(&mut slot);
+        }
+        let none = |slot: &mut Slot| slot.wish.is_none() && !slot.end;
         let mut slot = self.came.wait_while(slot, none).unwrap_or_else(PoisonError::into_inner);
         self.stop.store(false, Ordering::Release);
         if slot.end {
             return None;
         }
-        slot.wish.take().map(Ask::Wish).or_else(|| slot.glimpse.take().map(Ask::Glimpse))
+        slot.wish.take()
     }
 
-    /// For later, as a wish came in between. Unless there is a newer one.
+    /// Waits for a small picture to be made, on a thread of its own: beside a film that plays, there is never a time when nothing
+    /// else is wanted. None where there will be no more.
+    pub(crate) fn next_glimpse(&self) -> Option<Glimpse> {
+        let none = |slot: &mut Slot| !(slot.end || slot.is_calm && slot.glimpse.is_some());
+        let slot = self.calm.wait_while(self.open(), none);
+        let mut slot = slot.unwrap_or_else(PoisonError::into_inner);
+        if slot.end {
+            return None;
+        }
+        self.drag.store(false, Ordering::Release);
+        slot.glimpse.take()
+    }
+
+    /// Set as soon as there is no time any more for what [`Self::next_glimpse`] gave last.
+    pub(crate) fn drag(&self) -> &AtomicBool {
+        &self.drag
+    }
+
+    /// For later, as a drag began in between. Unless there is a newer one.
     pub(crate) fn put_back(&self, own: Glimpse) {
         let mut slot = self.open();
         slot.glimpse = slot.glimpse.or(Some(own));
@@ -178,6 +217,10 @@ impl Wishes {
     /// Before work that nobody waits for: where the wishes go. None where one is there already.
     pub(crate) fn meanwhile(&self, still: Still) -> Option<Aim> {
         let mut slot = self.open();
+        // An answer is out by now.
+        if !slot.is_drag && !slot.end {
+            self.calm_down(&mut slot);
+        }
         if slot.wish.is_some() || slot.end {
             return None;
         }
@@ -203,14 +246,15 @@ impl Wishes {
 
 #[cfg(test)]
 mod tests {
-    use capstan_talk::{Buffer, Size};
+    use capstan_talk::{Buffer, Quarters, Size};
 
     use super::*;
 
     fn wish(at: u64, which: Which, shown: Option<u64>) -> Wish {
         let (buffer, size) = (Buffer::new(0).unwrap(), Size::new(8, 8).unwrap());
         let at = Offset::from_nanos(at);
-        Wish { number: 1, at, which, buffer, size, shown: shown.map(Offset::from_nanos) }
+        let (turn, shown) = (Quarters::default(), shown.map(Offset::from_nanos));
+        Wish { number: 1, at, which, buffer, size, turn, shown }
     }
 
     /// Pictures of 10 each: the one at 20 is shown, that at 40 is quick, and those at 0 and 60 are there.
@@ -240,6 +284,50 @@ mod tests {
                 assert_ne!(still.means(&wish(at, Which::Near, shown)), Means::Same, "{at}");
             }
         }
+    }
+
+    /// Beside a film that plays there are always wishes. If each stopped them, there would be no small pictures until it ends.
+    #[test]
+    fn small_pictures_are_made_beside_a_film_that_plays_and_not_in_a_drag() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let wishes = Wishes::default();
+        let small = Glimpse::new(1, Offset::default(), Size::new(8, 8).unwrap()).unwrap();
+        let still = || Still {
+            shown: (Offset::default(), Offset::from_nanos(1)),
+            since: Offset::default(),
+            open: Offset::default(),
+            quick: Vec::new(),
+        };
+        std::thread::scope(|scope| {
+            // Closed as this ends, however it does: else what listens would wait for ever.
+            let ours = ours;
+            scope.spawn(|| wishes.listen(&theirs));
+            let say = |own: Wish| {
+                (&ours).write_all(&own.write()).unwrap();
+                assert_eq!(wishes.next(), Some(own));
+            };
+            say(wish(0, Which::Exact, None));
+            wishes.open().glimpse = Some(small);
+            // Not before the first picture is out.
+            assert!(!wishes.open().is_calm);
+            assert!(wishes.meanwhile(still()).is_some());
+            assert!(wishes.open().is_calm);
+            assert_eq!(wishes.next_glimpse(), Some(small));
+            say(wish(10, Which::Exact, Some(0)));
+            assert!(!wishes.drag().load(Ordering::Acquire) && wishes.open().is_calm);
+            say(wish(500, Which::Near, Some(10)));
+            assert!(wishes.drag().load(Ordering::Acquire) && !wishes.open().is_calm);
+            // Between two pictures of a drag there is no time either.
+            assert!(wishes.meanwhile(still()).is_some());
+            assert!(!wishes.open().is_calm);
+            say(wish(500, Which::Exact, Some(10)));
+            wishes.meanwhile(still());
+            wishes.put_back(small);
+            assert!(wishes.open().is_calm);
+            assert_eq!(wishes.next_glimpse(), Some(small));
+            ours.shutdown(std::net::Shutdown::Both).unwrap();
+            assert_eq!((wishes.next(), wishes.next_glimpse()), (None, None));
+        });
     }
 
     /// However often a wish comes, a step is what is passed in a refresh.

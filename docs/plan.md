@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 46, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 47, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -344,6 +344,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   frames, by a clock that is only counted, and what a user would see of it is judged. So it says the
   same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
   stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
+  The small pictures of the strip have a thread and a reader of their own since 2026-12-27 (Eliminate): made in between, they never came while a film
+  played whose key pictures take longer than one lasts. A drag still stops them.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing, with the
   space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; volume by keys, a slider or the wheel over it, up to 150% with a limiter
   that looks ahead, so that nothing is cut off (Engineer), and muting; saying why there is no

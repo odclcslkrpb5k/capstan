@@ -9,7 +9,7 @@ use std::os::unix::fs::FileExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use capstan_paint::Turn;
-use capstan_talk::{Reason, Size, Which, Wish};
+use capstan_talk::{Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use paranoid_film::{Kind, Sample, Shown, Track};
 
@@ -86,6 +86,12 @@ pub(crate) struct Look {
 }
 
 impl Look {
+    /// The same, and then turned further.
+    pub(crate) fn turned(self, own: Quarters) -> Self {
+        let quarters = self.turn.quarters.wrapping_add(own.number()) & 3;
+        Self { turn: Turn { quarters, ..self.turn }, ..self }
+    }
+
     /// How colours are mixed where the codec says `own`: 2 is that it does not know.
     pub(crate) fn matrix(self, own: u8) -> u8 {
         if own == 2 { self.matrix.unwrap_or(own) } else { own }
@@ -870,7 +876,8 @@ mod tests {
 
     fn wish(wanted: u64, which: Which) -> Wish {
         let (buffer, size) = (Buffer::new(0).unwrap(), Size::new(64, 48).unwrap());
-        Wish { number: 1, at: begins(wanted), which, buffer, size, shown: None }
+        let turn = Quarters::default();
+        Wish { number: 1, at: begins(wanted), which, buffer, size, turn, shown: None }
     }
 
     /// Which picture comes for a wish.

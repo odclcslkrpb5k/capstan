@@ -10,7 +10,7 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use capstan_talk::{Buffer, Size, Which, Wish};
+use capstan_talk::{Buffer, Quarters, Size, Which, Wish};
 use capstan_time::Offset;
 
 use crate::film::{Film, Found, Room};
@@ -81,6 +81,7 @@ impl Replay {
             which: Which::Near,
             buffer: Buffer::new(0).unwrap(),
             size: Size::new(8, 8).unwrap(),
+            turn: Quarters::default(),
             shown: Some(self.shown.get().0),
         }
     }

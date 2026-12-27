@@ -36,6 +36,7 @@
 #   With HEVC (reviewed 2026-12-27): as with H.264, and one kind more: `panic_fmt` where a decoder is dropped (through
 #   drop_glue, let_go_by, a Box, a VecDeque). It is the standard library's OnceLock, which checks that its state is one
 #   of its own. Only the standard library writes that, and nothing of a film.
+#   The thread for the film strip (`strip`, reviewed 2026-12-27) has the same kinds, with a reader of its own.
 # capstan-paint: the same, in the helper too. Sizes of blocks and rows are never 0 where the standard
 #   library divides by them, and the count of bands stays below that of rows.
 capstan bin=capstan: <capstan::loud::Said>::new -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::to_owned)
@@ -107,10 +108,13 @@ capstan bin=capstan: <capstan::player::Player>::set_said::{closure#0} -> core::p
 capstan bin=capstan: <capstan::player::Player>::show -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 capstan bin=capstan: <capstan::player::Player>::show -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 capstan bin=capstan: <capstan::player::Player>::show -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::show_film)
+capstan bin=capstan: <capstan::player::Player>::turn -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+capstan bin=capstan: <capstan::player::Player>::turn -> core::option::unwrap_failed (through <paranoid_ui::ui::Ui>::update_view)
+capstan bin=capstan: <capstan::player::Player>::turn -> llvm.trap (through <paranoid_ui::ui::Ui>::update_view)
 capstan bin=capstan: <capstan::player::Player>::window -> <alloc::vec::Vec<_, _>>::remove::assert_failed (through <paranoid_ui::program::Program>::open)
 capstan bin=capstan: <capstan::player::Player>::window -> alloc::alloc::handle_alloc_error (through <paranoid_ui::program::Program>::open)
+capstan bin=capstan: <capstan::player::Player>::window -> alloc::raw_vec::handle_error (through <alloc::string::String as core::clone::Clone>::clone)
 capstan bin=capstan: <capstan::player::Player>::window -> alloc::raw_vec::handle_error (through <paranoid_ui::program::Program>::open)
-capstan bin=capstan: <capstan::player::Player>::window -> alloc::raw_vec::handle_error (through alloc::fmt::format)
 capstan bin=capstan: <capstan::player::Player>::window -> core::option::expect_failed (through <paranoid_ui::program::Program>::open)
 capstan bin=capstan: <capstan::player::Player>::window -> core::option::unwrap_failed (through <paranoid_ui::program::Program>::open)
 capstan bin=capstan: <capstan::player::Player>::window -> core::panicking::panic (through <paranoid_ui::program::Program>::open)
@@ -282,6 +286,8 @@ capstan-confine: capstan_confine::filter::allowed -> alloc::alloc::handle_alloc_
 capstan-confine: capstan_confine::filter::allowed -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new_uninit)
 capstan-confine: capstan_confine::filter::allowed -> alloc::alloc::handle_alloc_error (through <alloc::collections::btree::map::BTreeMap>::insert)
 capstan-confine: capstan_confine::filter::allowed -> alloc::raw_vec::handle_error (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
+capstan-confine: capstan_confine::filter::allowed -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+capstan-confine: capstan_confine::filter::allowed -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 capstan-confine: capstan_confine::filter::allowed -> alloc::raw_vec::handle_error (through <seccompiler::backend::rule::SeccompRule as core::clone::Clone>::clone)
 capstan-confine: capstan_confine::filter::allowed -> core::option::unwrap_failed (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
 capstan-confine: capstan_confine::filter::allowed -> core::option::unwrap_failed (through <alloc::collections::btree::map::BTreeMap>::insert)
@@ -295,6 +301,7 @@ capstan-confine: capstan_confine::filter::allowed -> core::slice::sort::shared::
 capstan-confine: capstan_confine::filter::allowed -> llvm.trap (through <[(i64, alloc::vec::Vec); 21] as core::convert::Into>::into)
 capstan-confine: capstan_confine::filter::allowed -> llvm.trap (through <alloc::collections::btree::map::BTreeMap>::insert)
 capstan-confine: capstan_confine::filter::allowed -> llvm.trap (through core::ptr::drop_glue)
+capstan-confine: capstan_confine::filter::allowed::{closure#1} -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new_uninit)
 capstan-confine: capstan_confine::filter::on -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 capstan-confine: capstan_confine::filter::on::{closure#0} -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new_uninit)
 capstan-confine: capstan_confine::filter::turn_on -> alloc::alloc::handle_alloc_error (through <[(i64, alloc::vec::Vec); 1] as core::convert::Into>::into)
@@ -425,6 +432,7 @@ capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::voice
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::wishes::Wishes>::listen -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as alloc::io::read::Read>::read_exact)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <capstan_helper::wishes::Wishes>::listen -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <std::thread::lifecycle::spawn_unchecked<capstan_helper::run::{closure#1}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+capstan-helper bin=capstan-helper features=aac,h264,hevc: <std::thread::lifecycle::spawn_unchecked<capstan_helper::run::{closure#1}::{closure#1}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <std::thread::lifecycle::spawn_unchecked<paranoid_h264::parallel::run<(), <paranoid_h264::run::Run>::read<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, core::ops::range::RangeInclusive<usize>>, <capstan_helper::film::Film>::glimpse::{closure#2}>::{closure#6}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> alloc::raw_vec::handle_error
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <std::thread::lifecycle::spawn_unchecked<paranoid_h264::parallel::run<(), <paranoid_h264::run::Run>::read<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, core::ops::range::RangeInclusive<usize>>, <capstan_helper::film::Film>::glimpse::{closure#2}>::{closure#6}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <std::thread::lifecycle::spawn_unchecked<paranoid_h264::parallel::run<(), <paranoid_h264::run::Run>::read<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, core::ops::range::RangeInclusive<usize>>, <capstan_helper::film::Film>::glimpse::{closure#2}>::{closure#6}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_const::panic_const_add_overflow
@@ -439,9 +447,9 @@ capstan-helper bin=capstan-helper features=aac,h264,hevc: <std::thread::lifecycl
 capstan-helper bin=capstan-helper features=aac,h264,hevc: <std::thread::lifecycle::spawn_unchecked<paranoid_hevc::parallel::run<(), <paranoid_hevc::run::Run>::read<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, core::ops::range::RangeInclusive<usize>>, <capstan_helper::film::Stretch>::picture<<capstan_helper::film::Film>::work_ahead::{closure#4}, <capstan_helper::film::Film>::work_ahead::{closure#5}>::{closure#0}>::{closure#5}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::contained::<(), capstan_helper::run::{closure#1}::{closure#4}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::contained::<alloc::vec::Vec<[f32; 2]>, <capstan_helper::sound::Sound>::serve::{closure#0}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
+capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::contained::<bool, capstan_helper::strip::{closure#0}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::contained::<capstan_helper::sound::Sound, capstan_helper::listen::{closure#0}::{closure#0}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::contained::<core::option::Option<(capstan_talk::Answer, core::option::Option<(capstan_time::Offset, capstan_time::Offset)>)>, capstan_helper::run::{closure#1}::{closure#3}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
-capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::contained::<core::result::Result<(), core::option::Option<capstan_talk::Reason>>, capstan_helper::run::{closure#1}::{closure#1}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::listen -> alloc::alloc::handle_alloc_error (through <core::result::Result as core::ops::try_trait::FromResidual>::from_residual)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::listen -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::listen -> core::slice::index::slice_index_fail (through <std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
@@ -465,6 +473,8 @@ capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::run::{
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::run::{closure#1}::{closure#2} -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::sound::chosen -> alloc::raw_vec::handle_error (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::collect)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::sound::chosen -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::collect)
+capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::strip -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_helper::strip -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_talk::handover::take_over::<1> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_talk::handover::take_over::<1> -> core::panicking::panic (through rustix::net::send_recv::msg::recvmsg)
 capstan-helper bin=capstan-helper features=aac,h264,hevc: capstan_talk::handover::take_over::<1> -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)

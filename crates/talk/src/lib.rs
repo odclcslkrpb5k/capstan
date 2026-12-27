@@ -73,6 +73,35 @@ impl Buffer {
     }
 }
 
+/// Quarters of a turn, clockwise, that the user wants a film turned by, beyond how it says itself that it is upright: below 4.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Quarters(u8);
+
+impl Quarters {
+    /// None where it is a whole turn or more.
+    #[must_use]
+    pub fn new(number: u8) -> Option<Self> {
+        (number < 4).then_some(Self(number))
+    }
+
+    #[must_use]
+    pub fn number(self) -> u8 {
+        self.0
+    }
+
+    /// One further clockwise, or back.
+    #[must_use]
+    pub fn turned(self, is_back: bool) -> Self {
+        Self(self.0.saturating_add(if is_back { 3 } else { 1 }) & 3)
+    }
+
+    /// Whether width and height change places.
+    #[must_use]
+    pub fn is_sideways(self) -> bool {
+        self.0 & 1 == 1
+    }
+}
+
 /// Which picture will do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
@@ -93,9 +122,10 @@ pub struct Wish {
     pub which: Which,
     /// Where to put it.
     pub buffer: Buffer,
-    /// How large to make it.
+    /// How large to make it, once it is turned.
     pub size: Size,
-    /// When the picture begins that is on the screen in that size, if one is. The same is not made again.
+    pub turn: Quarters,
+    /// When the picture begins that is on the screen in that size and turned so, if one is. The same is not made again.
     pub shown: Option<Offset>,
 }
 
@@ -109,13 +139,19 @@ pub struct Glimpse {
     number: u64,
     at: Offset,
     size: Size,
+    turn: Quarters,
 }
 
 impl Glimpse {
     /// None where a side is longer than [`LONGEST_GLIMPSE`].
     #[must_use]
     pub fn new(number: u64, at: Offset, size: Size) -> Option<Self> {
-        (size.width.max(size.height) <= LONGEST_GLIMPSE).then_some(Self { number, at, size })
+        (size.width.max(size.height) <= LONGEST_GLIMPSE).then_some(Self {
+            number,
+            at,
+            size,
+            turn: Quarters::default(),
+        })
     }
 
     /// Larger with each. The answer repeats it.
@@ -130,17 +166,28 @@ impl Glimpse {
         self.at
     }
 
-    /// How large to make it.
+    /// How large to make it, once it is turned.
     #[must_use]
     pub fn size(self) -> Size {
         self.size
+    }
+
+    /// The same, turned.
+    #[must_use]
+    pub fn with(self, turn: Quarters) -> Self {
+        Self { turn, ..self }
+    }
+
+    #[must_use]
+    pub fn turn(self) -> Quarters {
+        self.turn
     }
 
     /// As it is sent.
     #[must_use]
     pub fn write(self) -> Message {
         let (number, at) = (self.number.to_le_bytes(), self.at.nanos().to_le_bytes());
-        message(&[&[2], &number, &at, &size_bytes(self.size)])
+        message(&[&[2], &number, &at, &size_bytes(self.size), &[self.turn.0]])
     }
 }
 
@@ -162,7 +209,9 @@ impl Ask {
             1 => Self::Wish(Wish::read(&mut rest)?),
             2 => {
                 let (number, at, size) = (rest.u64()?, rest.time()?, rest.size()?);
-                Self::Glimpse(Glimpse::new(number, at, size).ok_or(Malformed)?)
+                Self::Glimpse(
+                    Glimpse::new(number, at, size).ok_or(Malformed)?.with(rest.quarters()?),
+                )
             }
             _ => return Err(Malformed),
         };
@@ -284,6 +333,10 @@ impl Reader<'_> {
         Buffer::new(self.byte()?).ok_or(Malformed)
     }
 
+    fn quarters(&mut self) -> Result<Quarters, Malformed> {
+        Quarters::new(self.byte()?).ok_or(Malformed)
+    }
+
     fn reason(&mut self) -> Result<Reason, Malformed> {
         Reason::ALL.get(usize::from(self.byte()?)).copied().ok_or(Malformed)
     }
@@ -323,7 +376,7 @@ impl Wish {
             &self.number.to_le_bytes(),
             &self.at.nanos().to_le_bytes(),
             &size_bytes(self.size),
-            &[self.buffer.0, which, u8::from(shown.is_some())],
+            &[self.buffer.0, which, self.turn.0, u8::from(shown.is_some())],
             &shown.unwrap_or_default(),
         ])
     }
@@ -336,12 +389,13 @@ impl Wish {
             1 => Which::Near,
             _ => return Err(Malformed),
         };
+        let turn = rest.quarters()?;
         let shown = match rest.byte()? {
             0 => None,
             1 => Some(rest.time()?),
             _ => return Err(Malformed),
         };
-        Ok(Self { number, at, which, buffer, size, shown })
+        Ok(Self { number, at, which, buffer, size, turn, shown })
     }
 }
 

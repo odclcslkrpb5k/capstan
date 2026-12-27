@@ -39,6 +39,27 @@ const FREE: [i64; 21] = [
     libc::SYS_close,
 ];
 
+/// What Intel's driver asks of its device once it has started, by the numbers in the system's `i915_drm.h`, and
+/// `drm.h` for the first. Seen in a trial: `docs/trials.md`.
+const DRIVER: [u64; 10] = [
+    0x09, // GEM_CLOSE
+    0x57, // GEM_BUSY
+    0x5B, // GEM_CREATE
+    0x5F, // GEM_SET_DOMAIN
+    0x61, // GEM_SET_TILING
+    0x64, // GEM_MMAP_OFFSET
+    0x66, // GEM_MADVISE
+    0x69, // GEM_EXECBUFFER2
+    0x6C, // GEM_WAIT
+    0x72, // GET_RESET_STATS
+];
+
+/// Where a request says whose it is, and its number there. The rest is a size, which the system takes from its own table.
+const REQUEST: u64 = 0xFFFF;
+
+/// Requests to a graphics processor: `DRM_IOCTL_BASE`, the letter d, where a request says whose it is.
+const GRAPHICS: u64 = 0x6400;
+
 /// What makes a new thread, and not a new process.
 const THREAD: i32 =
     libc::CLONE_VM | libc::CLONE_FS | libc::CLONE_FILES | libc::CLONE_SIGHAND | libc::CLONE_THREAD;
@@ -84,7 +105,17 @@ fn allowed(reach: &Reach<'_>) -> Result<BTreeMap<i64, Vec<Rule>>, BackendError> 
     // Memory from no file, that is never run as a program. Not only private: random numbers are kept
     // in a kind that the system may drop.
     let anonymous = has(3, libc::MAP_ANONYMOUS)?;
-    list.insert(libc::SYS_mmap, vec![Rule::new(vec![lacks(2, libc::PROT_EXEC)?, anonymous])?]);
+    let mut mapped = vec![Rule::new(vec![lacks(2, libc::PROT_EXEC)?, anonymous])?];
+    if let Some(device) = reach.device {
+        let device = bits(device);
+        mapped.push(Rule::new(vec![lacks(2, libc::PROT_EXEC)?, is(4, Is::Eq, device)?])?);
+        let one = |number| {
+            let request = is(1, Is::MaskedEq(REQUEST), GRAPHICS | number)?;
+            Rule::new(vec![is(0, Is::Eq, device)?, request])
+        };
+        list.insert(libc::SYS_ioctl, DRIVER.into_iter().map(one).collect::<Result<_, _>>()?);
+    }
+    list.insert(libc::SYS_mmap, mapped);
     list.insert(libc::SYS_mprotect, vec![Rule::new(vec![lacks(2, libc::PROT_EXEC)?])?]);
     list.insert(libc::SYS_clone, vec![Rule::new(vec![has(0, THREAD)?])?]);
     // `absent` answers it.
@@ -96,18 +127,110 @@ fn allowed(reach: &Reach<'_>) -> Result<BTreeMap<i64, Vec<Rule>>, BackendError> 
     Ok(list)
 }
 
+fn program(
+    list: BTreeMap<i64, Vec<Rule>>,
+    otherwise: Action,
+    listed: Action,
+) -> Result<BpfProgram, BackendError> {
+    SeccompFilter::new(list, otherwise, listed, TargetArch::x86_64)?.try_into()
+}
+
+/// The filter that ends the process at what is not on the list.
+fn only_listed(reach: &Reach<'_>) -> Result<BpfProgram, BackendError> {
+    allowed(reach).and_then(|list| program(list, Action::KillProcess, Action::Allow))
+}
+
 /// Turns the filters on for all threads.
 pub(crate) fn turn_on(reach: &Reach<'_>) -> Result<(), Error> {
-    let program = |list, otherwise, listed| -> Result<BpfProgram, BackendError> {
-        SeccompFilter::new(list, otherwise, listed, TargetArch::x86_64)?.try_into()
-    };
     // `clone3` hides in memory what it is to make, where no filter sees it. If the system seems to
     // lack it, glibc takes `clone`.
     let lacking = Action::Errno(libc::ENOSYS.cast_unsigned());
     let absent = program([(libc::SYS_clone3, Vec::new())].into(), Action::Allow, lacking);
-    let listed = allowed(reach)
-        .and_then(|list| program(list, Action::KillProcess, Action::Allow))
-        .map_err(Error::Backend)?;
+    let listed = only_listed(reach).map_err(Error::Backend)?;
     seccompiler::apply_filter_all_threads(&absent.map_err(Error::Backend)?)?;
     seccompiler::apply_filter_all_threads(&listed)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::os::fd::AsFd as _;
+
+    use super::*;
+
+    /// What the system does with a call, by the filter itself: it is a program for a machine with one number in hand
+    /// (`linux/filter.h`). So calls can be tried that only a driver makes.
+    fn is_allowed(program: &BpfProgram, call: i64, arguments: [u64; 6]) -> bool {
+        // As the filter sees a call (`seccomp_data`): its number, the kind of machine, its place, and what it is given.
+        let call = u32::try_from(call).unwrap();
+        let mut seen = vec![call, 0xC000_003E, 0, 0];
+        for own in arguments {
+            let halves = [own & 0xFFFF_FFFF, own >> 32];
+            seen.extend(halves.map(|half| u32::try_from(half).unwrap()));
+        }
+        let (mut at, mut hand) = (0, 0_u32);
+        loop {
+            let step = &program[at];
+            let jump = |holds: bool| usize::from(if holds { step.jt } else { step.jf });
+            at = at.saturating_add(1);
+            match step.code {
+                0x20 => hand = seen[usize::try_from(step.k).unwrap() / 4],
+                0x54 => hand &= step.k,
+                0x05 => at = at.saturating_add(usize::try_from(step.k).unwrap()),
+                0x15 => at = at.saturating_add(jump(hand == step.k)),
+                0x25 => at = at.saturating_add(jump(hand > step.k)),
+                0x35 => at = at.saturating_add(jump(hand >= step.k)),
+                0x06 => return step.k == libc::SECCOMP_RET_ALLOW,
+                other => panic!("a step that is not known: {other:#x}"),
+            }
+        }
+    }
+
+    /// The numbers of a device and of another file, and what each may do with and without a device.
+    fn with_device(look: impl Fn([u64; 2], &BpfProgram, &BpfProgram)) {
+        let files = [(); 4].map(|()| File::open("/dev/null").unwrap());
+        let [talk, film, buffer, device] = files.each_ref().map(|own| own.as_fd());
+        let buffers = [buffer];
+        let without = Reach { talk, film, buffers: &buffers, device: None };
+        let with = Reach { device: Some(device.as_raw_fd()), ..without };
+        let numbers = [device, film].map(|own| bits(own.as_raw_fd()));
+        look(numbers, &only_listed(&with).unwrap(), &only_listed(&without).unwrap());
+    }
+
+    #[test]
+    fn a_driver_asks_its_device_for_what_was_seen_and_nothing_else() {
+        with_device(|[device, film], with, without| {
+            let mut allowed = Vec::new();
+            for request in 0..=REQUEST {
+                // Both ways, and sixteen bytes long, as many of them are.
+                let ask = |on| [on, 0xC010_0000 | request, 0, 0, 0, 0];
+                if is_allowed(with, libc::SYS_ioctl, ask(device)) {
+                    allowed.push(request);
+                }
+                assert!(!is_allowed(with, libc::SYS_ioctl, ask(film)), "{request:#x}");
+                assert!(!is_allowed(without, libc::SYS_ioctl, ask(device)), "{request:#x}");
+            }
+            assert_eq!(allowed, DRIVER.map(|own| 0x6400 | own));
+        });
+    }
+
+    #[test]
+    fn only_a_device_is_mapped_and_never_run() {
+        with_device(|[device, film], with, without| {
+            let map = |program, protection, flags, file| {
+                let asked = [0, 4096, bits(protection), bits(flags), file, 0];
+                is_allowed(program, libc::SYS_mmap, asked)
+            };
+            let (read, run) = (libc::PROT_READ | libc::PROT_WRITE, libc::PROT_EXEC);
+            assert!(map(with, read, libc::MAP_SHARED, device));
+            assert!(!map(with, read | run, libc::MAP_SHARED, device));
+            assert!(!map(with, read, libc::MAP_SHARED, film));
+            assert!(!map(without, read, libc::MAP_SHARED, device));
+            let none = u64::from(u32::MAX);
+            for program in [with, without] {
+                let own = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS;
+                assert!(map(program, read, own, none) && !map(program, run, own, none));
+            }
+        });
+    }
 }

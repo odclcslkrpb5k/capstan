@@ -52,7 +52,7 @@ fn main() -> Done {
     let film = open_film(&path)?;
     if case != "not_locked_in" {
         let each = buffers.each_ref().map(|buffer| buffer.as_fd());
-        let reach = Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &each };
+        let reach = Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &each, device: None };
         lock_in(&reach, LIMITS)?;
     }
     let width = if case == "another_film_later" && !first { 99 } else { 100 };
@@ -89,7 +89,12 @@ fn sound(case: &str, path: &Path, talk: &mut UnixStream, first: bool) -> Done {
     let film = open_film(path)?;
     if case != "not_locked_in" {
         lock_in(
-            &Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &[shared.as_fd()] },
+            &Reach {
+                talk: talk.as_fd(),
+                film: film.as_fd(),
+                buffers: &[shared.as_fd()],
+                device: None,
+            },
             LIMITS,
         )?;
     }

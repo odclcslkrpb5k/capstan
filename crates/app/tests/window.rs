@@ -140,11 +140,13 @@ mod window {
                 let children = self.x.query_tree(self.root).ok()?.reply().ok()?.children;
                 children.into_iter().find_map(|own| {
                     let state = self.x.get_window_attributes(own).ok()?.reply().ok()?.map_state;
-                    let name = AtomEnum::WM_NAME;
-                    let title = self.x.get_property(false, own, name, AtomEnum::ANY, 0, 200);
-                    let title =
-                        String::from_utf8_lossy(&title.ok()?.reply().ok()?.value).into_owned();
-                    (state == MapState::VIEWABLE && title.contains("Capstan"))
+                    let text = |name: AtomEnum| {
+                        let own = self.x.get_property(false, own, name, AtomEnum::ANY, 0, 200);
+                        let own = own.ok()?.reply().ok()?.value;
+                        Some(String::from_utf8_lossy(&own).into_owned())
+                    };
+                    let (title, class) = (text(AtomEnum::WM_NAME)?, text(AtomEnum::WM_CLASS)?);
+                    (state == MapState::VIEWABLE && class.contains("capstan"))
                         .then_some((own, title))
                 })
             })
@@ -201,6 +203,15 @@ mod window {
             self.fake(KEY_RELEASE_EVENT, code, 0, 0);
         }
 
+        /// With Shift, whose key is held around it.
+        fn shifted(&self, keysym: u32) {
+            /// Shift on the left, as X's own keyboards have it.
+            const SHIFT: u8 = 50;
+            self.fake(KEY_PRESS_EVENT, SHIFT, 0, 0);
+            self.key(keysym);
+            self.fake(KEY_RELEASE_EVENT, SHIFT, 0, 0);
+        }
+
         fn see(&self, window: u32, (x, y): (u16, u16), wanted: [u8; 3]) {
             wait_for("the picture", || {
                 let own = self.pixel(window, x, y);
@@ -213,7 +224,7 @@ mod window {
     fn it_shows_the_picture_of_the_time_that_is_asked_for() {
         let screen = Screen::new("greys.ivf", &bytes(GREYS), &["--at", "1.2513"]);
         let (window, title) = screen.window();
-        assert_eq!(title, "greys.ivf - Capstan");
+        assert_eq!(title, "greys.ivf");
         see_picture(&screen, window, 30);
     }
 
@@ -240,6 +251,40 @@ mod window {
         screen.see(window, (3, 3), [0, 0, 255]);
         let last = |own: u16| own.saturating_sub(4);
         screen.see(window, (last(width), last(height)), [255, 255, 255]);
+    }
+
+    /// Clockwise with r and back with R, in the window as it is: 1200 by 900 is what a picture on its side has room for.
+    #[test]
+    fn r_turns_the_film() {
+        let film = include_str!("../../helper/films/quarters-large.mp4.hex");
+        let screen = Screen::of_size("2000x1500", "turns.mp4", &bytes(film), &[]);
+        let (window, _) = screen.window();
+        screen.rest(window);
+        see_quarters(&screen, window, (1600, 1200));
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        // It is 900 wide now, with 350 of nothing on both sides.
+        let [red, green, blue, white] = [[0, 0, 255], [0, 255, 0], [255, 0, 0], [255, 255, 255]];
+        let see = |[first, second, third, fourth]: [[u8; 3]; 4]| {
+            for (x, y, wanted) in
+                [(575, 300, first), (1025, 300, second), (575, 900, third), (1025, 900, fourth)]
+            {
+                screen.see(window, (x, y), wanted);
+            }
+            screen.see(window, (300, 600), [0, 0, 0]);
+        };
+        screen.key(0x72);
+        see([blue, red, white, green]);
+        assert_eq!(screen.size(window), (1600, 1200));
+        // Half round it is as large as at first, and only its places tell.
+        screen.key(0x72);
+        screen.see(window, (400, 300), white);
+        screen.see(window, (1200, 900), red);
+        for _ in 0..3 {
+            screen.shifted(0x72);
+        }
+        see([green, white, red, blue]);
+        screen.key(0x72);
+        see_quarters(&screen, window, (1600, 1200));
     }
 
     /// 1600 by 1200 on a screen of half that.
@@ -696,7 +741,7 @@ mod window {
     fn what_is_no_film_is_said() {
         let mut screen = Screen::new("letter.txt", b"Dear reader, this is no film at all.", &[]);
         let (_, title) = screen.window();
-        assert_eq!(title, "letter.txt - Capstan");
+        assert_eq!(title, "letter.txt");
         let mut errors = BufReader::new(screen.player.stderr.take().unwrap());
         let mut said = String::new();
         errors.read_line(&mut said).unwrap();

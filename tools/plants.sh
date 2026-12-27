@@ -64,6 +64,9 @@ plant_lost_test() { sed -i 'N;/^#\[test\]\nfn every_error_says_what_is_wrong/,/^
 plant_reads_any_file() { sed -i 's/list.insert(libc::SYS_pread64, on(&\[reach.film\])?);/list.insert(libc::SYS_pread64, Vec::new());/' "$filter"; }
 plant_calls_allowed() { sed -i 's/program(list, Action::KillProcess, Action::Allow)/program(list, Action::Allow, Action::Allow)/' "$filter"; }
 plant_runs_new_processes() { sed -i 's/has(0, THREAD)/has(0, THREAD.min(0))/' "$filter"; }
+plant_any_device_asked() { sed -i 's/^            Rule::new(vec!\[is(0, Is::Eq, device)?, request\])$/            Rule::new(vec![is(0, Is::Ge, bits(0))?, request])/' "$filter"; }
+plant_device_asked_anything() { sed -i 's/^const REQUEST: u64 = 0xFFFF;$/const REQUEST: u64 = 0xFF00;/' "$filter"; }
+plant_device_run_as_a_program() { sed -i 's/^        mapped.push(Rule::new(vec!\[lacks(2, libc::PROT_EXEC)?, /        mapped.push(Rule::new(vec![lacks(2, libc::PROT_NONE)?, /' "$filter"; }
 plant_half_locked_in() { sed -i 's/return Ok(false);/return Ok(threads == 0);/' "$confine"; }
 plant_endless_buffer() { sed -i 's/limit(Resource::Fsize, limits.buffer,/limit(Resource::Fsize, limits.memory,/' "$confine"; }
 plant_glibc_unsettled() { sed -i 's/^    settle_glibc()?;$/    let _ = settle_glibc;/' "$confine"; }
@@ -87,7 +90,7 @@ plant_colours_shifted() { sed -i 's/Some(true) => middle.saturating_sub(whole \/
 plant_lines_flicker() { sed -i 's/from.checked_div(to).and_then(NonZeroUsize::new)/from.checked_div(to).and(NonZeroUsize::new(1))/' "$paint_scale"; }
 plant_panic_not_contained() { sed -i 's/panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Reason::Damaged))/panic::catch_unwind(AssertUnwindSafe(|| ())).map_or(Err(Reason::Damaged), |()| work())/' "$helper_main"; }
 plant_offset_forgotten() { sed -i 's/seeker: Seeker::new(request.at),/seeker: Seeker::new(Offset::from_nanos(request.at.nanos().min(1))),/' "$player"; }
-plant_window_of_any_size() { sed -i 's/^                self.film = Some(ours(size));/                self.film = Some(ours(size)).filter(|own| own.w() < 0);/' "$player"; }
+plant_window_of_any_size() { sed -i 's/^                self.film = Some(turned(ours(size), self.turn));/                self.film = Some(turned(ours(size), self.turn)).filter(|own| own.w() < 0);/' "$player"; }
 plant_room_ignored() { sed -i 's/^        let size = self.room.map_or(film, |room| fitted(film, room));/        let size = self.room.map_or(film, |_| film);/' "$player"; }
 plant_failure_unsaid() { sed -i 's/^        drop(writeln!(io::stderr(), "capstan: {what}"));$/        drop(writeln!(io::sink(), "capstan: {what}"));/' "$player"; }
 plant_name_in_disguise() { sed -i 's/shown.extend(sign.escape_debug());/shown.extend(sign.to_lowercase());/' "$words"; }
@@ -104,7 +107,7 @@ plant_others_forgotten() { sed -i 's/own.run.let_go_by(rest.min(next.max(others 
 plant_near_is_later() { sed -i 's/let Some(latest) = self.sample(wanted).map(|own| own.shown) else/let Some(latest) = self.sample(wanted).map(|_own| i64::MAX) else/' "$film"; }
 plant_against_the_drag() { sed -i 's/if self.is_back { from > own.from } else { from < own.from };/if self.is_back { from < own.from } else { from > own.from };/' "$seek"; }
 plant_late_answer_taken() { sed -i 's/self.asked.take_if(|own| own.number == number)/self.asked.take_if(|own| own.number >= number)/' "$seek"; }
-plant_same_size_starts_over() { sed -i 's/match self.asked.filter(|own| own.size == size) {/match self.asked.filter(|own| own.size != size) {/' "$seek"; }
+plant_same_size_starts_over() { sed -i 's/match self.asked.filter(|own| own.view == view) {/match self.asked.filter(|own| own.view != view) {/' "$seek"; }
 plant_controls_stay() { sed -i 's/^const REST: Duration = Duration::from_secs(2);/const REST: Duration = Duration::from_secs(2000);/' "$player"; }
 plant_quick_row_differs() { sed -i 's/\*pair = \[\*one, between(\*one, \*next, WHOLE \/ 2)\];/*pair = [*one, between(*one, *next, WHOLE \/ 4)];/' crates/paint/src/scale.rs; }
 plant_same_believed_of_none() { sed -i 's/Answer::Same { .. } if wish.shown.is_none() => return/Answer::Same { .. } if wish.number == 0 => return/' crates/keeper/src/helper.rs; }
@@ -113,6 +116,9 @@ plant_lost_picture_counts() { sed -i 's/(self.shown, self.is_done) = (None, fals
 plant_idle_time_wasted() { sed -i 's/^const MOST_TURNS: u32 = 128;/const MOST_TURNS: u32 = 0;/' "$helper_main"; }
 plant_every_wish_stops_the_work() { sed -i 's/!(self.since..self.open).contains(&wish.at)/!(self.open..self.open).contains(\&wish.at)/' "$wishes"; }
 plant_farther_one_offered() { sed -i 's/wish.at >= halfway(from, \*own));/wish.at >= halfway(*own, *own));/' "$film"; }
+plant_strip_waits_for_the_end() { sed -i 's/^            slot.is_drag = wish.is_some_and(|own| own.which == Which::Near);$/            slot.is_drag = wish.is_some();/' "$wishes"; }
+plant_turned_the_wrong_way() { sed -i 's/^        self.turn = self.turn.turned(is_back);$/        self.turn = self.turn.turned(!is_back);/' "$player"; }
+plant_other_turn_is_the_same() { sed -i 's/^            Some(Asked { at, .. }) if at == self.at => return None,$/&\n            _ if self.is_done \&\& self.view.map(|own| own.size) == Some(view.size) => return None,/' "$seek"; }
 plant_drag_back_unseen() { sed -i 's/own.aim.is_back } else { at < own.from };/own.aim.is_back } else { at > own.from };/' "$wishes"; }
 plant_next_stretch_left_out() { sed -i 's/firsts.iter().take(2).any(/firsts.iter().take(1).any(/' "$film"; }
 plant_first_digit_lost() { sed -i "s/^        text.extend(digit);/        text.extend(digit.filter(char::is_ascii_punctuation));/" "$player"; }

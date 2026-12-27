@@ -6,7 +6,7 @@
 mod filter;
 
 use std::fs::File;
-use std::os::fd::BorrowedFd;
+use std::os::fd::{BorrowedFd, RawFd};
 use std::path::Path;
 use std::time::Duration;
 use std::{env, fmt, fs, io, panic, thread};
@@ -42,6 +42,10 @@ pub struct Reach<'a> {
     pub film: BorrowedFd<'a>,
     /// The frame buffers: written, at a place that is named each time.
     pub buffers: &'a [BorrowedFd<'a>],
+    /// The graphics processor, for the one process that has its driver: mapped, and told what a driver that has
+    /// started still tells it. That is far more than the rest, and why no other process has it.
+    /// By its number, as the driver opened it.
+    pub device: Option<RawFd>,
 }
 
 /// What a locked process can take of the machine, in bytes.

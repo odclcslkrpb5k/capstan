@@ -1,10 +1,10 @@
 # How many tests each test binary has (TS-6). After adding tests, run test-floor --record; the
 # commit that lowers a count says why. A 0 records a binary with none of its own.
-capstan-coded 6
-capstan-confine 0
+capstan-coded 7
+capstan-confine 2
 capstan-confine-proof::bin/capstan-confine-proof 0
-capstan-confine-proof::matrix 37
-capstan-helper::bin/capstan-helper 17
+capstan-confine-proof::matrix 38
+capstan-helper::bin/capstan-helper 18
 capstan-helper::helper 26
 capstan-helper::sound 14
 capstan-keeper 0
@@ -21,4 +21,4 @@ capstan-time 0
 capstan-time::offset 8
 capstan::bin/capstan 41
 capstan::cli 2
-capstan::window 20
+capstan::window 21

@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use capstan_keeper::{Event, Keeper, Setup};
-use capstan_talk::{Buffer, Size, Which, Wish};
+use capstan_talk::{Buffer, Quarters, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
@@ -65,6 +65,7 @@ impl Player {
             which,
             buffer,
             size: self.size,
+            turn: Quarters::default(),
             shown: shown.map(Offset::from_nanos),
         });
         let mut length = None;

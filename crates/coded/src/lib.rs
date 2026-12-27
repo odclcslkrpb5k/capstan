@@ -6,7 +6,11 @@
 //! reading: neither side can hold for right what the other does not, and what is out of bounds is not even sent.
 //! Only what such processors decode can be said: 8 bits, and colour for each four pixels.
 
+mod call;
+
 use std::ops::RangeInclusive;
+
+pub use call::{Call, Made, Start};
 
 /// Pictures that the processor holds: the 16 that others can be made of at the most, the one that is made, and some that are still copied.
 pub const SURFACES: u8 = 20;

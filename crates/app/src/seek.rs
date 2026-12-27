@@ -8,10 +8,10 @@
 //! - **One near by that goes against the drag is not shown.** The picture would jump back and forth.
 //! - **Each wish has a number, and so has its answer.** One that comes late is known by it and left out.
 //! - **A wish says which picture is shown,** so that the same one is not made again.
-//! - **A wish is for a time and a size.** Only another of either is worth starting over for.
+//! - **A wish is for a time and a view,** which is a size and a turn. Only another of either is worth starting over for.
 //! - **An exact one is given up at once** when another time is wanted. It may take seconds.
 
-use capstan_talk::{Size, Which};
+use capstan_talk::{Quarters, Size, Which};
 use capstan_time::Offset;
 
 /// How the user came to a time.
@@ -34,14 +34,21 @@ pub(crate) enum Came {
     Late,
 }
 
+/// How a picture is to be made. One that was made otherwise is another picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct View {
+    pub(crate) size: Size,
+    pub(crate) turn: Quarters,
+}
+
 /// A wish that has no answer yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Asked {
     pub(crate) number: u64,
     pub(crate) at: Offset,
     pub(crate) which: Which,
-    pub(crate) size: Size,
-    /// When the picture begins that is shown in this size.
+    pub(crate) view: View,
+    /// When the picture begins that is shown in this view.
     pub(crate) shown: Option<Offset>,
 }
 
@@ -50,7 +57,7 @@ pub(crate) struct Asked {
 struct Span {
     from: Offset,
     until: Offset,
-    size: Size,
+    view: View,
 }
 
 #[derive(Debug)]
@@ -67,8 +74,8 @@ pub(crate) struct Seeker {
     number: u64,
     /// What came last.
     shown: Option<Span>,
-    /// How large the last answer is, if only that there is no picture.
-    size: Option<Size>,
+    /// The view of the last answer, if only that there is no picture.
+    view: Option<View>,
     /// There is nothing better to be had for the time that is wanted.
     is_done: bool,
 }
@@ -83,7 +90,7 @@ impl Seeker {
             asked: None,
             number: 0,
             shown: None,
-            size: None,
+            view: None,
             is_done: false,
         }
     }
@@ -140,34 +147,34 @@ impl Seeker {
     }
 
     /// What to ask for now, in place of anything asked before. It counts as asked.
-    pub(crate) fn ask(&mut self, size: Size) -> Option<Asked> {
-        let which = match self.asked.filter(|own| own.size == size) {
+    pub(crate) fn ask(&mut self, view: View) -> Option<Asked> {
+        let which = match self.asked.filter(|own| own.view == view) {
             Some(Asked { which: Which::Near, .. }) => return None,
             Some(Asked { at, .. }) if at == self.at => return None,
-            _ if self.is_done && self.size == Some(size) => return None,
+            _ if self.is_done && self.view == Some(view) => return None,
             _ if self.way == Way::Jump => Which::Near,
             _ => Which::Exact,
         };
         self.number = self.number.saturating_add(1);
-        let shown = self.shown.filter(|own| own.size == size).map(|own| own.from);
-        self.asked = Some(Asked { number: self.number, at: self.at, which, size, shown });
+        let shown = self.shown.filter(|own| own.view == view).map(|own| own.from);
+        self.asked = Some(Asked { number: self.number, at: self.at, which, view, shown });
         self.asked
     }
 
     /// Takes the last wish, if this is its number.
     fn answered(&mut self, number: u64) -> Option<Asked> {
         let own = self.asked.take_if(|own| own.number == number)?;
-        self.size = Some(own.size);
+        self.view = Some(own.view);
         Some(own)
     }
 
     /// A picture came.
     pub(crate) fn came(&mut self, number: u64, from: Offset, until: Offset) -> Came {
-        let Some(Asked { at, which, size, .. }) = self.answered(number) else { return Came::Late };
+        let Some(Asked { at, which, view, .. }) = self.answered(number) else { return Came::Late };
         let is_against = |own: Span| if self.is_back { from > own.from } else { from < own.from };
         let is_wanted = which == Which::Exact || !self.shown.is_some_and(is_against);
         if is_wanted {
-            self.shown = Some(Span { from, until, size });
+            self.shown = Some(Span { from, until, view });
         }
         if at == self.at {
             // Before the first picture or past the last, the exact one may not be of that time.
@@ -219,8 +226,8 @@ mod tests {
         (time(at), Which::Exact)
     }
 
-    fn size(width: u32) -> Size {
-        Size::new(width, 100).unwrap()
+    fn size(width: u32) -> View {
+        View { size: Size::new(width, 100).unwrap(), turn: Quarters::default() }
     }
 
     /// What is asked for, without its number and size.
@@ -425,9 +432,15 @@ mod tests {
         // A window that says how large it is does not start it over.
         assert_eq!(own.ask(size(100)), None);
         let larger = own.ask(size(200)).unwrap();
-        assert_eq!((larger.at, larger.which, larger.size), (time(555), Which::Exact, size(200)));
+        assert_eq!((larger.at, larger.which, larger.view), (time(555), Which::Exact, size(200)));
         own.came(larger.number, time(550), time(560));
         assert_eq!(own.ask(size(200)), None);
-        assert!(own.ask(size(300)).is_some());
+        let last = own.ask(size(300)).unwrap();
+        own.came(last.number, time(550), time(560));
+        assert_eq!(own.ask(size(300)), None);
+        // As does another turn, which can be as large.
+        let turned = |own: View| View { turn: own.turn.turned(false), ..own };
+        let again = own.ask(turned(size(300))).unwrap();
+        assert_eq!((again.at, again.shown), (time(555), None));
     }
 }

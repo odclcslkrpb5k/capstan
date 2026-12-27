@@ -27,9 +27,7 @@ use std::{env, panic, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Turn, paint};
-use capstan_talk::{
-    Answer, Ask, BLOCK_BYTES, Glimpse, LONGEST_SIDE, Reason, SOUND, Size, Told, Wish, take_over,
-};
+use capstan_talk::{Answer, BLOCK_BYTES, LONGEST_SIDE, Reason, SOUND, Size, Told, Wish, take_over};
 use capstan_time::Offset;
 
 use codec::Picture;
@@ -83,7 +81,7 @@ fn lock<const COUNT: usize>(
     let each = shared.each_ref().map(|own| own.as_fd());
     // With no film there is nothing to read, and the socket's number in its place allows nothing new.
     let film = opened.as_ref().map_or(talk.as_fd(), |(file, _)| file.as_fd());
-    lock_in(&Reach { talk: talk.as_fd(), film, buffers: &each }, limits)?;
+    lock_in(&Reach { talk: talk.as_fd(), film, buffers: &each, device: None }, limits)?;
     Ok(opened)
 }
 
@@ -130,24 +128,13 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
     thread::scope(|scope| {
         // It ends with the socket, and the scope waits for it.
         thread::Builder::new().spawn_scoped(scope, || wishes.listen(&talk))?;
+        // Without a thread there is no film strip, and that is all.
+        drop(
+            thread::Builder::new()
+                .spawn_scoped(scope, || strip(&file, length, &wishes, &buffers, &talk)),
+        );
         let mut canvas = [Vec::new(), Vec::new()];
-        while let Some(ask) = wishes.next() {
-            let wish = match ask {
-                Ask::Wish(wish) => wish,
-                Ask::Glimpse(own) => {
-                    let made =
-                        contained(|| Ok(glimpse(&playing, &wishes, own, &buffers, &mut canvas)));
-                    let is_there = match made.unwrap_or(Err(Some(Reason::Damaged))) {
-                        Err(None) => {
-                            wishes.put_back(own);
-                            continue;
-                        }
-                        made => made.is_ok(),
-                    };
-                    out.write_all(&Answer::Glimpse { number: own.number(), is_there }.write())?;
-                    continue;
-                }
-            };
+        while let Some(wish) = wishes.next() {
             let busy = |left| {
                 let answer = Answer::Busy { number: wish.number, left };
                 // If the player is gone, listening will notice.
@@ -155,7 +142,7 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
             };
             let made = contained(|| {
                 let found = playing.picture(&wish, wishes.stop(), &busy)?;
-                let look = playing.look();
+                let look = playing.look().turned(wish.turn);
                 Ok(found.map(|found| {
                     let (Found::Picture { from, until, .. } | Found::Same { from, until }) = found;
                     (show(&wish, &found, look, &buffers, &mut canvas, threads), Some((from, until)))
@@ -181,18 +168,35 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
     })
 }
 
-/// Makes a small picture and puts it into the last buffer. An error with no reason is that a wish came.
-fn glimpse(
-    playing: &Film<'_>,
-    wishes: &Wishes,
-    own: Glimpse,
-    buffers: &[File; 5],
-    canvas: &mut [Vec<u8>; 2],
-) -> Result<(), Option<Reason>> {
-    let picture = playing.glimpse(own.at(), wishes.stop())?;
+/// Makes the small pictures for the film strip, on a thread of its own and with a film of its own: what plays or is dragged is never waited
+/// for, and never waits. One thread, as those of the film have more to do.
+fn strip(file: &File, length: u64, wishes: &Wishes, buffers: &[File; 5], talk: &UnixStream) {
+    let (mut playing, mut canvas) = (None, [Vec::new(), Vec::new()]);
     let [.., buffer] = buffers;
-    // It is so small that threads would only cost time.
-    Ok(put(own.size(), &picture, playing.look(), buffer, canvas, NonZeroUsize::MIN)?)
+    while let Some(own) = wishes.next_glimpse() {
+        // The error in it that has no reason is that a drag began.
+        let made = contained(|| {
+            if playing.is_none() {
+                playing = Some(Film::read(file, length, NonZeroUsize::MIN)?);
+            }
+            let playing = playing.as_ref().ok_or(Reason::Damaged)?;
+            let picture = match playing.glimpse(own.at(), wishes.drag()) {
+                Ok(picture) => picture,
+                Err(None) => return Ok(false),
+                Err(Some(reason)) => return Err(reason),
+            };
+            let look = playing.look().turned(own.turn());
+            put(own.size(), &picture, look, buffer, &mut canvas, NonZeroUsize::MIN)?;
+            Ok(true)
+        });
+        if made == Ok(false) {
+            wishes.put_back(own);
+            continue;
+        }
+        let answer = Answer::Glimpse { number: own.number(), is_there: made.is_ok() };
+        // The system takes so short a message whole, whoever else sends one. If the player is gone, the thread that listens says so.
+        drop((&*talk).write_all(&answer.write()));
+    }
 }
 
 /// Until the next wish: decodes what is likely wanted then.
