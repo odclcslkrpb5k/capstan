@@ -103,3 +103,4 @@ plant_every_wish_stops_the_work() { sed -i 's/!(self.since..self.open).contains(
 plant_farther_one_offered() { sed -i 's/wish.at >= halfway(from, \*own));/wish.at >= halfway(*own, *own));/' "$film"; }
 plant_drag_back_unseen() { sed -i 's/own.aim.is_back } else { at < own.from };/own.aim.is_back } else { at > own.from };/' "$wishes"; }
 plant_next_stretch_left_out() { sed -i 's/firsts.iter().take(2).any(/firsts.iter().take(1).any(/' "$film"; }
+plant_first_digit_lost() { sed -i "s/^        text.extend(digit);/        text.extend(digit.filter(char::is_ascii_punctuation));/" "$player"; }

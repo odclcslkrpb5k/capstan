@@ -16,4 +16,4 @@ capstan-time 0
 capstan-time::offset 8
 capstan::bin/capstan 19
 capstan::cli 2
-capstan::window 9
+capstan::window 10

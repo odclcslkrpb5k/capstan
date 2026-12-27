@@ -15,7 +15,7 @@ use capstan_keeper::{Event, Keeper, Setup};
 use capstan_talk::Wish;
 use capstan_time::Offset;
 use paranoid_ui::{
-    App, Buffer, Buffers, FilmNews, Id, KeepAlive, Key, Label, MouseButton, Options, Panel,
+    App, Buffer, Buffers, Entry, FilmNews, Id, KeepAlive, Key, Label, MouseButton, Options, Panel,
     Program, Row, Showing, Shuttle, Shuttling, Size, Surface, Ui, UiError, Window, WindowId, run,
 };
 
@@ -44,6 +44,9 @@ const REST: Duration = Duration::from_secs(2);
 /// Nanoseconds of what the shuttle counts in.
 const STEP: u64 = 1_000_000;
 
+/// The longest time that can be typed, in bytes: any that has a meaning is shorter.
+const LONGEST: usize = 40;
+
 /// How far the arrow keys go, in nanoseconds.
 const LEAP: u64 = 5_000_000_000;
 
@@ -59,6 +62,12 @@ enum Message {
     Leap(bool),
     Begin,
     End,
+    /// To type a time, which begins with this digit if there is one.
+    Ask(Option<char>),
+    /// The time was typed.
+    Typed,
+    /// It is not to be typed after all.
+    Leave,
     Fullscreen,
     Rest(bool),
 }
@@ -69,6 +78,10 @@ struct Widgets {
     surface: Id<Surface<Message>>,
     notice: Id<Panel>,
     text: Id<Label>,
+    /// Where a time is typed, and what is wrong with it.
+    asking: Id<Panel>,
+    typed: Id<Entry<Message>>,
+    wrong: Id<Label>,
     controls: Id<Panel>,
     shuttle: Id<Shuttle<Message>>,
     clock: Id<Label>,
@@ -198,10 +211,12 @@ fn key(own: Key) -> Option<Message> {
         Key::Home => Message::Begin,
         Key::End => Message::End,
         Key::Char('f') => Message::Fullscreen,
+        Key::Char('g') => Message::Ask(None),
+        Key::Char(own) if own.is_ascii_digit() => Message::Ask(Some(own)),
+        Key::Escape => Message::Leave,
         Key::Char(_)
         | Key::Tab
         | Key::Enter
-        | Key::Escape
         | Key::Backspace
         | Key::Delete
         | Key::Up
@@ -222,6 +237,12 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     let surface = ui.add_expanding(ui.root(), surface)?;
     let notice = ui.add(surface, Panel::raised())?;
     let text = ui.add(notice, Label::new("").shortened(200))?;
+    let asking = ui.add(surface, Panel::raised())?;
+    let row = ui.add(asking, Row::new())?;
+    ui.add(row, Label::new("Go to"))?;
+    let typed = Entry::new().hint("1:23:45.678").max_bytes(LONGEST).on_submit(Message::Typed);
+    let typed = ui.add_expanding(row, typed)?;
+    let wrong = ui.add(asking, Label::new(""))?;
     let controls = ui.add(surface, Panel::raised())?;
     let row = ui.add(controls, Row::new())?;
     let clock = ui.add(row, Label::new(words::clock(Offset::default())))?;
@@ -229,10 +250,11 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     let shuttle = ui.add_view(row, shuttle, Size::new(100, 0))?;
     ui.keep_from_keyboard(controls)?;
     ui.set_visible(notice, false)?;
+    ui.set_visible(asking, false)?;
     // The controls are there at first, and go as soon as the pointer rests.
     ui.on_key(|own, _| key(own));
     ui.hide_pointer(REST, |is_hidden| Some(Message::Rest(is_hidden)));
-    Ok(Widgets { surface, notice, text, controls, shuttle, clock })
+    Ok(Widgets { surface, notice, text, asking, typed, wrong, controls, shuttle, clock })
 }
 
 /// The size that the helper says, for the toolkit.
@@ -311,6 +333,44 @@ impl Player {
         self.seeker.go(at, way);
         self.want();
         self.set_controls(program)
+    }
+
+    /// Opens the field for a time, with a digit that was typed already. One that comes before the field has
+    /// the keyboard is added.
+    fn ask(&mut self, program: &mut Program<Message>, digit: Option<char>) -> Result<(), UiError> {
+        let Some((ui, own)) = self.window(program)? else { return Ok(()) };
+        let mut text = ui.get(own.typed)?.text().to_owned();
+        text.extend(digit);
+        ui.set_text(own.typed, &text)?;
+        ui.set_visible(own.asking, true)?;
+        ui.set_visible(own.wrong, false)?;
+        ui.focus(own.typed)
+    }
+
+    /// Closes it.
+    fn leave(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((ui, own)) = self.window(program)? else { return Ok(()) };
+        ui.set_text(own.typed, "")?;
+        ui.set_visible(own.asking, false)
+    }
+
+    /// Goes to the time that was typed, or says what is wrong with it.
+    fn go_typed(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((ui, own)) = self.window(program)? else { return Ok(()) };
+        let text = ui.get(own.typed)?.text().trim().to_owned();
+        if text.is_empty() {
+            return self.leave(program);
+        }
+        match Offset::parse(&text) {
+            Ok(at) => {
+                self.leave(program)?;
+                self.go(program, at, Way::Jump)
+            }
+            Err(error) => {
+                ui.set_text(own.wrong, &format!("{error}"))?;
+                ui.set_visible(own.wrong, true)
+            }
+        }
     }
 
     /// Shows a picture, if it is as large as it should be by now. If not, another is asked for.
@@ -443,6 +503,9 @@ impl App for Player {
             }
             Message::Begin => self.go(program, Offset::default(), Way::Jump),
             Message::End => self.go(program, Offset::from_nanos(u64::MAX), Way::Jump),
+            Message::Ask(digit) => self.ask(program, digit),
+            Message::Typed => self.go_typed(program),
+            Message::Leave => self.leave(program),
             Message::Fullscreen => {
                 if let Some((ui, _)) = self.window(program)? {
                     ui.set_fullscreen(!ui.is_fullscreen());

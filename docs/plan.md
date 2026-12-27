@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 22, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
+Status: draft 23, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
 play yet. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -119,6 +119,8 @@ capstan (player)                               capstan-helper (one per open file
 - **Each target has a number, a time and a size, and each answer carries the number.** Only another
   time or size starts the work over. Late answers are dropped by the player,
   and the decoder is told to stop within a frame.
+- **A time is typed** in a field that the first digit opens, or `g`. What is no time stays there to be
+  mended, with the reason. It is read as `--at` is, by the same code.
 - **The thumb follows the pointer,** drawn by the player from the pointer alone.
 - **While dragging:** the exact frame if it is held or quick; otherwise the last held frame before it,
   or the nearest keyframe before it. The helper never offers one after the wanted time, and the
@@ -290,7 +292,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   middle of a frame are among its first tests.
 - **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test: a
   recorded drag is replayed, and what reached the screen is judged. Done 2026-12-26: dragging,
-  stepping, jumping by keys, several stretches held.
+  stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC; HEVC; Matroska and WebM with

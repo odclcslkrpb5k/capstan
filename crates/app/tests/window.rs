@@ -280,6 +280,36 @@ mod window {
         }
     }
 
+    /// A digit begins it. What is no time stays to be mended, and Escape leaves the picture as it was.
+    #[test]
+    fn a_time_can_be_typed() {
+        let screen = Screen::new("typed.ivf", &bytes(GREYS), &[]);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 0);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        let [enter, escape, back, end] = [0xff0d, 0xff1b, 0xff08, 0xff57];
+        let write = |text: &str| text.bytes().for_each(|own| screen.key(u32::from(own)));
+        // As fast as it goes, the point included, which is a key of its own elsewhere.
+        write("1.2513");
+        screen.key(enter);
+        see_picture(&screen, window, 30);
+        // The field is gone, so this is the key again.
+        write(".");
+        see_picture(&screen, window, 31);
+        write("g2x");
+        screen.key(enter);
+        for _ in 0..2 {
+            screen.key(back);
+        }
+        write("0");
+        screen.key(enter);
+        see_picture(&screen, window, 0);
+        write("g1");
+        screen.key(escape);
+        screen.key(end);
+        see_picture(&screen, window, 59);
+    }
+
     /// The pointer is on another part of the screen all the time, as on a second monitor.
     #[test]
     fn the_controls_go_though_the_pointer_is_elsewhere() {

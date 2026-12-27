@@ -17,7 +17,8 @@ In priority order, it aims for:
 
 **Status: begun.** It shows any picture of an AV1 film in MP4, and does not play yet:
 `capstan [--at TIME] FILE`. Drag the shuttle, or use the keys: left and right for five seconds,
-`,` and `.` for one picture, Home and End, and `f` for the whole screen. [The plan](docs/plan.md) has
+`,` and `.` for one picture, Home and End, and `f` for the whole screen. To go to a time, type it, as
+in `1:23:45.678`, and press Enter. [The plan](docs/plan.md) has
 the design, the milestones, and what is still open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is
