@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 36, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 37, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264 and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -343,8 +343,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
   stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing, with the
-  space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; volume by keys or a slider, and muting; saying why there is no sound. Still
-  to come: the wheel over the slider, and a slider that stays short in a wide window (asked of paranoid-ui). A film plays as it is opened (`--paused`: not).
+  space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; volume by keys, a slider or the wheel over it, and muting; saying why there is no
+  sound. A film plays as it is opened (`--paused`: not).
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound (in packets, `.mpg` and `.ts`, done 2026-12-27 for short films:
   they have no index, and one is made of the whole file before anything is shown. 3.7 GB take some 6 s from

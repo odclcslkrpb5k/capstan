@@ -166,3 +166,5 @@ plant_split_frames_lost() { sed -i 's/^    let ends = !index.is_packed() || .*;$
 plant_last_picture_by_file_order() { sed -i 's/^            let before = self.beside(number, true).and_then(|own| self.sample(own));$/            let before = number.checked_sub(1).and_then(|own| self.sample(own));/' "$film"; }
 plant_packets_not_taken_apart() { sed -i 's/^    if !index.is_packed() {$/    if !index.is_packed() || there > 0 {/' "$film"; }
 plant_mpeg1_colours_aside() { sed -i 's/^    let across = across.map(|place| place != Place::Middle);$/    let across = across.map(|place| place != Place::Middle || size.0 > 0);/' crates/paint/src/lib.rs; }
+plant_wheel_does_nothing() { sed -i 's/^const NOTCH: i64 = 5;$/const NOTCH: i64 = 0;/' "$player"; }
+plant_loudspeaker_never_crossed_out() { sed -i 's/^        let is_silent = level.is_none() || volume.is_muted || volume.hundredths == 0;$/        let is_silent = level.is_none() \&\& volume.is_muted \&\& volume.hundredths == 0;/' "$loud"; }

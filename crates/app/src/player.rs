@@ -17,9 +17,9 @@ use capstan_sound::{News, Voice, users_server};
 use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
-    App, Buffer, Buffers, Button, Entry, FilmNews, Id, Image, KeepAlive, Key, Label, MouseButton,
-    Options, Panel, Program, Row, Showing, Shuttle, Shuttling, Size, Stills, Surface, Time, Ui,
-    UiError, Window, WindowId, run,
+    App, Buffer, Buffers, Button, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key, Label,
+    MouseButton, Options, Panel, Program, Row, Showing, Shuttle, Shuttling, Size, Stills, Surface,
+    Time, Ui, UiError, Window, WindowId, run,
 };
 
 use crate::args::Request;
@@ -297,6 +297,12 @@ fn key(own: Key) -> Option<Message> {
 /// The slider for the volume is so wide at the least: with it, the row still fits in the smallest window.
 const NARROW: i32 = 50;
 
+/// And so wide at the most, which is enough to set it to a hundredth or two.
+const WIDE: i32 = 150;
+
+/// A notch of the wheel over it is so many hundredths, as is a press of a key.
+const NOTCH: i64 = 5;
+
 fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     ui.set_margin(0);
     let twice =
@@ -316,10 +322,11 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     ui.set_visible(note, false)?;
     // Above the shuttle and not beside it: that has all the width, and the window can still be small.
     let row = ui.add(controls, Row::new())?;
-    let play = ui.add(row, Button::new("", Message::Play))?;
-    let sound = ui.add(row, Button::new("", Message::Mute))?;
-    let volume = Shuttle::new(ALL.into()).on_move(Message::Slide);
+    let play = ui.add(row, Button::new("", Message::Play).icon(Icon::Play))?;
+    let sound = ui.add(row, Button::new("", Message::Mute).icon(Icon::Sound))?;
+    let volume = Shuttle::new(ALL.into()).on_move(Message::Slide).wheel(NOTCH);
     let volume = ui.add_view(row, volume, Size::new(NARROW, 0))?;
+    ui.limit_width(volume, WIDE)?;
     let clock = ui.add_expanding(row, Label::new(words::clock(Offset::default())))?;
     let shuttle = Shuttle::new(0).on_move(Message::Shuttle).on_stills(Message::Stills);
     let shuttle = ui.add_view(controls, shuttle, Size::new(100, 0))?;
@@ -405,8 +412,10 @@ impl Player {
         if self.said.as_ref() == Some(&said) {
             return Ok(());
         }
-        ui.set_text(own.play, said.play)?;
-        ui.set_text(own.sound, said.sound)?;
+        ui.set_icon(own.play, if said.is_on { Icon::Pause } else { Icon::Play })?;
+        ui.set_tip(own.play, said.play)?;
+        ui.set_icon(own.sound, if said.is_silent { Icon::Muted } else { Icon::Sound })?;
+        ui.set_tip(own.sound, said.sound)?;
         ui.set_visible(own.volume, said.level.is_some())?;
         if let Some(level) = said.level {
             ui.update_view(own.volume, |slider| slider.set_position(level))?;

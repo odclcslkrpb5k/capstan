@@ -69,8 +69,12 @@ pub(crate) enum Hearing {
 /// What the controls say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Said {
+    /// What the buttons do and tell, for whom their pictures are not enough.
     pub(crate) play: &'static str,
     pub(crate) sound: &'static str,
+    pub(crate) is_on: bool,
+    /// Nothing is heard: it is muted, or there is nothing to hear.
+    pub(crate) is_silent: bool,
     /// Where the slider is. None if there is nothing to make louder.
     pub(crate) level: Option<i64>,
     /// Why nothing is heard, if there is something to say.
@@ -93,7 +97,8 @@ impl Said {
             Hearing::Unheard => Some("No sound server plays it".to_owned()),
             Hearing::None(why) => Some(format!("Sound: {}", words::why(why))),
         };
-        Self { play: if is_on { "Pause" } else { "Play" }, sound, level, note }
+        let is_silent = level.is_none() || volume.is_muted || volume.hundredths == 0;
+        Self { play: if is_on { "Pause" } else { "Play" }, sound, is_on, is_silent, level, note }
     }
 }
 
@@ -165,7 +170,24 @@ mod tests {
 
     #[test]
     fn the_button_says_what_it_does() {
-        let said = |is_on| Said::new(is_on, Volume::default(), Hearing::Sound).play;
-        assert_eq!((said(false), said(true)), ("Play", "Pause"));
+        let said = |is_on| {
+            let own = Said::new(is_on, Volume::default(), Hearing::Sound);
+            (own.play, own.is_on)
+        };
+        assert_eq!((said(false), said(true)), (("Play", false), ("Pause", true)));
+    }
+
+    #[test]
+    fn the_loudspeaker_is_crossed_out_where_nothing_is_heard() {
+        let is_silent = |volume, hearing| Said::new(true, volume, hearing).is_silent;
+        let mut own = Volume::default();
+        assert!(!is_silent(own, Hearing::Sound));
+        assert!(is_silent(own, Hearing::None(Why::Said(Reason::NoFilm))));
+        own.mute();
+        assert!(is_silent(own, Hearing::Sound));
+        own.set(0);
+        assert!(is_silent(own, Hearing::Sound));
+        own.set(1);
+        assert!(!is_silent(own, Hearing::Sound));
     }
 }

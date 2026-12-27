@@ -32,7 +32,7 @@ paranoid-mpa = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev =
 paranoid-mpeg2 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6", features = ["threads"] }
 paranoid-opus = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6" }
 # Windows.
-paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "fde25dd3b440d68ff3b2aa8bf1bb4d98e3fc5b54" }
+paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "1a9856fe68c431b2b53c330c569a9cd21cae030f" }
 # The sound server, PipeWire or PulseAudio, over its socket.
 pulseaudio = "=0.3.2"
 # System calls as safe functions.
