@@ -17,6 +17,8 @@ pub(crate) enum Codec {
     Av1,
     /// MPEG-1 and MPEG-2.
     Mpeg,
+    Vp8,
+    Vp9,
     #[cfg(feature = "h264")]
     H264,
     #[cfg(feature = "hevc")]
@@ -30,6 +32,9 @@ impl Codec {
             b"av01" => Some(Self::Av1),
             // The first is where nothing was read yet that tells which.
             b"mpgv" | b"mpg1" | b"mpg2" => Some(Self::Mpeg),
+            // As Matroska has them, or MP4; and as IVF does.
+            b"vp08" | b"vp80" => Some(Self::Vp8),
+            b"vp09" | b"vp90" => Some(Self::Vp9),
             #[cfg(feature = "h264")]
             b"avc1" | b"avc3" => Some(Self::H264),
             #[cfg(feature = "hevc")]
@@ -43,6 +48,7 @@ impl Codec {
         match self {
             Self::Av1 => 9,
             Self::Mpeg => 3,
+            Self::Vp8 | Self::Vp9 => 4,
             #[cfg(feature = "h264")]
             Self::H264 => 17,
             #[cfg(feature = "hevc")]
@@ -76,6 +82,17 @@ impl Codec {
                 let limits =
                     paranoid_mpeg2::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
                 Ok(Run::Mpeg(Box::new(paranoid_mpeg2::Run::new(limits).on_threads(threads))))
+            }
+            Self::Vp8 => {
+                let limits =
+                    paranoid_vp8::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                // It has no use for more than one thread.
+                Ok(Run::Vp8(Box::new(paranoid_vp8::Run::new(limits))))
+            }
+            Self::Vp9 => {
+                let limits =
+                    paranoid_vp9::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                Ok(Run::Vp9(Box::new(paranoid_vp9::Run::new(limits).on_threads(threads))))
             }
             #[cfg(feature = "h264")]
             Self::H264 => {
@@ -116,51 +133,32 @@ trait Why {
     fn why(self) -> Option<Reason>;
 }
 
-impl Why for paranoid_av1::Error {
-    fn why(self) -> Option<Reason> {
-        match self {
-            Self::Stopped => None,
-            Self::Unsupported(_) => Some(Reason::Unsupported),
-            Self::Truncated | Self::Corrupt(_) => Some(Reason::Damaged),
-            Self::TooLarge { .. } | Self::WorkLimit | Self::OutOfMemory => Some(Reason::TooMuch),
+/// The same for each decoder.
+macro_rules! why {
+    ($error:ty) => {
+        impl Why for $error {
+            fn why(self) -> Option<Reason> {
+                match self {
+                    Self::Stopped => None,
+                    Self::Unsupported(_) => Some(Reason::Unsupported),
+                    Self::Truncated | Self::Corrupt(_) => Some(Reason::Damaged),
+                    Self::TooLarge { .. } | Self::WorkLimit | Self::OutOfMemory => {
+                        Some(Reason::TooMuch)
+                    }
+                }
+            }
         }
-    }
+    };
 }
 
-impl Why for paranoid_mpeg2::Error {
-    fn why(self) -> Option<Reason> {
-        match self {
-            Self::Stopped => None,
-            Self::Unsupported(_) => Some(Reason::Unsupported),
-            Self::Truncated | Self::Corrupt(_) => Some(Reason::Damaged),
-            Self::TooLarge { .. } | Self::WorkLimit | Self::OutOfMemory => Some(Reason::TooMuch),
-        }
-    }
-}
-
+why!(paranoid_av1::Error);
+why!(paranoid_mpeg2::Error);
+why!(paranoid_vp8::Error);
+why!(paranoid_vp9::Error);
 #[cfg(feature = "h264")]
-impl Why for paranoid_h264::Error {
-    fn why(self) -> Option<Reason> {
-        match self {
-            Self::Stopped => None,
-            Self::Unsupported(_) => Some(Reason::Unsupported),
-            Self::Truncated | Self::Corrupt(_) => Some(Reason::Damaged),
-            Self::TooLarge { .. } | Self::WorkLimit | Self::OutOfMemory => Some(Reason::TooMuch),
-        }
-    }
-}
-
+why!(paranoid_h264::Error);
 #[cfg(feature = "hevc")]
-impl Why for paranoid_hevc::Error {
-    fn why(self) -> Option<Reason> {
-        match self {
-            Self::Stopped => None,
-            Self::Unsupported(_) => Some(Reason::Unsupported),
-            Self::Truncated | Self::Corrupt(_) => Some(Reason::Damaged),
-            Self::TooLarge { .. } | Self::WorkLimit | Self::OutOfMemory => Some(Reason::TooMuch),
-        }
-    }
-}
+why!(paranoid_hevc::Error);
 
 /// What is still to be decoded for a picture.
 #[derive(Debug, Clone, Copy, Default)]
@@ -174,6 +172,8 @@ pub(crate) struct Needs {
 pub(crate) enum Run {
     Av1(Box<paranoid_av1::Run>),
     Mpeg(Box<paranoid_mpeg2::Run>),
+    Vp8(Box<paranoid_vp8::Run>),
+    Vp9(Box<paranoid_vp9::Run>),
     #[cfg(feature = "h264")]
     H264(Box<paranoid_h264::Run>),
     #[cfg(feature = "hevc")]
@@ -186,6 +186,8 @@ macro_rules! each {
         match $own {
             Self::Av1($run) => $does,
             Self::Mpeg($run) => $does,
+            Self::Vp8($run) => $does,
+            Self::Vp9($run) => $does,
             #[cfg(feature = "h264")]
             Self::H264($run) => $does,
             #[cfg(feature = "hevc")]
@@ -233,6 +235,14 @@ impl Run {
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Mpeg))
                 .map_err(Why::why),
+            Self::Vp8(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Vp8))
+                .map_err(Why::why),
+            Self::Vp9(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Vp9))
+                .map_err(Why::why),
             #[cfg(feature = "h264")]
             Self::H264(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -267,6 +277,8 @@ impl Run {
 pub(crate) enum Picture {
     Av1(paranoid_av1::Picture),
     Mpeg(paranoid_mpeg2::Picture),
+    Vp8(paranoid_vp8::Picture),
+    Vp9(paranoid_vp9::Picture),
     #[cfg(feature = "h264")]
     H264(paranoid_h264::Picture),
     #[cfg(feature = "hevc")]
@@ -326,6 +338,8 @@ impl Picture {
                     },
                 })
             }
+            Self::Vp8(own) => of_vp8(own, matrix),
+            Self::Vp9(own) => of_vp9(own, matrix),
             #[cfg(feature = "h264")]
             Self::H264(own) => {
                 let info = own.info;
@@ -366,6 +380,60 @@ impl Picture {
     }
 }
 
+/// [`Picture::to_paint`] for a picture of VP8.
+fn of_vp8(
+    own: &paranoid_vp8::Picture,
+    matrix: impl Fn(u8) -> u8,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let (light, colours) = parts(&own.planes, |own| Plane {
+        width: own.width,
+        height: own.height,
+        samples: Samples::Narrow(&own.samples),
+    })?;
+    Ok(capstan_paint::Picture {
+        light,
+        colours,
+        halved: (true, true),
+        depth: 8,
+        // It has one way only (RFC 6386, 9.2), the one of BT.601. A file that says otherwise was made so by its writer.
+        matrix: match matrix(2) {
+            2 => BT601,
+            own => own,
+        },
+        full: false,
+        // Its colours lie amid their four pixels, as those of MPEG-1 do.
+        place: Place::Middle,
+        fields: Fields::One,
+    })
+}
+
+/// [`Picture::to_paint`] for a picture of VP9.
+fn of_vp9(
+    own: &paranoid_vp9::Picture,
+    matrix: impl Fn(u8) -> u8,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let format = own.format;
+    let (light, colours) = parts(&own.planes, |own| Plane {
+        width: own.width,
+        height: own.height,
+        samples: match &own.samples {
+            paranoid_vp9::Samples::Narrow(own) => Samples::Narrow(own),
+            paranoid_vp9::Samples::Wide(own) => Samples::Wide(own),
+        },
+    })?;
+    Ok(capstan_paint::Picture {
+        light,
+        colours,
+        halved: format.halved,
+        depth: format.depth,
+        matrix: matrix(format.matrix),
+        full: format.full,
+        // It does not say, and its encoders leave them where most films have them.
+        place: Place::Left,
+        fields: Fields::One,
+    })
+}
+
 /// [`Picture::to_paint`] for a picture of HEVC.
 #[cfg(feature = "hevc")]
 fn of_hevc(
@@ -398,6 +466,9 @@ fn of_hevc(
         fields: Fields::One,
     })
 }
+
+/// The number for how BT.601 mixes colours, as ITU-T H.273 has them.
+const BT601: u8 = 6;
 
 /// The most bits of a sample that can be painted.
 #[cfg(feature = "h264")]

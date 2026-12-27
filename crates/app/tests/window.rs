@@ -203,6 +203,12 @@ mod window {
             self.fake(KEY_RELEASE_EVENT, code, 0, 0);
         }
 
+        /// Where the pointer is.
+        fn click(&self, button: u8) {
+            self.fake(BUTTON_PRESS_EVENT, button, 0, 0);
+            self.fake(BUTTON_RELEASE_EVENT, button, 0, 0);
+        }
+
         /// With Shift, whose key is held around it.
         fn shifted(&self, keysym: u32) {
             /// Shift on the left, as X's own keyboards have it.
@@ -251,6 +257,23 @@ mod window {
         screen.see(window, (3, 3), [0, 0, 255]);
         let last = |own: u16| own.saturating_sub(4);
         screen.see(window, (last(width), last(height)), [255, 255, 255]);
+    }
+
+    /// X has the wheel as two buttons: up, and down.
+    const WHEEL: (u8, u8) = (4, 5);
+
+    /// A step over the picture is five seconds, so of this film of two and a half one leads to either end.
+    #[test]
+    fn a_wheel_over_the_picture_goes_through_the_film() {
+        let screen = Screen::new("wheel.ivf", &bytes(GREYS), &["--paused"]);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 0);
+        screen.point(window, 200, 100);
+        let (up, down) = WHEEL;
+        screen.click(down);
+        see_picture(&screen, window, 59);
+        screen.click(up);
+        see_picture(&screen, window, 0);
     }
 
     /// Clockwise with r and back with R, in the window as it is: 1200 by 900 is what a picture on its side has room for.
@@ -541,20 +564,16 @@ mod window {
         screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
         let (mut recorder, loud) = when_loud(&screen.folder, 0.001);
         let (_, height) = screen.size(window);
-        // X has the wheel as two buttons.
-        let (up, down) = (4, 5);
-        let turn = |button, count| {
-            for _ in 0..count {
-                screen.fake(BUTTON_PRESS_EVENT, button, 0, 0);
-                screen.fake(BUTTON_RELEASE_EVENT, button, 0, 0);
-            }
-        };
+        let (up, down) = WHEEL;
+        let turn = |button, count| (0..count).for_each(|_| screen.click(button));
         screen.point(window, 150, height - 62);
         // From 100 to nothing takes 20 notches of 5.
         turn(down, 20);
         screen.key(0x20);
         wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
         assert!(loud.try_recv().is_err());
+        // The controls left as the film played and the pointer lay still. Without them, what is under it is the film.
+        screen.point(window, 149, height - 62);
         turn(up, 10);
         // What the server has in hand is still silent, and then over.
         sleep(Duration::from_millis(600));

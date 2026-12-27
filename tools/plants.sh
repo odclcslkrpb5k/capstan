@@ -63,6 +63,7 @@ plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; 
 plant_lost_test() { sed -i 'N;/^#\[test\]\nfn every_error_says_what_is_wrong/,/^}/d;P;D' crates/time/tests/offset.rs; }
 plant_reads_any_file() { sed -i 's/list.insert(libc::SYS_pread64, on(&\[reach.film\])?);/list.insert(libc::SYS_pread64, Vec::new());/' "$filter"; }
 plant_calls_allowed() { sed -i 's/program(list, Action::KillProcess, Action::Allow)/program(list, Action::Allow, Action::Allow)/' "$filter"; }
+plant_a_call_too_many() { sed -i 's/^    libc::SYS_restart_syscall,$/    libc::SYS_openat,/' "$filter"; }
 plant_runs_new_processes() { sed -i 's/has(0, THREAD)/has(0, THREAD.min(0))/' "$filter"; }
 plant_any_device_asked() { sed -i 's/^            Rule::new(vec!\[is(0, Is::Eq, device)?, request\])$/            Rule::new(vec![is(0, Is::Ge, bits(0))?, request])/' "$filter"; }
 plant_device_asked_anything() { sed -i 's/^const REQUEST: u64 = 0xFFFF;$/const REQUEST: u64 = 0xFF00;/' "$filter"; }
@@ -116,6 +117,10 @@ plant_lost_picture_counts() { sed -i 's/(self.shown, self.is_done) = (None, fals
 plant_idle_time_wasted() { sed -i 's/^const MOST_TURNS: u32 = 128;/const MOST_TURNS: u32 = 0;/' "$helper_main"; }
 plant_every_wish_stops_the_work() { sed -i 's/!(self.since..self.open).contains(&wish.at)/!(self.open..self.open).contains(\&wish.at)/' "$wishes"; }
 plant_farther_one_offered() { sed -i 's/wish.at >= halfway(from, \*own));/wish.at >= halfway(*own, *own));/' "$film"; }
+plant_fingers_as_fast_as_a_wheel() { sed -i 's/^const BY_FINGERS: i64 = 1_000_000_000 \/ 180;$/const BY_FINGERS: i64 = 5_000_000_000 \/ 120;/' "$player"; }
+plant_wheel_not_heard() { sed -i 's/^                let at = self.seeker.at().nanos().saturating_add_signed(far);$/                let at = self.seeker.at().nanos().saturating_add_signed(far.min(0));/' "$player"; }
+plant_vp8_in_the_newer_colours() { sed -i 's/^const BT601: u8 = 6;$/const BT601: u8 = 1;/' "$codec"; }
+plant_vp9_unknown() { sed -i 's/^            b"vp09" | b"vp90" => Some(Self::Vp9),$/            b"vp90" => Some(Self::Vp9),/' "$codec"; }
 plant_strip_waits_for_the_end() { sed -i 's/^            slot.is_drag = wish.is_some_and(|own| own.which == Which::Near);$/            slot.is_drag = wish.is_some();/' "$wishes"; }
 plant_turned_the_wrong_way() { sed -i 's/^        self.turn = self.turn.turned(is_back);$/        self.turn = self.turn.turned(!is_back);/' "$player"; }
 plant_other_turn_is_the_same() { sed -i 's/^            Some(Asked { at, .. }) if at == self.at => return None,$/&\n            _ if self.is_done \&\& self.view.map(|own| own.size) == Some(view.size) => return None,/' "$seek"; }

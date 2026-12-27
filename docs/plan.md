@@ -347,11 +347,11 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   The small pictures of the strip have a thread and a reader of their own since 2026-12-27 (Eliminate): made in between, they never came while a film
   played whose key pictures take longer than one lasts. A drag still stops them.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing, with the
-  space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; volume by keys, a slider or the wheel over it, up to 150% with a limiter
+  space bar or a button; AC-3, AAC, MP2, MP3 and Opus sound in MP4; a wheel or two fingers over the picture go through the film; volume by keys, a slider or the wheel over it, up to 150% with a limiter
   that looks ahead, so that nothing is cut off (Engineer), and muting; saying why there is no
   sound. A film plays as it is opened (`--paused`: not).
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
-  there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound (in packets, `.mpg` and `.ts`, done 2026-12-27:
+  there: VP9 and VP8 (done 2026-12-27); MPEG-1 and MPEG-2 with MP2 and AC-3 sound (in packets, `.mpg` and `.ts`, done 2026-12-27:
   they have no index. Of a film of up to 32 MB one is made by reading it all; of a longer one, only of what is around the place
   that is wanted, found by the times in its packets, and it grows as the film goes on. A recording of 25 minutes and 3.9 GB, in 1920x1080 at 20 Mbit/s,
   in the release build and from memory, on a desktop of 8 threads (Intel(R) Core(TM) i7-6700T CPU @ 2.80GHz) with a load of 5 to 9: it is open after 33 ms (median of 5; the longest 42), where an

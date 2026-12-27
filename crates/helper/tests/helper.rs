@@ -167,6 +167,11 @@ fn films_in_matroska_have_their_pictures_too() {
         ("greys.mkv", include_str!("../films/greys.mkv.hex"), 5),
         ("greys.webm", include_str!("../films/greys.webm.hex"), 0),
         ("mpeg2.mkv", include_str!("../films/mpeg2.mkv.hex"), 5),
+        // Both have pictures that are only there for others to be made of, and are never shown.
+        ("vp8.webm", include_str!("../films/vp8.webm.hex"), 0),
+        ("vp9.webm", include_str!("../films/vp9.webm.hex"), 0),
+        // Made of that one, with its times.
+        ("vp9.mp4", include_str!("../films/vp9.mp4.hex"), 0),
         #[cfg(feature = "h264")]
         ("h264.mkv", include_str!("../films/h264.mkv.hex"), 21),
         #[cfg(feature = "hevc")]
@@ -327,7 +332,18 @@ fn a_picture_near_by_is_never_a_later_one() {
 #[test]
 fn colours_are_right_at_any_size() {
     let folder = Folder::new("colours");
-    let player = Player::new(&folder.film("quarters", &bytes(QUARTERS)));
+    has_the_colours(&folder.film("quarters", &bytes(QUARTERS)));
+}
+
+/// VP8 mixes its colours in one way, at any size. A film this large that says nothing is otherwise taken for one of the newer way.
+#[test]
+fn a_large_film_of_vp8_has_its_colours() {
+    let folder = Folder::new("vp8-large");
+    has_the_colours(&folder.film("large", &bytes(include_str!("../films/vp8-large.hex"))));
+}
+
+fn has_the_colours(film: &Path) {
+    let player = Player::new(film);
     player.hear();
     for (number, (width, height)) in
         [(64, 48), (640, 360), (33, 77), (8, 8)].into_iter().enumerate()
@@ -372,7 +388,7 @@ fn what_is_no_film_is_said_to_be_none() {
     let folder = Folder::new("none");
     let greys = bytes(GREYS);
     let mut other = greys.clone();
-    other[8..12].copy_from_slice(b"VP90");
+    other[8..12].copy_from_slice(b"THEO");
     // Packets of a transport stream, with nothing in them.
     let mut packet = [0xFF; 188];
     packet[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
@@ -382,7 +398,7 @@ fn what_is_no_film_is_said_to_be_none() {
         ("empty", &[][..], Reason::NoFilm),
         ("text", &[b'a'; 5000][..], Reason::NoFilm),
         ("header", &greys[..32], Reason::NoFilm),
-        ("vp9", &other, Reason::Unsupported),
+        ("theora", &other, Reason::Unsupported),
     ] {
         let player = Player::new(&folder.film(name, own));
         assert_eq!(player.hear(), Event::Over(Why::Said(reason)), "{name}");
@@ -632,7 +648,14 @@ fn colours_and_depths_of_hevc_are_kept() {
     );
 }
 
-#[cfg(any(feature = "h264", feature = "hevc"))]
+/// The film of 10 bits is one of VP9, as VP8 has none.
+#[test]
+fn colours_and_depths_of_vp8_and_vp9_are_kept() {
+    let ten = include_str!("../films/vp9-ten.webm.hex");
+    keeps_colours_and_depths("vp8-colours", include_str!("../films/vp8-quarters.webm.hex"), ten);
+    keeps_colours_and_depths("vp9-colours", include_str!("../films/vp9-quarters.webm.hex"), ten);
+}
+
 fn keeps_colours_and_depths(codec: &str, quarters: &str, ten: &str) {
     let folder = Folder::new(codec);
     let player = Player::new(&folder.film("quarters", &bytes(quarters)));
@@ -651,7 +674,8 @@ fn keeps_colours_and_depths(codec: &str, quarters: &str, ten: &str) {
     }
     let player = Player::new(&folder.film("ten", &bytes(ten)));
     player.hear();
-    player.want(1, begins(7), Which::Exact, (64, 48));
+    // Within the picture, whose beginning Matroska rounds.
+    player.want(1, begins(7).midpoint(begins(8)), Which::Exact, (64, 48));
     assert_eq!(number_of(&player.picture(1, (64, 48)).0), 7);
 }
 

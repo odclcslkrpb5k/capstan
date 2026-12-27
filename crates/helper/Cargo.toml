@@ -28,6 +28,8 @@ paranoid-hevc = { workspace = true, optional = true }
 paranoid-mpa.workspace = true
 paranoid-mpeg2.workspace = true
 paranoid-opus.workspace = true
+paranoid-vp8.workspace = true
+paranoid-vp9.workspace = true
 
 [dev-dependencies]
 capstan-keeper.workspace = true

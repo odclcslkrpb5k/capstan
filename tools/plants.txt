@@ -35,11 +35,12 @@ endless_loop|tests|TIMEOUT .*what_is_shown_is_read_as_the_same_time
 wrong_status|tests|a_bad_command_line_ends_the_program_with_a_reason
 lost_test|test floor|capstan-time::offset has 7 tests and a floor of 8
 reads_any_file|tests|dies::read_another_file
-calls_allowed|tests|dies::open_a_file
+calls_allowed|installing|the reading of it failed each time
+a_call_too_many|tests|dies::open_a_file
 runs_new_processes|tests|dies::start_a_program
 half_locked_in|tests|the_player_sees_whether_it_is_locked_in
 endless_buffer|tests|a_buffer_cannot_grow_without_end
-glibc_unsettled|tests|lives::(give_memory_back|many_threads|map_on_a_thread)
+glibc_unsettled|installing|does not let the reading of it be confined
 another_thread_left|tests|a_process_with_other_threads_is_refused
 waits_for_a_pipe|tests|only_a_regular_file_is_a_film
 buffer_out_of_bounds|tests|what_is_out_of_bounds_is_refused
@@ -170,3 +171,7 @@ device_run_as_a_program|tests|only_a_device_is_mapped_and_never_run
 strip_waits_for_the_end|tests|small_pictures_are_made_beside_a_film_that_plays_and_not_in_a_drag
 turned_the_wrong_way|tests|r_turns_the_film
 other_turn_is_the_same|tests|only_another_size_asks_for_the_same_picture
+fingers_as_fast_as_a_wheel|tests|an_inch_is_fifteen_seconds_and_a_step_five
+wheel_not_heard|tests|a_wheel_over_the_picture_goes_through_the_film
+vp8_in_the_newer_colours|tests|a_large_film_of_vp8_has_its_colours
+vp9_unknown|tests|(films_in_matroska_have_their_pictures_too|colours_and_depths_of_vp8_and_vp9_are_kept)

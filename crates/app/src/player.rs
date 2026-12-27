@@ -62,6 +62,13 @@ const LONGEST: usize = 40;
 /// How far the arrow keys go, in nanoseconds.
 const LEAP: u64 = 5_000_000_000;
 
+/// How far a wheel goes that is turned over the picture by a 120th of a step, in nanoseconds: a step is as far as an arrow key goes.
+const BY_WHEEL: i64 = 5_000_000_000 / 120;
+
+/// The same for fingers on a touchpad: an inch is some 15 seconds, as the owner wants it. Of 29 swipes of an inch on a laptop, the median was
+/// 2738 of these, which is 180 for a second (measured 2026-12-27).
+const BY_FINGERS: i64 = 1_000_000_000 / 180;
+
 #[derive(Clone, Debug)]
 enum Message {
     Helper(Event),
@@ -84,6 +91,8 @@ enum Message {
     Step(bool),
     /// Some seconds on, or back.
     Leap(bool),
+    /// So many nanoseconds on, or back if it is below 0.
+    Scroll(i64),
     Begin,
     End,
     /// To type a time, which begins with this digit if there is one.
@@ -336,7 +345,11 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     ui.set_margin(0);
     let twice =
         |button, count| (button == MouseButton::Left && count == 2).then_some(Message::Fullscreen);
-    let surface = Surface::new(buffers).least(LEAST).on_news(Message::Screen).on_press(twice);
+    let surface = Surface::new(buffers)
+        .least(LEAST)
+        .on_news(Message::Screen)
+        .on_press(twice)
+        .on_wheel(|own| Some(Message::Scroll(scrolled(own.amount, own.by_fingers))));
     let surface = ui.add_expanding(ui.root(), surface)?;
     let notice = ui.add(surface, Panel::raised())?;
     let text = ui.add(notice, Label::new("").shortened(200))?;
@@ -386,6 +399,11 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
         track,
         note,
     })
+}
+
+/// How far a wheel or fingers over the picture go: down and to the right is on, as in anything that is read.
+fn scrolled(amount: i32, by_fingers: bool) -> i64 {
+    i64::from(amount).saturating_mul(if by_fingers { BY_FINGERS } else { BY_WHEEL })
 }
 
 /// A size once it is turned.
@@ -918,6 +936,10 @@ impl Player {
                 let to = if is_forward { at.saturating_add(LEAP) } else { at.saturating_sub(LEAP) };
                 self.go(program, Offset::from_nanos(to), Way::Jump)
             }
+            Message::Scroll(far) => {
+                let at = self.seeker.at().nanos().saturating_add_signed(far);
+                self.go(program, Offset::from_nanos(at), Way::Jump)
+            }
             Message::Begin => self.go(program, Offset::default(), Way::Jump),
             Message::End => self.go(program, Offset::from_nanos(u64::MAX), Way::Jump),
             Message::Ask(digit) => self.ask(program, digit),
@@ -940,6 +962,15 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A swipe of an inch, in the many small parts that a touchpad sends it in; and a step of a wheel.
+    #[test]
+    fn an_inch_is_fifteen_seconds_and_a_step_five() {
+        let inch: i64 = (0..1369).map(|_| scrolled(2, true)).sum();
+        assert_eq!(inch / 1_000_000_000, 15);
+        assert!(LEAP.cast_signed() - scrolled(120, false) < 1000);
+        assert!(scrolled(-1, true) < 0 && scrolled(-1, false) < 0);
+    }
 
     #[test]
     fn a_picture_fills_the_room_in_its_shape() {
