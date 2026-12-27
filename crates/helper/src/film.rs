@@ -132,22 +132,18 @@ impl Stretch {
         self.run.needs(number.saturating_sub(self.first)).map(|needs| needs.frames)
     }
 
-    /// The picture of a sample, counted from the first one here. `each` is called once for each
-    /// frame, before it is made.
+    /// The picture of a sample, counted from the first one here. `each` is called before each
+    /// frame, with how many are left.
     fn picture(
         &mut self,
         own: usize,
         stop: &AtomicBool,
         worth: impl Fn(usize) -> u64,
-        each: impl Fn(),
+        each: impl Fn(usize),
     ) -> Result<Picture, Option<Reason>> {
         let Self { run, data, .. } = self;
         let data = &*data;
-        let give = |own: usize| {
-            each();
-            data.get(own).map_or(&[][..], Vec::as_slice)
-        };
-        run.picture(own, give, stop, worth)
+        run.picture(own, |own| data.get(own).map_or(&[][..], Vec::as_slice), stop, worth, each)
     }
 }
 
@@ -312,18 +308,13 @@ impl<'a> Film<'a> {
             return Ok(Some(Found::Same { from: own, until }));
         }
         self.make_room(&mut stretch);
-        let left = stretch.left(number).unwrap_or(0);
-        let count = Cell::new(u32::try_from(left).unwrap_or(u32::MAX));
         let (worth, first) = (self.worth(), stretch.first);
         let made = stretch.picture(
             number.saturating_sub(first),
             stop,
             |own| worth.of(first, own),
-            || {
-                // It asks once for each frame, so this is progress, and not only a sign of life.
-                busy(count.get());
-                count.set(count.get().saturating_sub(1));
-            },
+            // Once for each frame, so this is progress, and not only a sign of life.
+            |left| busy(u32::try_from(left).unwrap_or(u32::MAX)),
         );
         self.keep(stretch);
         match made {
@@ -440,7 +431,7 @@ impl<'a> Film<'a> {
             own,
             stop,
             |own| worth.of(first, own),
-            || {
+            |_| {
                 between(count.get() >= AT_A_TIME);
                 count.set(count.get().saturating_add(1));
             },
@@ -536,7 +527,7 @@ impl<'a> Film<'a> {
         self.load(&sample, &mut bytes)?;
         let mut run = self.new_run()?;
         run.push(&bytes);
-        run.picture(0, |_| bytes.as_slice(), stop, |_| 0)
+        run.picture(0, |_| bytes.as_slice(), stop, |_| 0, |_| ())
     }
 
     /// The stretch that a sample is in, read as far as that. An error with no reason is a wish that is
@@ -578,7 +569,8 @@ impl<'a> Film<'a> {
     /// there it would be another picture, with nothing said of it.
     fn can_begin(&self, first: usize, wanted: usize) -> bool {
         let shown = |own| self.sample(own).map(|own| own.shown);
-        first <= wanted && shown(first) <= shown(wanted)
+        let is_led = shown(wanted) < shown(first);
+        first <= wanted && !is_led
     }
 
     /// Whether a stretch has a sample, and what it is made of.
@@ -638,10 +630,7 @@ impl<'a> Film<'a> {
     /// The last sample up to one where decoding can begin. One below `least` is not looked for: then
     /// it is the one before `least`, or the first of all.
     fn begin(&self, wanted: usize, least: usize) -> Result<usize, Reason> {
-        let begins = |own| self.reader.film().begin(self.track, own);
-        if let Some(own) = begins(wanted) {
-            let before = own.checked_sub(1).filter(|_| !self.can_begin(own, wanted));
-            let first = before.and_then(begins).unwrap_or(own);
+        if let Some(first) = self.reader.film().begin(self.track, wanted) {
             return Ok(if first < least { least.saturating_sub(1) } else { first });
         }
         // The file does not say, but the codec does.

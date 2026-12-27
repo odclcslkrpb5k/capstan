@@ -303,6 +303,10 @@ be decoded for its last pictures. A drag that begins late in a group takes that 
 decoder asked for data. This one asks several times for each, and for some early, so the work was ended before
 a frame was made: 720p was 1000 ms from the pointer at the median. The jitter test now runs on H.264 too.
 
+Since paranoid-codecs `fb362fc` the decoder says itself when it begins a frame. In the small film of the jitter test
+the worst distance on four threads went from 1173 to 655 ms, the same as on one. In the long films no difference could be
+measured: three runs each in turn, load 6 to 7, vary more among themselves (medians 44 to 57 ms against 47 to 89 at 720p).
+
 ## Playing in silence (2026-12-27)
 
 **Question:** does each picture come to the screen when it is due?

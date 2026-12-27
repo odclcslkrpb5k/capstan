@@ -20,9 +20,28 @@ jobs:
         with:
           persist-credentials: false
       # The services a workstation runs (TC-9).
-      - name: Gate, planted bugs, advisories
+      - name: Gate, advisories
         run: |
           export HOST_UID=$(id -u) HOST_GID=$(id -g)
           docker compose run --build --rm check
-          docker compose run --rm prove-checks
           docker compose run --rm supply-chain
+
+  # All of them, a part in each job, as one after the other they take more than an hour.
+  planted-bugs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every fourth planted bug
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          export HOST_UID=$(id -u) HOST_GID=$(id -g)
+          mapfile -t names < <(grep -E '^[a-z0-9_]+[|]' tools/plants.txt | cut -d'|' -f1 | awk -v part="$PART" 'NR % 4 == part')
+          docker compose run --build --rm prove-checks prove-checks "${names[@]}"

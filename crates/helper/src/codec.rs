@@ -1,7 +1,5 @@
 //! The decoders that there are, as one: what the rest of the helper knows of a codec.
 
-#[cfg(feature = "h264")]
-use std::cell::Cell;
 use std::num::NonZeroUsize;
 use std::sync::atomic::AtomicBool;
 
@@ -27,7 +25,7 @@ impl Codec {
         match &name.map(|own| own.to_ascii_lowercase()) {
             b"av01" => Some(Self::Av1),
             #[cfg(feature = "h264")]
-            b"avc1" => Some(Self::H264),
+            b"avc1" | b"avc3" => Some(Self::H264),
             _ => None,
         }
     }
@@ -146,39 +144,26 @@ impl Run {
     }
 
     /// The picture of a sample. An error with no reason is that it is wanted no more. `data` gives the
-    /// samples as they were pushed, and is asked once for each frame that is decoded. `worth` says how much
-    /// each sample is worth keeping.
+    /// samples as they were pushed, `worth` says how much each is worth keeping, and `each` is called before
+    /// each frame, with how many are left.
     pub(crate) fn picture<'d>(
         &mut self,
         sample: usize,
         data: impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
         worth: impl Fn(usize) -> u64,
+        each: impl Fn(usize),
     ) -> Result<Picture, Option<Reason>> {
         let made = match self {
             Self::Av1(run) => run
-                .picture_by(sample, data, stop, worth)
+                .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Av1))
                 .map_err(Why::why),
             #[cfg(feature = "h264")]
-            Self::H264(run) => {
-                // It asks for a sample several times, and for some before their turn. Whoever counts would
-                // take that for frames, and end the work before one is made.
-                let had = Cell::new(Vec::new());
-                let once = |own: usize| {
-                    let mut all: Vec<(usize, &'d [u8])> = had.take();
-                    let before = all.iter().find(|had| had.0 == own).map(|had| had.1);
-                    let bytes = before.unwrap_or_else(|| data(own));
-                    if before.is_none() && all.try_reserve(1).is_ok() {
-                        all.push((own, bytes));
-                    }
-                    had.set(all);
-                    bytes
-                };
-                run.picture_by(sample, once, stop, worth)
-                    .map(|own| own.map(Picture::H264))
-                    .map_err(Why::why)
-            }
+            Self::H264(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::H264))
+                .map_err(Why::why),
         };
         made?.ok_or(Some(Reason::Damaged))
     }

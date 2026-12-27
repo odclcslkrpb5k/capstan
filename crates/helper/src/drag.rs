@@ -246,9 +246,8 @@ fn is_smooth_in_h264(threads: usize) {
     let mut file = File::from(own);
     file.write_all(&bytes).unwrap();
     let slow = Bounds { wide: 1_500, far: [22, 50, 60], waits: [4, 4, 13], stays: [30, 45, 60] };
-    // The most is that of four threads, where frames that are read early count as made. On one it is 760 and 145.
     let fast =
-        Bounds { wide: 5_000, far: [150, 450, 1_250], waits: [4, 13, 13], stays: [18, 80, 240] };
+        Bounds { wide: 5_000, far: [110, 300, 700], waits: [4, 13, 13], stays: [18, 45, 150] };
     is_smooth(&format!("H.264 on {threads}"), &file, threads, 600, [slow, fast]);
 }
 

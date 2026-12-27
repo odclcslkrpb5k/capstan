@@ -456,11 +456,17 @@ fn a_codec_that_was_left_out_is_said_to_be_missing() {
 #[cfg(feature = "h264")]
 fn films_in_h264_are_as_exact() {
     let folder = Folder::new("h264");
-    for (name, film) in [
-        ("closed", include_str!("../films/h264.mp4.hex")),
-        ("open", include_str!("../films/h264-open.mp4.hex")),
-    ] {
-        let player = Player::new(&folder.film(name, &bytes(film)));
+    let closed = bytes(include_str!("../films/h264.mp4.hex"));
+    // The other name for it, of films that may have settings among their samples too.
+    let mut renamed = closed.clone();
+    let at = renamed.windows(4).position(|own| own == b"avc1").unwrap();
+    // The first may be in the list of what the file is compatible with.
+    let at =
+        renamed[at + 4..].windows(4).position(|own| own == b"avc1").map_or(at, |own| at + 4 + own);
+    renamed[at..at + 4].copy_from_slice(b"avc3");
+    let open = bytes(include_str!("../films/h264-open.mp4.hex"));
+    for (name, film) in [("closed", closed), ("renamed", renamed), ("open", open)] {
+        let player = Player::new(&folder.film(name, &film));
         let size = Size::new(64, 48).unwrap();
         assert_eq!(player.hear(), Event::Film { size, length: Offset::from_nanos(begins(60)) });
         // Into a group and then before its key picture; on over it; and then all, forwards and back.

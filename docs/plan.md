@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 29, 2026-12-27. Films in MP4 can be dragged through and played in silence: AV1, and H.264
+Status: draft 30, 2026-12-27. Films in MP4 can be dragged through and played, with AC-3 sound: AV1, and H.264
 as a build option. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -190,7 +190,7 @@ capstan (player)                               capstan-helper (one for pictures,
 "open" groups, which H.264 and MPEG-2 have, some pictures lie after a key picture but are shown
 before it, and are made of pictures on both sides. From that key picture they would come out as
 others, with nothing said. So a picture is only decoded from a key picture that is not shown after it, and
-else from the one before that (Engineer; `films_in_h264_are_as_exact`).
+else from the one before that, which paranoid-film names (Engineer; `films_in_h264_are_as_exact`).
 
 ## 5. Starting
 

@@ -9,7 +9,7 @@ publish.workspace = true
 
 [features]
 # H.264 films. It is under patents, so it is only built in when that is asked for: docs/plan.md, section 8.
-h264 = ["dep:paranoid-h264"]
+h264 = ["dep:paranoid-h264", "paranoid-film/h264"]
 
 [dependencies]
 capstan-confine.workspace = true

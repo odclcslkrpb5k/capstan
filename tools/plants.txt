@@ -97,7 +97,7 @@ near_frames_go_first|tests|a_drag_is_smooth
 plays_too_fast|tests|a_film_plays_at_its_own_pace_and_stops
 late_ones_not_left_out|tests|those_that_are_past_are_left_out
 open_group_entered_late|tests|films_in_h264_are_as_exact
-frames_counted_twice|tests|a_drag_through_h264(_on_threads)?_is_smooth
+frames_counted_twice|tests|a_drag(_through_h264(_on_threads)?)?_is_smooth
 settings_not_looked_at|tests|h264_without_its_settings_is_said_to_be_damaged
 bytes_averaged_otherwise|tests|bytes_are_painted_as_numbers_are
 option_always_on|without build options|H.264 is built in though nobody asked for it
