@@ -480,6 +480,26 @@ impl<'a> Film<'a> {
         Some(self.shown_at(time)).filter(|next| *next != number)
     }
 
+    /// A picture for the film strip: the one where decoding can begin, at a time or before it. It is made with
+    /// nothing else, so that it takes no room from what a drag needs. An error with no reason is that
+    /// something else is wanted.
+    pub(crate) fn glimpse(&self, at: Offset, stop: &AtomicBool) -> Result<Picture, Option<Reason>> {
+        let first = self.begin(self.shown_at(self.units(at)), 0)?;
+        // One that is only there to decode others is not to be seen.
+        let is_seen = |own: &Sample| own.shown >= self.shown.0;
+        let sample = self.sample(first).filter(is_seen).ok_or(Reason::Damaged)?;
+        let mut bytes = Vec::new();
+        self.load(&sample, &mut bytes)?;
+        let mut run = Self::new_run().on_threads(self.threads);
+        run.push(&bytes).map_err(why)?;
+        match run.picture(0, |_| bytes.as_slice(), stop) {
+            Ok(Some(picture)) => Ok(picture),
+            Ok(None) => Err(Some(Reason::Damaged)),
+            Err(Error::Stopped) => Err(None),
+            Err(error) => Err(Some(why(error))),
+        }
+    }
+
     /// The stretch that a sample is in, read as far as that. An error with no reason is a wish that is
     /// wanted no more.
     fn stretch(&mut self, wanted: usize, stop: &AtomicBool) -> Result<Stretch, Option<Reason>> {

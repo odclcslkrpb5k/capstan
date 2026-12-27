@@ -97,6 +97,78 @@ pub struct Wish {
     pub shown: Option<Offset>,
 }
 
+/// The longest side of a small picture for the film strip, in pixels: far more than a strip is high.
+pub const LONGEST_GLIMPSE: u32 = 512;
+
+/// A small picture for the film strip, of about some time. It is made when there is nothing else to do, and
+/// goes into a buffer of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Glimpse {
+    number: u64,
+    at: Offset,
+    size: Size,
+}
+
+impl Glimpse {
+    /// None where a side is longer than [`LONGEST_GLIMPSE`].
+    #[must_use]
+    pub fn new(number: u64, at: Offset, size: Size) -> Option<Self> {
+        (size.width.max(size.height) <= LONGEST_GLIMPSE).then_some(Self { number, at, size })
+    }
+
+    /// Larger with each. The answer repeats it.
+    #[must_use]
+    pub fn number(self) -> u64 {
+        self.number
+    }
+
+    /// The time in the film.
+    #[must_use]
+    pub fn at(self) -> Offset {
+        self.at
+    }
+
+    /// How large to make it.
+    #[must_use]
+    pub fn size(self) -> Size {
+        self.size
+    }
+
+    /// As it is sent.
+    #[must_use]
+    pub fn write(self) -> Message {
+        let (number, at) = (self.number.to_le_bytes(), self.at.nanos().to_le_bytes());
+        message(&[&[2], &number, &at, &size_bytes(self.size)])
+    }
+}
+
+/// Whatever the player asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// A picture to be shown.
+    Wish(Wish),
+    /// One for the film strip.
+    Glimpse(Glimpse),
+}
+
+impl Ask {
+    /// # Errors
+    /// Where it is neither, or not written as [`Wish::write`] and [`Glimpse::write`] do.
+    pub fn read(message: &Message) -> Result<Self, Malformed> {
+        let mut rest = Reader(message);
+        let own = match rest.byte()? {
+            1 => Self::Wish(Wish::read(&mut rest)?),
+            2 => {
+                let (number, at, size) = (rest.u64()?, rest.time()?, rest.size()?);
+                Self::Glimpse(Glimpse::new(number, at, size).ok_or(Malformed)?)
+            }
+            _ => return Err(Malformed),
+        };
+        rest.end()?;
+        Ok(own)
+    }
+}
+
 /// Why there is no picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -154,6 +226,13 @@ pub enum Answer {
         number: u64,
         /// Frames still to be decoded for it.
         left: u32,
+    },
+    /// A small picture is in its buffer, or there is none for that time.
+    Glimpse {
+        /// Its number.
+        number: u64,
+        /// Whether it is there.
+        is_there: bool,
     },
 }
 
@@ -234,6 +313,7 @@ impl Wish {
         };
         let shown = self.shown.map(|own| own.nanos().to_le_bytes());
         message(&[
+            &[1],
             &self.number.to_le_bytes(),
             &self.at.nanos().to_le_bytes(),
             &size_bytes(self.size),
@@ -242,10 +322,7 @@ impl Wish {
         ])
     }
 
-    /// # Errors
-    /// Where it is no wish, or not written as [`Self::write`] does.
-    pub fn read(message: &Message) -> Result<Self, Malformed> {
-        let mut rest = Reader(message);
+    fn read(rest: &mut Reader<'_>) -> Result<Self, Malformed> {
         let (number, at, size) = (rest.u64()?, rest.time()?, rest.size()?);
         let buffer = rest.buffer()?;
         let which = match rest.byte()? {
@@ -258,7 +335,6 @@ impl Wish {
             1 => Some(rest.time()?),
             _ => return Err(Malformed),
         };
-        rest.end()?;
         Ok(Self { number, at, which, buffer, size, shown })
     }
 }
@@ -302,6 +378,9 @@ impl Answer {
                 message(&[&[4], &number.to_le_bytes(), &left.to_le_bytes()])
             }
             Self::Same { number } => message(&[&[5], &number.to_le_bytes()]),
+            Self::Glimpse { number, is_there } => {
+                message(&[&[6], &number.to_le_bytes(), &[u8::from(*is_there)]])
+            }
         }
     }
 
@@ -326,6 +405,15 @@ impl Answer {
             }
             4 => Self::Busy { number: rest.u64()?, left: rest.u32()? },
             5 => Self::Same { number: rest.u64()? },
+            6 => {
+                let number = rest.u64()?;
+                let is_there = match rest.byte()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Malformed),
+                };
+                Self::Glimpse { number, is_there }
+            }
             _ => return Err(Malformed),
         };
         rest.end()?;

@@ -20,7 +20,7 @@ use std::{env, panic, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Place, Plane, Turn, paint};
-use capstan_talk::{Answer, LONGEST_SIDE, Reason, Wish, take_over};
+use capstan_talk::{Answer, Ask, Glimpse, LONGEST_SIDE, Reason, Size, Wish, take_over};
 use capstan_time::Offset;
 use paranoid_av1::Picture;
 
@@ -87,7 +87,23 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
         // It ends with the socket, and the scope waits for it.
         thread::Builder::new().spawn_scoped(scope, || wishes.listen(&talk))?;
         let mut canvas = [Vec::new(), Vec::new()];
-        while let Some(wish) = wishes.next() {
+        while let Some(ask) = wishes.next() {
+            let wish = match ask {
+                Ask::Wish(wish) => wish,
+                Ask::Glimpse(own) => {
+                    let made =
+                        contained(|| Ok(glimpse(&playing, &wishes, own, &buffers, &mut canvas)));
+                    let is_there = match made.unwrap_or(Err(Some(Reason::Damaged))) {
+                        Err(None) => {
+                            wishes.put_back(own);
+                            continue;
+                        }
+                        made => made.is_ok(),
+                    };
+                    out.write_all(&Answer::Glimpse { number: own.number(), is_there }.write())?;
+                    continue;
+                }
+            };
             let busy = |left| {
                 let answer = Answer::Busy { number: wish.number, left };
                 // If the player is gone, listening will notice.
@@ -121,6 +137,20 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
     })
 }
 
+/// Makes a small picture and puts it into the last buffer. An error with no reason is that a wish came.
+fn glimpse(
+    playing: &Film<'_>,
+    wishes: &Wishes,
+    own: Glimpse,
+    buffers: &[File; 5],
+    canvas: &mut [Vec<u8>; 2],
+) -> Result<(), Option<Reason>> {
+    let picture = playing.glimpse(own.at(), wishes.stop())?;
+    let [.., buffer] = buffers;
+    // It is so small that threads would only cost time.
+    Ok(put(own.size(), &picture, playing.look(), buffer, canvas, NonZeroUsize::MIN)?)
+}
+
 /// Until the next wish: decodes what is likely wanted then.
 fn work_ahead(playing: &mut Film<'_>, wishes: &Wishes, shown: (Offset, Offset)) {
     let mut last = None;
@@ -147,7 +177,7 @@ fn show(
     wish: &Wish,
     found: &Found,
     look: Look,
-    buffers: &[File; 4],
+    buffers: &[File; 5],
     canvas: &mut [Vec<u8>; 2],
     threads: NonZeroUsize,
 ) -> Answer {
@@ -155,7 +185,10 @@ fn show(
     let Found::Picture { picture, from, until } = found else {
         return Answer::Same { number };
     };
-    match put(wish, picture, look, buffers, canvas, threads) {
+    let Some(to) = buffers.get(usize::from(buffer.number())) else {
+        return Answer::Failed { number, reason: Reason::Damaged };
+    };
+    match put(size, picture, look, to, canvas, threads) {
         Ok(()) => Answer::Shown { number, buffer, size, from: *from, until: *until },
         Err(reason) => Answer::Failed { number, reason },
     }
@@ -169,16 +202,17 @@ fn room(canvas: &mut Vec<u8>, length: usize) -> Result<(), Reason> {
     Ok(())
 }
 
+/// Paints a picture in some size into a buffer.
 fn put(
-    wish: &Wish,
+    size: Size,
     picture: &Picture,
     look: Look,
-    buffers: &[File; 4],
+    buffer: &File,
     canvas: &mut [Vec<u8>; 2],
     threads: NonZeroUsize,
 ) -> Result<(), Reason> {
     let pixels = |own: u32| usize::try_from(own).unwrap_or(0);
-    let size = (pixels(wish.size.width()), pixels(wish.size.height()));
+    let size = (pixels(size.width()), pixels(size.height()));
     let length = size.0.saturating_mul(size.1).saturating_mul(PIXEL);
     let [canvas, turned] = canvas;
     room(canvas, length)?;
@@ -208,7 +242,6 @@ fn put(
         capstan_paint::Error::Memory => Reason::TooMuch,
         capstan_paint::Error::Picture | capstan_paint::Error::Room => Reason::Damaged,
     })?;
-    let buffer = buffers.get(usize::from(wish.buffer.number())).ok_or(Reason::Damaged)?;
     let done = if look.turn == Turn::default() {
         canvas
     } else {

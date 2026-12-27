@@ -6,6 +6,7 @@
 
 mod helper;
 
+use std::fs::File;
 use std::io::{self, Write as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
@@ -14,8 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use capstan_talk::{Answer, Buffer, Reason, Size, Wish};
+use capstan_talk::{Answer, Buffer, Glimpse, Reason, Size, Wish};
 use capstan_time::Offset;
+use rustix::fs::MemfdFlags;
 
 use helper::{End, Helper};
 
@@ -40,7 +42,7 @@ pub struct Setup {
 }
 
 /// What the player hears.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// What the film is: once, before anything else but [`Event::Over`].
     Film {
@@ -74,6 +76,14 @@ pub enum Event {
         /// Why.
         why: Why,
     },
+    /// The last small picture that was asked for, or that there is none.
+    Glimpse {
+        /// Its number.
+        number: u64,
+        /// Blue, green, red and an unused byte for each pixel, row by row from the top left: as many as
+        /// were asked for.
+        pixels: Option<Vec<u8>>,
+    },
     /// It ends here: nothing more will come.
     Over(Why),
 }
@@ -106,6 +116,7 @@ pub enum Broken {
 #[derive(Debug, Default)]
 struct Slot {
     wish: Option<Wish>,
+    glimpse: Option<Glimpse>,
     end: bool,
 }
 
@@ -131,7 +142,16 @@ impl Keeper {
         bell.set_nonblocking(true)?;
         heard.set_nonblocking(true)?;
         let slot = Arc::new(Mutex::new(Slot::default()));
-        let own = Keeping { setup, slot: Arc::clone(&slot), bell: heard, film: None, hear };
+        let glimpses = File::from(rustix::fs::memfd_create("glimpses", MemfdFlags::CLOEXEC)?);
+        let own = Keeping {
+            setup,
+            slot: Arc::clone(&slot),
+            bell: heard,
+            film: None,
+            glimpses,
+            no_glimpses: false,
+            hear,
+        };
         thread::Builder::new().name("keeper".into()).spawn(move || own.run())?;
         Ok(Self { slot, bell })
     }
@@ -139,6 +159,13 @@ impl Keeper {
     /// Wants a picture, instead of any that was wanted before. Its number must be larger than those.
     pub fn want(&self, wish: Wish) {
         open(&self.slot).wish = Some(wish);
+        self.ring();
+    }
+
+    /// Wants a small picture, instead of any that was wanted before, when there is nothing else to do. Its
+    /// number must be larger than those.
+    pub fn glimpse(&self, glimpse: Glimpse) {
+        open(&self.slot).glimpse = Some(glimpse);
         self.ring();
     }
 
@@ -162,6 +189,10 @@ struct Keeping<H> {
     bell: UnixStream,
     /// What the first helper said of the film. Every later one must say the same.
     film: Option<Answer>,
+    /// Where the helper puts small pictures.
+    glimpses: File,
+    /// A helper broke over one. They are not worth another: the film matters more.
+    no_glimpses: bool,
     hear: H,
 }
 
@@ -172,7 +203,7 @@ impl<H: FnMut(Event)> Keeping<H> {
         let mut tried: Option<(Wish, u32)> = None;
         loop {
             let again = tried.map(|(wish, _)| wish);
-            let Ok(helper) = Helper::start(&self.setup) else {
+            let Ok(helper) = Helper::start(&self.setup, &self.glimpses) else {
                 return (self.hear)(Event::Over(Why::NotStarted));
             };
             let (how, over, showed) = match self.serve(&helper, again) {

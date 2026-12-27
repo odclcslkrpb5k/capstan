@@ -3,7 +3,8 @@
 #![expect(clippy::unwrap_used, reason = "in a test, a panic is the report")]
 
 use capstan_talk::{
-    Answer, BUFFERS, Buffer, LENGTH, LONGEST_SIDE, Malformed, Message, Reason, Size, Which, Wish,
+    Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_GLIMPSE, LONGEST_SIDE, Malformed,
+    Message, Reason, Size, Which, Wish,
 };
 use capstan_time::Offset;
 use proptest::prelude::*;
@@ -29,6 +30,13 @@ fn wishes() -> impl Strategy<Value = Wish> {
     )
 }
 
+fn glimpses() -> impl Strategy<Value = Glimpse> {
+    let side = || prop_oneof![Just(LONGEST_GLIMPSE), 1..=LONGEST_GLIMPSE];
+    (any::<u64>(), times(), side(), side()).prop_filter_map("in bounds", |(number, at, w, h)| {
+        Glimpse::new(number, at, Size::new(w, h)?)
+    })
+}
+
 fn answers() -> impl Strategy<Value = Answer> {
     let reason = prop_oneof![
         Just(Reason::Unreadable),
@@ -47,6 +55,7 @@ fn answers() -> impl Strategy<Value = Answer> {
         (any::<u64>(), reason).prop_map(|(number, reason)| Answer::Failed { number, reason }),
         any::<(u64, u32)>().prop_map(|(number, left)| Answer::Busy { number, left }),
         any::<u64>().prop_map(|number| Answer::Same { number }),
+        any::<(u64, bool)>().prop_map(|(number, is_there)| Answer::Glimpse { number, is_there }),
     ]
 }
 
@@ -58,7 +67,12 @@ fn bytes() -> impl Strategy<Value = Message> {
 proptest! {
     #[test]
     fn a_wish_is_read_as_it_was_written(wish in wishes()) {
-        prop_assert_eq!(Wish::read(&wish.write()), Ok(wish));
+        prop_assert_eq!(Ask::read(&wish.write()), Ok(Ask::Wish(wish)));
+    }
+
+    #[test]
+    fn a_glimpse_is_read_as_it_was_written(own in glimpses()) {
+        prop_assert_eq!(Ask::read(&own.write()), Ok(Ask::Glimpse(own)));
     }
 
     #[test]
@@ -68,8 +82,10 @@ proptest! {
 
     #[test]
     fn whatever_is_read_was_written_so(bytes in bytes()) {
-        if let Ok(wish) = Wish::read(&bytes) {
-            prop_assert_eq!(wish.write(), bytes);
+        match Ask::read(&bytes) {
+            Ok(Ask::Wish(wish)) => prop_assert_eq!(wish.write(), bytes),
+            Ok(Ask::Glimpse(own)) => prop_assert_eq!(own.write(), bytes),
+            Err(Malformed) => {}
         }
         if let Ok(answer) = Answer::read(&bytes) {
             prop_assert_eq!(answer.write(), bytes);
@@ -117,9 +133,15 @@ fn what_is_out_of_bounds_is_refused() {
         assert_eq!(Size::new(width, height), None);
     }
     // The same in a message: the buffer, the width, and a byte behind the end.
-    for (at, value) in [(9, BUFFERS), (13, 1), (LENGTH - 1, 1), (0, 0), (0, 6)] {
+    for (at, value) in [(9, BUFFERS), (13, 1), (LENGTH - 1, 1), (0, 0), (0, 7)] {
         let mut bytes = shown(1, 2).write();
         bytes[at] = value;
         assert_eq!(Answer::read(&bytes), Err(Malformed), "byte {at}");
     }
+    let glimpse = |side| Glimpse::new(1, Offset::default(), Size::new(1, side)?);
+    assert_eq!(glimpse(LONGEST_GLIMPSE + 1), None);
+    // The same in a message: the height is a little-endian number at 21.
+    let mut bytes = glimpse(LONGEST_GLIMPSE).unwrap().write();
+    bytes[21] = 1;
+    assert_eq!(Ask::read(&bytes), Err(Malformed));
 }

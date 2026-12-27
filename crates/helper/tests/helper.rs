@@ -17,7 +17,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use capstan_keeper::{Event, Keeper, Setup, Why};
-use capstan_talk::{Buffer, Reason, Size, Which, Wish};
+use capstan_talk::{Buffer, Glimpse, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
@@ -177,6 +177,31 @@ fn the_picture_that_is_shown_is_not_made_again() {
         assert_eq!(player.buffers[1].metadata().unwrap().len(), 0);
         want(201, 31, Which::Exact);
         assert_eq!(number_of(&player.picture(201, (64, 48)).0), 31);
+    }
+}
+
+/// Each is the picture where decoding begins, and wishes in between are answered as ever.
+#[test]
+fn stills_for_the_film_strip_come_when_there_is_time() {
+    let folder = Folder::new("strip");
+    let player = Player::new(&folder.film("greys", &bytes(GREYS)));
+    player.hear();
+    let ask = |number, at| {
+        let size = Size::new(12, 9).unwrap();
+        player.keeper.glimpse(Glimpse::new(number, Offset::from_nanos(at), size).unwrap());
+    };
+    for (number, (wanted, seen)) in (1..).zip([(0, 0), (19, 0), (20, 20), (59, 40), (30, 20)]) {
+        ask(number, begins(wanted));
+        player.want(number, begins(wanted), Which::Exact, (64, 48));
+        let mut heard = [player.hear(), player.hear()];
+        heard.sort_by_key(|own| matches!(own, Event::Shown { .. }));
+        let [Event::Glimpse { number: own, pixels: Some(pixels) }, Event::Shown { .. }] = heard
+        else {
+            panic!("{heard:?}")
+        };
+        assert_eq!((own, pixels.len()), (number, 12 * 9 * 4));
+        assert_eq!(number_of(&pixels), seen, "for {wanted}");
+        assert!(pixels.chunks(4).all(|own| own == &pixels[..4]));
     }
 }
 

@@ -25,6 +25,7 @@
 #   read or write that says it did more than it was asked to.
 # capstan-paint: the same, in the helper too. Sizes of blocks and rows are never 0 where the standard
 #   library divides by them, and the count of bands stays below that of rows.
+capstan bin=capstan: <capstan::player::Message as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <paranoid_ui::shuttle::Stills as core::clone::Clone>::clone)
 capstan bin=capstan: <capstan::player::Player as paranoid_ui::program::App>::update -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <alloc::string::String as core::iter::traits::collect::Extend>::extend)
 capstan bin=capstan: <capstan::player::Player>::ask -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::focus)
@@ -42,6 +43,15 @@ capstan bin=capstan: <capstan::player::Player>::go_typed -> core::panicking::pan
 capstan bin=capstan: <capstan::player::Player>::hear -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 capstan bin=capstan: <capstan::player::Player>::hear -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 capstan bin=capstan: <capstan::player::Player>::hear_screen -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#1} -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#2} -> alloc::alloc::handle_alloc_error (through <paranoid_ui::shuttle::Shuttle>::set_still)
+capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#2} -> alloc::raw_vec::handle_error (through <paranoid_ui::shuttle::Shuttle>::set_still)
+capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#2} -> core::option::unwrap_failed (through <paranoid_ui::shuttle::Shuttle>::set_still)
+capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#2} -> core::panicking::panic (through <paranoid_ui::shuttle::Shuttle>::set_still)
+capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#2} -> core::panicking::panic_fmt (through <paranoid_ui::shuttle::Shuttle>::set_still)
+capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#2} -> core::slice::index::slice_index_fail (through <paranoid_ui::shuttle::Shuttle>::set_still)
+capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#2} -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <paranoid_ui::shuttle::Shuttle>::set_still)
+capstan bin=capstan: <capstan::player::Player>::hear_still::{closure#2} -> llvm.trap (through <paranoid_ui::shuttle::Shuttle>::set_still)
 capstan bin=capstan: <capstan::player::Player>::leave -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_text)
 capstan bin=capstan: <capstan::player::Player>::leave -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_visible)
 capstan bin=capstan: <capstan::player::Player>::leave -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::set_text)
@@ -64,9 +74,11 @@ capstan bin=capstan: <capstan::player::Player>::window -> core::panicking::panic
 capstan bin=capstan: <capstan::player::Player>::window -> core::panicking::panic_fmt (through <paranoid_ui::program::Program>::open)
 capstan bin=capstan: <capstan::player::Player>::window -> core::slice::index::slice_index_fail (through <paranoid_ui::program::Program>::open)
 capstan bin=capstan: <capstan::player::Player>::window -> llvm.trap (through <paranoid_ui::program::Program>::open)
+capstan bin=capstan: <capstan_keeper::Event as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <core::option::Option as core::clone::Clone>::clone)
 capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)
 capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn)
 capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> alloc::raw_vec::handle_error (through <&str as core::convert::Into>::into)
+capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> core::option::expect_failed (through rustix::fs::memfd_create::memfd_create)
 capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn)
 capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> core::result::unwrap_failed (through <std::thread::builder::Builder>::spawn)
 capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> core::result::unwrap_failed (through core::ptr::drop_glue)
@@ -74,6 +86,8 @@ capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{c
 capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
 capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> llvm.trap (through <std::thread::builder::Builder>::spawn)
 capstan bin=capstan: <capstan_keeper::Keeper>::start::<capstan::player::play::{closure#3}> -> std::process::abort (through <std::thread::builder::Builder>::spawn)
+capstan bin=capstan: <capstan_keeper::Keeping<capstan::player::play::{closure#3}>>::glimpsed -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+capstan bin=capstan: <capstan_keeper::Keeping<capstan::player::play::{closure#3}>>::glimpsed -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::read_exact_at)
 capstan bin=capstan: <capstan_keeper::Keeping<capstan::player::play::{closure#3}>>::listen -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 capstan bin=capstan: <capstan_keeper::Keeping<capstan::player::play::{closure#3}>>::run -> core::result::unwrap_failed (through core::ptr::drop_glue)
 capstan bin=capstan: <capstan_keeper::Keeping<capstan::player::play::{closure#3}>>::step -> core::option::expect_failed (through <core::time::Duration>::saturating_sub)
@@ -83,6 +97,7 @@ capstan bin=capstan: <paranoid_ui::shuttle::Shuttle<capstan::player::Message> as
 capstan bin=capstan: <paranoid_ui::shuttle::Shuttle<capstan::player::Message> as paranoid_ui::view::View<capstan::player::Message>>::paint -> core::option::unwrap_failed
 capstan bin=capstan: <paranoid_ui::shuttle::Shuttle<capstan::player::Message> as paranoid_ui::view::View<capstan::player::Message>>::paint -> core::panicking::panic_fmt
 capstan bin=capstan: <paranoid_ui::shuttle::Shuttle<capstan::player::Message> as paranoid_ui::view::View<capstan::player::Message>>::paint -> llvm.trap
+capstan bin=capstan: <paranoid_ui::shuttle::Shuttle<capstan::player::Message>>::tell -> alloc::raw_vec::handle_error
 capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::Keeper>::start<capstan::player::play::{closure#3}>::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<<capstan_keeper::Keeper>::start<capstan::player::play::{closure#3}>::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::result::unwrap_failed
 capstan bin=capstan: <std::thread::lifecycle::spawn_unchecked<capstan::player::forward::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
@@ -101,9 +116,11 @@ capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (thr
 capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (through <paranoid_ui::widget::Entry>::hint)
 capstan bin=capstan: capstan::player::build -> alloc::raw_vec::handle_error (through <paranoid_ui::widget::Label>::new)
 capstan bin=capstan: capstan::player::build -> core::option::unwrap_failed (through <paranoid_ui::shuttle::Shuttle>::on_move)
+capstan bin=capstan: capstan::player::build -> core::option::unwrap_failed (through <paranoid_ui::shuttle::Shuttle>::on_stills)
 capstan bin=capstan: capstan::player::build -> core::option::unwrap_failed (through <paranoid_ui::ui::Ui>::add_view)
 capstan bin=capstan: capstan::player::build -> core::panicking::panic_fmt (through <paranoid_ui::ui::Ui>::keep_from_keyboard)
 capstan bin=capstan: capstan::player::build -> llvm.trap (through <paranoid_ui::shuttle::Shuttle>::on_move)
+capstan bin=capstan: capstan::player::build -> llvm.trap (through <paranoid_ui::shuttle::Shuttle>::on_stills)
 capstan bin=capstan: capstan::player::build -> llvm.trap (through <paranoid_ui::surface::Surface>::new)
 capstan bin=capstan: capstan::player::build -> llvm.trap (through <paranoid_ui::ui::Ui>::add_view)
 capstan bin=capstan: capstan::player::forward -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn)
@@ -223,6 +240,7 @@ capstan-confine: capstan_confine::settle_glibc -> std::process::abort (through <
 capstan-confine: capstan_confine::settle_glibc::{closure#0} -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 capstan-confine: capstan_confine::settle_glibc::{closure#0}::{closure#0} -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
 capstan-helper bin=capstan-helper: <capstan_helper::film::Film>::ahead -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
+capstan-helper bin=capstan-helper: <capstan_helper::film::Film>::glimpse -> alloc::raw_vec::handle_error (through <paranoid_av1::run::Run>::picture)
 capstan-helper bin=capstan-helper: <capstan_helper::film::Film>::go_on -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 capstan-helper bin=capstan-helper: <capstan_helper::film::Film>::keep -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
 capstan-helper bin=capstan-helper: <capstan_helper::film::Film>::likely -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
@@ -238,8 +256,9 @@ capstan-helper bin=capstan-helper: <capstan_helper::film::Stretch>::picture::<<c
 capstan-helper bin=capstan-helper: <capstan_helper::wishes::Wishes>::listen -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as alloc::io::read::Read>::read_exact)
 capstan-helper bin=capstan-helper: <capstan_helper::wishes::Wishes>::listen -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
 capstan-helper bin=capstan-helper: <std::thread::lifecycle::spawn_unchecked<capstan_helper::run::{closure#4}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
-capstan-helper bin=capstan-helper: capstan_helper::contained::<(), capstan_helper::run::{closure#4}::{closure#3}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
-capstan-helper bin=capstan-helper: capstan_helper::contained::<core::option::Option<(capstan_talk::Answer, core::option::Option<(capstan_time::Offset, capstan_time::Offset)>)>, capstan_helper::run::{closure#4}::{closure#2}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
+capstan-helper bin=capstan-helper: capstan_helper::contained::<(), capstan_helper::run::{closure#4}::{closure#4}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
+capstan-helper bin=capstan-helper: capstan_helper::contained::<core::option::Option<(capstan_talk::Answer, core::option::Option<(capstan_time::Offset, capstan_time::Offset)>)>, capstan_helper::run::{closure#4}::{closure#3}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
+capstan-helper bin=capstan-helper: capstan_helper::contained::<core::result::Result<(), core::option::Option<capstan_talk::Reason>>, capstan_helper::run::{closure#4}::{closure#1}> -> core::panicking::panic_cannot_unwind (through std::panic::catch_unwind)
 capstan-helper bin=capstan-helper: capstan_helper::put -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::write_all_at)
 capstan-helper bin=capstan-helper: capstan_helper::run -> alloc::alloc::handle_alloc_error (through <core::result::Result as core::ops::try_trait::FromResidual>::from_residual)
 capstan-helper bin=capstan-helper: capstan_helper::run -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
@@ -254,7 +273,7 @@ capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> core::sli
 capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
 capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
 capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
-capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4}::{closure#1} -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
+capstan-helper bin=capstan-helper: capstan_helper::run::{closure#4}::{closure#2} -> core::slice::index::slice_index_fail (through <&std::os::unix::net::stream::UnixStream as core::io::write::Write>::write_all)
 capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn)
 capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn)
 capstan-keeper: <capstan_keeper::helper::Helper as core::ops::drop::Drop>::drop -> core::panicking::panic_cannot_unwind (through core::mem::drop)

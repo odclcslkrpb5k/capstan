@@ -104,3 +104,6 @@ plant_farther_one_offered() { sed -i 's/wish.at >= halfway(from, \*own));/wish.a
 plant_drag_back_unseen() { sed -i 's/own.aim.is_back } else { at < own.from };/own.aim.is_back } else { at > own.from };/' "$wishes"; }
 plant_next_stretch_left_out() { sed -i 's/firsts.iter().take(2).any(/firsts.iter().take(1).any(/' "$film"; }
 plant_first_digit_lost() { sed -i "s/^        text.extend(digit);/        text.extend(digit.filter(char::is_ascii_punctuation));/" "$player"; }
+plant_glimpse_of_any_size() { sed -i 's/<= LONGEST_GLIMPSE).then_some/<= LONGEST_SIDE).then_some/' "$talk"; }
+plant_film_ends_over_a_glimpse() { sed -i 's/self.no_glimpses |= !unsent;/self.no_glimpses |= unsent;/' "$helper"; }
+plant_still_colours_swapped() { sed -i 's/\[own\[2\], own\[1\], own\[0\], u8::MAX\]/[own[0], own[1], own[2], u8::MAX]/' "$player"; }

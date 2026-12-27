@@ -12,7 +12,7 @@ use std::time::Duration;
 use std::{env, process, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
-use capstan_talk::{Answer, Buffer, LENGTH, Reason, Size, Wish, take_over};
+use capstan_talk::{Answer, Ask, Buffer, Glimpse, LENGTH, Reason, Size, Wish, take_over};
 use capstan_time::Offset;
 
 type Done = Result<(), Box<dyn Error>>;
@@ -70,8 +70,10 @@ fn main() -> Done {
     loop {
         let mut message = [0; LENGTH];
         talk.read_exact(&mut message)?;
-        let wish = Wish::read(&message)?;
-        answer(&case, &mut talk, &buffers, &wish)?;
+        match Ask::read(&message)? {
+            Ask::Wish(wish) => answer(&case, &mut talk, &buffers, &wish)?,
+            Ask::Glimpse(own) => glimpse(&case, &mut talk, &buffers, own)?,
+        }
     }
 }
 
@@ -85,7 +87,29 @@ fn shown(number: u64, buffer: u8, size: Size) -> Result<Answer, Box<dyn Error>> 
     Ok(Answer::Shown { number, buffer, size, from, until })
 }
 
-fn answer(case: &str, talk: &mut UnixStream, buffers: &[File; 4], wish: &Wish) -> Done {
+fn glimpse(case: &str, talk: &mut UnixStream, buffers: &[File; 5], own: Glimpse) -> Done {
+    let [.., buffer] = buffers;
+    let number = own.number();
+    match case {
+        "glimpse_aborts" => process::abort(),
+        "glimpse_hangs" => thread::sleep(FOR_EVER),
+        // Nothing was ever put into the buffer.
+        "glimpse_is_empty" => {}
+        "glimpse_never_asked" => {
+            return Ok(say(
+                talk,
+                Answer::Glimpse { number: number.saturating_add(1), is_there: true },
+            )?);
+        }
+        _ => {
+            let colour = u8::try_from(number)?;
+            buffer.write_all_at(&[colour; 4 * 8 * 4], 0)?;
+        }
+    }
+    Ok(say(talk, Answer::Glimpse { number, is_there: true })?)
+}
+
+fn answer(case: &str, talk: &mut UnixStream, buffers: &[File; 5], wish: &Wish) -> Done {
     let own = shown(wish.number, wish.buffer.number(), wish.size)?;
     let small = Size::new(1, 1).ok_or("no size")?;
     match case {

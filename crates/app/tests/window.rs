@@ -322,6 +322,31 @@ mod window {
         wait_for("the film alone", || (!is_there()).then_some(()));
     }
 
+    /// Red and green over blue and white, small, along the shuttle.
+    #[test]
+    fn the_shuttle_has_stills_of_the_film() {
+        let screen = Screen::new("strip.ivf", &bytes(QUARTERS), &[]);
+        let (window, _) = screen.window();
+        let (width, height) = screen.size(window);
+        let mut place = 20;
+        wait_for("stills", || {
+            // So that the controls stay.
+            place = 41 - place;
+            screen.point(window, place, 20);
+            let has = |line: u16, wanted: [u8; 3]| {
+                (width / 2..width).step_by(4).any(|x| {
+                    let own = screen.pixel(window, x, height - line);
+                    own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 30)
+                })
+            };
+            let is_there = has(42, [0, 0, 255])
+                && has(42, [0, 255, 0])
+                && has(18, [255, 0, 0])
+                && has(18, [255, 255, 255]);
+            is_there.then_some(())
+        });
+    }
+
     /// Whatever comes on the way, at rest it is the exact picture; and past the ends, the last ones.
     #[test]
     fn the_shuttle_is_dragged_through_the_film() {

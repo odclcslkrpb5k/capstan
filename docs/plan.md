@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 23, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
+Status: draft 24, 2026-12-26. The shuttle can be dragged through an AV1 film in MP4; it does not
 play yet. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -150,7 +150,7 @@ capstan (player)                               capstan-helper (one per open file
 - **Idle time goes to what comes next** (`Film::ahead`), some frames at a time: the picture wanted
   now, the first ones of the stretches that the drag comes to, the next three pictures, the cheapest of
   each 8 on the way, and then all on the way that a screen would show at the drag's speed. The film
-  strip will come after these. It ends by itself after about a second of film.
+  strip comes after these. It ends by itself after about a second of film.
 - **Only a wish for something else stops that work.** A pointer speaks up to a thousand times a second,
   and a frame takes 10 to 30 ms: were each wish to stop it, none would ever be done. So the thread
   that listens answers by itself where the picture on the screen is still the right one, and a frame
@@ -162,10 +162,16 @@ capstan (player)                               capstan-helper (one per open file
   back through a long stretch the picture can be 1 to 2 s off for a moment, as the decoder lets go of
   what was used longest ago, which is what comes next. paranoid-codecs is to let us say what is worth
   keeping (asked 2026-12-26).
-- **The film strip** (owner, 2026-12-26): the shuttle can be painted with stills of the film, some 8
-  to 30 of them. The nearest keyframe does for each. The helper makes them small and sends them in
-  messages of a fixed largest size; the player checks the count of pixels and hands them on. They
-  never delay a frame the user is waiting for.
+- **The film strip** (owner, 2026-12-26): the shuttle is painted with stills of the film, some 4 to 30
+  of them. The keyframe before does for each.
+  - The player asks for one at a time, and says how large: at most 512 pixels a side. The helper puts it
+    into a fifth buffer, and the keeper's thread copies as many bytes as were asked for. So nothing
+    the helper says has a length (Eliminate).
+  - It is made when nobody waits and nothing is left to decode ahead, and a wish stops it. It is decoded
+    apart from all else, so it takes no room from what a drag needs.
+  - A helper that breaks over a still is replaced, and that film gets no more stills. The film never
+    ends over them (Engineer).
+  - A film with few keyframes shows the same still several times.
 
 ## 5. Starting
 
@@ -292,7 +298,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   middle of a frame are among its first tests.
 - **M2, the shuttle.** Dragging, stepping, typing a time, the film strip. The jitter test: a
   recorded drag is replayed, and what reached the screen is judged. Done 2026-12-26: dragging,
-  stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time.
+  stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
   there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC; HEVC; Matroska and WebM with

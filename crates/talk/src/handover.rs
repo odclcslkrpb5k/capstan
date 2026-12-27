@@ -10,8 +10,8 @@ use rustix::net::{
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
 
-/// [`crate::BUFFERS`], where a length is wanted.
-const COUNT: usize = 4;
+/// [`crate::BUFFERS`], and the one for [`crate::Glimpse`]s after them.
+const COUNT: usize = 5;
 
 /// Room for the descriptors in one message, as the system lays it out.
 const SPACE: usize = rustix::cmsg_space!(ScmRights(COUNT));

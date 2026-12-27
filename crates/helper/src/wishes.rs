@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use capstan_talk::{Answer, LENGTH, Which, Wish};
+use capstan_talk::{Answer, Ask, Glimpse, LENGTH, Which, Wish};
 use capstan_time::Offset;
 
 /// How long a picture is on the screen at least: a refresh at 60 a second. A drag passes over what would
@@ -95,6 +95,7 @@ impl Still {
 #[derive(Debug, Default)]
 struct Slot {
     wish: Option<Wish>,
+    glimpse: Option<Glimpse>,
     end: bool,
     track: Option<Track>,
     /// Only while the helper works ahead: so it never says anything at the same time as the listener.
@@ -119,8 +120,18 @@ impl Wishes {
         loop {
             let mut message = [0; LENGTH];
             let heard = talk.read_exact(&mut message);
-            let wish = heard.and_then(|()| Wish::read(&message).map_err(io::Error::other)).ok();
+            let ask = heard.and_then(|()| Ask::read(&message).map_err(io::Error::other)).ok();
             let mut slot = self.open();
+            let wish = match ask {
+                Some(Ask::Wish(wish)) => Some(wish),
+                Some(Ask::Glimpse(own)) => {
+                    // It stops nothing: it is made when there is time.
+                    slot.glimpse = Some(own);
+                    self.came.notify_one();
+                    continue;
+                }
+                None => None,
+            };
             let now = Instant::now();
             slot.track = wish.map(|own| Track::followed(slot.track, own.at, now)).or(slot.track);
             let means = wish.zip(slot.still.as_ref()).map(|(own, still)| (own, still.means(&own)));
@@ -144,14 +155,24 @@ impl Wishes {
         }
     }
 
-    /// Waits for the next wish. None where there will be no more.
-    pub(crate) fn next(&self) -> Option<Wish> {
+    /// Waits for the next wish, or something for the film strip where there is none. None where there will be
+    /// no more.
+    pub(crate) fn next(&self) -> Option<Ask> {
         let mut slot = self.open();
         slot.still = None;
-        let none = |slot: &mut Slot| slot.wish.is_none() && !slot.end;
+        let none = |slot: &mut Slot| slot.wish.is_none() && slot.glimpse.is_none() && !slot.end;
         let mut slot = self.came.wait_while(slot, none).unwrap_or_else(PoisonError::into_inner);
         self.stop.store(false, Ordering::Release);
-        slot.wish.take()
+        if slot.end {
+            return None;
+        }
+        slot.wish.take().map(Ask::Wish).or_else(|| slot.glimpse.take().map(Ask::Glimpse))
+    }
+
+    /// For later, as a wish came in between. Unless there is a newer one.
+    pub(crate) fn put_back(&self, own: Glimpse) {
+        let mut slot = self.open();
+        slot.glimpse = slot.glimpse.or(Some(own));
     }
 
     /// Before work that nobody waits for: where the wishes go. None where one is there already.

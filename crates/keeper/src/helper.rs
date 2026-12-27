@@ -1,17 +1,22 @@
 //! One helper, from its start until it is asked to end or breaks.
 
+use std::fs::File;
 use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::os::fd::{AsFd as _, OwnedFd};
+use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use capstan_confine::{ENVIRONMENT, is_locked_in};
-use capstan_talk::{Answer, LENGTH, Message, Reason, Wish, hand_over};
+use capstan_talk::{Answer, Glimpse, LENGTH, Message, Reason, Wish, hand_over};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::{Broken, Event, Keeping, Setup, open};
+
+/// Bytes of a pixel.
+const PIXEL: u64 = 4;
 
 /// Why a helper is no longer served.
 pub(crate) enum End {
@@ -37,7 +42,7 @@ pub(crate) struct Helper {
 }
 
 impl Helper {
-    pub(crate) fn start(setup: &Setup) -> io::Result<Self> {
+    pub(crate) fn start(setup: &Setup, glimpses: &File) -> io::Result<Self> {
         let (talk, theirs) = UnixStream::pair()?;
         let child = Command::new(&setup.program)
             .arg(&setup.film)
@@ -50,7 +55,8 @@ impl Helper {
         // From here on it is killed if anything fails.
         let own = Self { child: Some(child), talk };
         // It fails where the helper has ended already. That is found, and counted, as it is listened to.
-        drop(hand_over(&own.talk, setup.buffers.each_ref().map(|buffer| buffer.as_fd())));
+        let [first, second, third, fourth] = setup.buffers.each_ref().map(|own| own.as_fd());
+        drop(hand_over(&own.talk, [first, second, third, fourth, glimpses.as_fd()]));
         own.talk.set_nonblocking(true)?;
         Ok(own)
     }
@@ -77,6 +83,8 @@ struct Course {
     wish: Option<Wish>,
     /// That it still has to be sent.
     unsent: bool,
+    /// The small picture it is to make when it has the time, and that this still has to be sent.
+    glimpse: Option<(Glimpse, bool)>,
     /// Since when it is silent with something to do.
     since: Instant,
     /// Part of a message.
@@ -91,6 +99,7 @@ impl<H: FnMut(Event)> Keeping<H> {
         let mut course = Course {
             wish: again,
             unsent: again.is_some(),
+            glimpse: None,
             since: Instant::now(),
             part: Vec::new(),
             film: false,
@@ -103,12 +112,16 @@ impl<H: FnMut(Event)> Keeping<H> {
                 Err(how) => break how,
             }
         };
+        if let Some((glimpse, unsent)) = course.glimpse {
+            self.no_glimpses |= !unsent;
+            (self.hear)(Event::Glimpse { number: glimpse.number(), pixels: None });
+        }
         End::Broke { how, over: course.wish, showed: course.showed }
     }
 
     fn step(&mut self, helper: &Helper, course: &mut Course) -> Result<Option<End>, Broken> {
         let mut slot = open(&self.slot);
-        let (new, end) = (slot.wish.take(), slot.end);
+        let (new, glimpse, end) = (slot.wish.take(), slot.glimpse.take(), slot.end);
         drop(slot);
         if end {
             return Ok(Some(End::Asked));
@@ -122,12 +135,26 @@ impl<H: FnMut(Event)> Keeping<H> {
         if let (true, true, Some(wish)) = (course.film, course.unsent, course.wish) {
             course.unsent = !send(&helper.talk, &wish.write())?;
         }
+        if let Some(own) = glimpse {
+            if self.no_glimpses {
+                (self.hear)(Event::Glimpse { number: own.number(), pixels: None });
+            } else {
+                course.glimpse = Some((own, true));
+            }
+        }
+        // A wish goes first.
+        if let (true, false, Some((own, unsent @ true))) =
+            (course.film, course.unsent, &mut course.glimpse)
+        {
+            *unsent = !send(&helper.talk, &own.write())?;
+        }
         let busy = !course.film || course.wish.is_some();
         let left = self.setup.patience.saturating_sub(course.since.elapsed());
         if busy && left.is_zero() {
             return Err(Broken::Hung);
         }
-        self.wait(helper, course.film && course.unsent, busy.then_some(left))?;
+        let unsent = course.unsent || course.glimpse.is_some_and(|own| own.1);
+        self.wait(helper, course.film && unsent, busy.then_some(left))?;
         self.listen(helper, course)
     }
 
@@ -185,6 +212,9 @@ impl<H: FnMut(Event)> Keeping<H> {
             | Answer::Same { number }
             | Answer::Failed { number, .. }
             | Answer::Busy { number, .. } => number,
+            Answer::Glimpse { number, is_there } => {
+                return self.glimpsed(course, number, is_there);
+            }
         };
         let Some(wish) = course.wish.filter(|_| !course.unsent) else {
             // Late, for a wish that was replaced or has its answer, and of no use to anybody.
@@ -198,7 +228,7 @@ impl<H: FnMut(Event)> Keeping<H> {
         }
         course.since = Instant::now();
         let event = match answer {
-            Answer::Film { .. } | Answer::Busy { .. } => return Ok(None),
+            Answer::Film { .. } | Answer::Busy { .. } | Answer::Glimpse { .. } => return Ok(None),
             // The same as what, if nothing is shown?
             Answer::Same { .. } if wish.shown.is_none() => return Err(Broken::Nonsense),
             Answer::Same { .. } => Event::Same { number },
@@ -212,6 +242,31 @@ impl<H: FnMut(Event)> Keeping<H> {
         };
         (course.wish, course.showed) = (None, true);
         (self.hear)(event);
+        Ok(None)
+    }
+
+    /// Takes a small picture out of its buffer, if it is the one that was asked for last.
+    fn glimpsed(
+        &mut self,
+        course: &mut Course,
+        number: u64,
+        is_there: bool,
+    ) -> Result<Option<End>, Broken> {
+        let Some(own) = course.glimpse.filter(|own| !own.1).map(|own| own.0) else {
+            return Ok(None);
+        };
+        if number > own.number() {
+            return Err(Broken::Nonsense);
+        }
+        if number < own.number() {
+            return Ok(None);
+        }
+        course.glimpse = None;
+        let size = u64::from(own.size().width()).saturating_mul(own.size().height().into());
+        // As it was asked for, so that nothing the helper says makes it larger.
+        let mut pixels = vec![0; usize::try_from(size.saturating_mul(PIXEL)).unwrap_or(0)];
+        let is_whole = is_there && self.glimpses.read_exact_at(&mut pixels, 0).is_ok();
+        (self.hear)(Event::Glimpse { number, pixels: is_whole.then_some(pixels) });
         Ok(None)
     }
 
@@ -231,6 +286,7 @@ impl<H: FnMut(Event)> Keeping<H> {
             Answer::Failed { .. }
             | Answer::Shown { .. }
             | Answer::Same { .. }
+            | Answer::Glimpse { .. }
             | Answer::Busy { .. } => {
                 return Err(Broken::Nonsense);
             }

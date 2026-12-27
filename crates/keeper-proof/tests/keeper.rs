@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use capstan_keeper::{Broken, Event, Keeper, Setup, Why};
-use capstan_talk::{Buffer, Reason, Size, Which, Wish};
+use capstan_talk::{Buffer, Glimpse, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
@@ -196,6 +196,53 @@ fn what_the_helper_says_of_the_film_is_passed_on() {
         assert_eq!(player.hear(), Event::None { number, why: Why::Said(Reason::Damaged) });
     }
     assert_eq!(player.helpers(), 1);
+}
+
+fn ask_glimpse(player: &Player, number: u64) -> Event {
+    let (at, size) = (Offset::from_nanos(5), Size::new(8, 4).unwrap());
+    player.keeper.as_ref().unwrap().glimpse(Glimpse::new(number, at, size).unwrap());
+    player.hear()
+}
+
+#[test]
+fn a_glimpse_comes_with_its_pixels() {
+    let player = Player::with_film("good");
+    for number in 1..=3 {
+        let pixels = Some(vec![u8::try_from(number).unwrap(); 8 * 4 * 4]);
+        assert_eq!(ask_glimpse(&player, number), Event::Glimpse { number, pixels });
+        player.want(number);
+        assert_eq!(player.hear(), shown(number));
+    }
+    assert_eq!(player.helpers(), 1);
+}
+
+/// However the helper breaks over one, the film goes on, and no other helper is risked.
+#[test]
+fn a_film_does_not_end_over_a_glimpse() {
+    for (case, helpers) in [
+        ("glimpse_aborts", 2),
+        ("glimpse_hangs", 2),
+        ("glimpse_never_asked", 2),
+        ("glimpse_is_empty", 1),
+    ] {
+        let player = Player::with_film(case);
+        for number in 1..=8 {
+            if case == "glimpse_hangs" {
+                // One that hangs is found as soon as a picture is wanted.
+                let (at, size) = (Offset::from_nanos(5), Size::new(8, 4).unwrap());
+                let own = Glimpse::new(number, at, size).unwrap();
+                player.keeper.as_ref().unwrap().glimpse(own);
+                std::thread::sleep(PATIENCE / 8);
+                player.want(number);
+                assert_eq!(player.hear(), Event::Glimpse { number, pixels: None });
+            } else {
+                assert_eq!(ask_glimpse(&player, number), Event::Glimpse { number, pixels: None });
+                player.want(number);
+            }
+            assert_eq!(player.hear(), shown(number), "{case} {number}");
+        }
+        assert_eq!(player.helpers(), helpers, "{case}");
+    }
 }
 
 /// 600 ms, which is more than the patience: but it says that it is at work.

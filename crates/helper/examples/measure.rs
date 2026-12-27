@@ -73,7 +73,7 @@ impl Player {
                 Event::Film { length: own, .. } => length = Some(own.nanos()),
                 Event::Shown { from, .. } => return Ok((from.nanos(), length)),
                 Event::Same { .. } => return Ok((shown.ok_or("the same as none")?, length)),
-                other @ (Event::None { .. } | Event::Over(_)) => {
+                other @ (Event::None { .. } | Event::Glimpse { .. } | Event::Over(_)) => {
                     return Err(format!("{other:?}").into());
                 }
             }

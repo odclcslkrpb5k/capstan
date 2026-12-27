@@ -2,6 +2,7 @@
 //! a thread of its own.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::io::{self, Write as _};
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
@@ -12,11 +13,12 @@ use std::time::Duration;
 use std::{env, thread};
 
 use capstan_keeper::{Event, Keeper, Setup};
-use capstan_talk::Wish;
+use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
-    App, Buffer, Buffers, Entry, FilmNews, Id, KeepAlive, Key, Label, MouseButton, Options, Panel,
-    Program, Row, Showing, Shuttle, Shuttling, Size, Surface, Ui, UiError, Window, WindowId, run,
+    App, Buffer, Buffers, Entry, FilmNews, Id, Image, KeepAlive, Key, Label, MouseButton, Options,
+    Panel, Program, Row, Showing, Shuttle, Shuttling, Size, Stills, Surface, Ui, UiError, Window,
+    WindowId, run,
 };
 
 use crate::args::Request;
@@ -41,6 +43,9 @@ const LEAST: Size = Size::new(320, 180);
 /// The controls go with the pointer, after this long without a movement.
 const REST: Duration = Duration::from_secs(2);
 
+/// How high the film strip is, in pixels: enough to know a scene by, and little beside the film.
+const STRIP: i32 = 36;
+
 /// Nanoseconds of what the shuttle counts in.
 const STEP: u64 = 1_000_000;
 
@@ -56,6 +61,7 @@ enum Message {
     Screen(FilmNews),
     Late,
     Shuttle(Shuttling),
+    Stills(Stills),
     /// To the picture beside, forwards or back.
     Step(bool),
     /// Some seconds on, or back.
@@ -87,6 +93,17 @@ struct Widgets {
     clock: Id<Label>,
 }
 
+/// What the film strip still has no picture of.
+#[derive(Default)]
+struct Strip {
+    /// How large each is to be.
+    size: Size,
+    /// The places on the shuttle. The first one was asked for.
+    left: VecDeque<i64>,
+    /// The number that it was asked for by.
+    number: u64,
+}
+
 struct Player {
     keeper: Keeper,
     buffers: Buffers,
@@ -97,6 +114,7 @@ struct Player {
     room: Option<Size>,
     /// The buffer that the helper may be writing to.
     asked: Option<Buffer>,
+    strip: Strip,
     /// Those that neither the helper nor the X server has.
     free: Vec<Buffer>,
     /// The first picture, which waits for the window.
@@ -134,6 +152,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             film: None,
             room: None,
             asked: None,
+            strip: Strip::default(),
             free: Buffer::ALL.to_vec(),
             waiting: None,
             shown: None,
@@ -246,7 +265,7 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     let controls = ui.add(surface, Panel::raised())?;
     let row = ui.add(controls, Row::new())?;
     let clock = ui.add(row, Label::new(words::clock(Offset::default())))?;
-    let shuttle = Shuttle::new(0).on_move(Message::Shuttle);
+    let shuttle = Shuttle::new(0).on_move(Message::Shuttle).on_stills(Message::Stills);
     let shuttle = ui.add_view(row, shuttle, Size::new(100, 0))?;
     ui.keep_from_keyboard(controls)?;
     ui.set_visible(notice, false)?;
@@ -279,6 +298,7 @@ impl Player {
             let window = window.size(self.film.unwrap_or(NO_FILM)).fitting();
             self.shown = program.open(window, |ui| build(ui, &self.buffers))?;
             self.alive = None;
+            self.set_strip(program)?;
             // Before anyone can press on the shuttle: without an end it does not move.
             self.set_controls(program)?;
         }
@@ -305,6 +325,46 @@ impl Player {
         ui.update_view(own.shuttle, |shuttle| shuttle.set_position(at))?;
         let shown = self.seeker.shown().unwrap_or(self.seeker.at());
         ui.set_text(own.clock, &words::clock(shown))
+    }
+
+    /// Gives the film strip pictures in the shape of the film, once that is known.
+    fn set_strip(&self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let (Some((window, own)), Some(film)) = (self.shown, self.film) else { return Ok(()) };
+        let Some(ui) = program.window(window) else { return Ok(()) };
+        let most = i32::try_from(LONGEST_GLIMPSE).unwrap_or(STRIP);
+        // As wide as it likes, but for films that are far wider than any screen.
+        let still = fitted(film, Size::new(most, STRIP));
+        ui.update_view(own.shuttle, |shuttle| shuttle.set_film_strip(Some(still)))
+    }
+
+    /// Asks for the next still of the film strip, if one is missing.
+    fn want_still(&mut self) {
+        let Some(at) = self.strip.left.front() else { return };
+        self.strip.number = self.strip.number.saturating_add(1);
+        let own = theirs(self.strip.size)
+            .and_then(|size| Glimpse::new(self.strip.number, time(*at), size));
+        if let Some(own) = own {
+            self.keeper.glimpse(own);
+        }
+    }
+
+    /// Puts a still in its place.
+    fn hear_still(
+        &mut self,
+        program: &mut Program<Message>,
+        pixels: Option<Vec<u8>>,
+    ) -> Result<(), UiError> {
+        let at = self.strip.left.pop_front();
+        self.want_still();
+        let colours = |own: &[u8; 4]| [own[2], own[1], own[0], u8::MAX];
+        let image = pixels.and_then(|own| {
+            Image::new(self.strip.size, own.as_chunks::<4>().0.iter().map(colours).collect())
+        });
+        let (Some(at), Some(image), Some((window, own))) = (at, image, self.shown) else {
+            return Ok(());
+        };
+        let Some(ui) = program.window(window) else { return Ok(()) };
+        ui.update_view(own.shuttle, |shuttle| shuttle.set_still(at, &image))
     }
 
     fn fail(&mut self, program: &mut Program<Message>, why: &str) -> Result<(), UiError> {
@@ -398,8 +458,11 @@ impl Player {
                 self.film = Some(ours(size));
                 self.seeker.set_length(length);
                 self.want();
+                self.set_strip(program)?;
                 self.set_controls(program)
             }
+            Event::Glimpse { number, .. } if number != self.strip.number => Ok(()),
+            Event::Glimpse { pixels, .. } => self.hear_still(program, pixels),
             Event::Shown { number, size, from, until, .. } => {
                 let came = self.seeker.came(number, from, until);
                 let Some(buffer) = self.asked.take_if(|_| came != Came::Late) else {
@@ -491,6 +554,11 @@ impl App for Player {
                 | Shuttling::Released(to)
                 | Shuttling::Stepped(to),
             ) => self.go(program, time(to), Way::Jump),
+            Message::Stills(own) => {
+                (self.strip.size, self.strip.left) = (own.size, own.times.into());
+                self.want_still();
+                Ok(())
+            }
             Message::Step(is_forward) => {
                 self.seeker.step(is_forward);
                 self.want();
