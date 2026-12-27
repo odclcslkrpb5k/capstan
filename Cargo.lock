@@ -83,6 +83,7 @@ dependencies = [
  "paranoid-av1",
  "paranoid-film",
  "paranoid-h264",
+ "paranoid-hevc",
  "paranoid-mpa",
  "paranoid-mpeg2",
  "paranoid-opus",
@@ -376,19 +377,19 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "paranoid-aac"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
 
 [[package]]
 name = "paranoid-ac3"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
 
 [[package]]
 name = "paranoid-av1"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
 dependencies = [
- "paranoid-pixels 0.1.0 (git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6)",
+ "paranoid-pixels 0.1.0 (git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a)",
  "paranoid-reel",
 ]
 
@@ -403,9 +404,10 @@ dependencies = [
 [[package]]
 name = "paranoid-film"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
 dependencies = [
  "paranoid-h264",
+ "paranoid-hevc",
 ]
 
 [[package]]
@@ -428,7 +430,15 @@ dependencies = [
 [[package]]
 name = "paranoid-h264"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
+dependencies = [
+ "paranoid-reel",
+]
+
+[[package]]
+name = "paranoid-hevc"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
 dependencies = [
  "paranoid-reel",
 ]
@@ -454,12 +464,12 @@ source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=25079f94a9bb3
 [[package]]
 name = "paranoid-mpa"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
 
 [[package]]
 name = "paranoid-mpeg2"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
 dependencies = [
  "paranoid-reel",
 ]
@@ -467,17 +477,17 @@ dependencies = [
 [[package]]
 name = "paranoid-opus"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
+
+[[package]]
+name = "paranoid-pixels"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
 
 [[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
 source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=25079f94a9bb3c70c3bc21ff2695e0fcd61931b6#25079f94a9bb3c70c3bc21ff2695e0fcd61931b6"
-
-[[package]]
-name = "paranoid-pixels"
-version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
 
 [[package]]
 name = "paranoid-png"
@@ -491,7 +501,7 @@ dependencies = [
 [[package]]
 name = "paranoid-reel"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6#26adfeea0b5ab5e90e8ab8e0549263ff9ebec0e6"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a#0b6de355b4a4ab0ebc4f812eda9ae3642813dd1a"
 
 [[package]]
 name = "paranoid-svg"

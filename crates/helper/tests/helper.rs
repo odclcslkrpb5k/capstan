@@ -147,6 +147,8 @@ fn films_in_packets_have_their_pictures_too() {
         ("bare.m2v", include_str!("../films/bare.m2v.hex")),
         #[cfg(feature = "h264")]
         ("h264.ts", include_str!("../films/h264.ts.hex")),
+        #[cfg(feature = "hevc")]
+        ("hevc.ts", include_str!("../films/hevc.ts.hex")),
     ];
     let unit = 1_000_000_000 / 90_000 + 1;
     for (name, film) in films {
@@ -485,16 +487,34 @@ fn a_codec_that_was_left_out_is_said_to_be_missing() {
 #[test]
 #[cfg(feature = "h264")]
 fn films_in_h264_are_as_exact() {
-    let folder = Folder::new("h264");
-    let closed = bytes(include_str!("../films/h264.mp4.hex"));
+    are_as_exact(
+        "h264",
+        [include_str!("../films/h264.mp4.hex"), include_str!("../films/h264-open.mp4.hex")],
+        [b"avc1", b"avc3"],
+    );
+}
+
+#[test]
+#[cfg(feature = "hevc")]
+fn films_in_hevc_are_as_exact() {
+    are_as_exact(
+        "hevc",
+        [include_str!("../films/hevc.mp4.hex"), include_str!("../films/hevc-open.mp4.hex")],
+        [b"hvc1", b"hev1"],
+    );
+}
+
+#[cfg(any(feature = "h264", feature = "hevc"))]
+fn are_as_exact(codec: &str, films: [&str; 2], names: [&[u8; 4]; 2]) {
+    let folder = Folder::new(codec);
+    let [closed, open] = films.map(bytes);
     // The other name for it, of films that may have settings among their samples too.
     let mut renamed = closed.clone();
-    let at = renamed.windows(4).position(|own| own == b"avc1").unwrap();
+    let at = renamed.windows(4).position(|own| own == names[0]).unwrap();
     // The first may be in the list of what the file is compatible with.
     let at =
-        renamed[at + 4..].windows(4).position(|own| own == b"avc1").map_or(at, |own| at + 4 + own);
-    renamed[at..at + 4].copy_from_slice(b"avc3");
-    let open = bytes(include_str!("../films/h264-open.mp4.hex"));
+        renamed[at + 4..].windows(4).position(|own| own == names[0]).map_or(at, |own| at + 4 + own);
+    renamed[at..at + 4].copy_from_slice(names[1]);
     for (name, film) in [("closed", closed), ("renamed", renamed), ("open", open)] {
         let player = Player::new(&folder.film(name, &film));
         let size = Size::new(64, 48).unwrap();
@@ -515,8 +535,18 @@ fn films_in_h264_are_as_exact() {
 #[test]
 #[cfg(feature = "h264")]
 fn a_drag_over_an_open_group_shows_no_false_picture() {
-    let folder = Folder::new("h264-drag");
-    let film = include_str!("../films/h264-open.mp4.hex");
+    shows_no_false_picture("h264-drag", include_str!("../films/h264-open.mp4.hex"));
+}
+
+#[test]
+#[cfg(feature = "hevc")]
+fn a_drag_over_an_open_group_of_hevc_shows_no_false_picture() {
+    shows_no_false_picture("hevc-drag", include_str!("../films/hevc-open.mp4.hex"));
+}
+
+#[cfg(any(feature = "h264", feature = "hevc"))]
+fn shows_no_false_picture(codec: &str, film: &str) {
+    let folder = Folder::new(codec);
     let player = Player::new(&folder.film("open", &bytes(film)));
     player.hear();
     for (number, wanted) in (1..).zip((12..48).rev().chain(12..48).chain((0..60).step_by(7))) {
@@ -532,9 +562,27 @@ fn a_drag_over_an_open_group_shows_no_false_picture() {
 #[test]
 #[cfg(feature = "h264")]
 fn colours_and_depths_of_h264_are_kept() {
-    let folder = Folder::new("h264-colours");
-    let film = include_str!("../films/h264-quarters.mp4.hex");
-    let player = Player::new(&folder.film("quarters", &bytes(film)));
+    keeps_colours_and_depths(
+        "h264-colours",
+        include_str!("../films/h264-quarters.mp4.hex"),
+        include_str!("../films/h264-ten.mp4.hex"),
+    );
+}
+
+#[test]
+#[cfg(feature = "hevc")]
+fn colours_and_depths_of_hevc_are_kept() {
+    keeps_colours_and_depths(
+        "hevc-colours",
+        include_str!("../films/hevc-quarters.mp4.hex"),
+        include_str!("../films/hevc-ten.mp4.hex"),
+    );
+}
+
+#[cfg(any(feature = "h264", feature = "hevc"))]
+fn keeps_colours_and_depths(codec: &str, quarters: &str, ten: &str) {
+    let folder = Folder::new(codec);
+    let player = Player::new(&folder.film("quarters", &bytes(quarters)));
     player.hear();
     player.want(1, 0, Which::Exact, (64, 48));
     let (pixels, ..) = player.picture(1, (64, 48));
@@ -548,8 +596,7 @@ fn colours_and_depths_of_h264_are_kept() {
         let own = &pixels[at..at + 3];
         assert!(own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 12), "{own:?} at {x}, {y}");
     }
-    let film = include_str!("../films/h264-ten.mp4.hex");
-    let player = Player::new(&folder.film("ten", &bytes(film)));
+    let player = Player::new(&folder.film("ten", &bytes(ten)));
     player.hear();
     player.want(1, begins(7), Which::Exact, (64, 48));
     assert_eq!(number_of(&player.picture(1, (64, 48)).0), 7);
@@ -559,9 +606,20 @@ fn colours_and_depths_of_h264_are_kept() {
 #[test]
 #[cfg(feature = "h264")]
 fn h264_without_its_settings_is_said_to_be_damaged() {
-    let folder = Folder::new("h264-bare");
-    let mut film = bytes(include_str!("../films/h264.mp4.hex"));
-    let at = film.windows(4).position(|own| own == b"avcC").unwrap();
+    is_damaged_without("h264-bare", include_str!("../films/h264.mp4.hex"), *b"avcC");
+}
+
+#[test]
+#[cfg(feature = "hevc")]
+fn hevc_without_its_settings_is_said_to_be_damaged() {
+    is_damaged_without("hevc-bare", include_str!("../films/hevc.mp4.hex"), *b"hvcC");
+}
+
+#[cfg(any(feature = "h264", feature = "hevc"))]
+fn is_damaged_without(codec: &str, film: &str, settings: [u8; 4]) {
+    let folder = Folder::new(codec);
+    let mut film = bytes(film);
+    let at = film.windows(4).position(|own| own == settings.as_slice()).unwrap();
     film[at..at + 4].copy_from_slice(b"free");
     let player = Player::new(&folder.film("bare", &film));
     assert_eq!(player.hear(), Event::Over(Why::Said(Reason::Damaged)));

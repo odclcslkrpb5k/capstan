@@ -19,6 +19,8 @@ pub(crate) enum Codec {
     Mpeg,
     #[cfg(feature = "h264")]
     H264,
+    #[cfg(feature = "hevc")]
+    Hevc,
 }
 
 impl Codec {
@@ -30,6 +32,8 @@ impl Codec {
             b"mpgv" | b"mpg1" | b"mpg2" => Some(Self::Mpeg),
             #[cfg(feature = "h264")]
             b"avc1" | b"avc3" => Some(Self::H264),
+            #[cfg(feature = "hevc")]
+            b"hvc1" | b"hev1" => Some(Self::Hevc),
             _ => None,
         }
     }
@@ -41,12 +45,14 @@ impl Codec {
             Self::Mpeg => 3,
             #[cfg(feature = "h264")]
             Self::H264 => 17,
+            #[cfg(feature = "hevc")]
+            Self::Hevc => 17,
         }
     }
 
     /// A decoder with what the file says apart from all samples. It holds so many pixels at the most.
     #[cfg_attr(
-        not(feature = "h264"),
+        not(any(feature = "h264", feature = "hevc")),
         expect(
             clippy::unnecessary_wraps,
             unused_variables,
@@ -85,6 +91,21 @@ impl Codec {
                     None => return Err(Reason::Damaged),
                 }
                 Ok(Run::H264(Box::new(run)))
+            }
+            #[cfg(feature = "hevc")]
+            Self::Hevc => {
+                let limits =
+                    paranoid_hevc::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                let mut run = paranoid_hevc::Run::new(limits).on_threads(threads);
+                match track.setup(*b"hvcC") {
+                    Some(own) => {
+                        run.setup(own).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+                    }
+                    // Its samples have all that it needs, as in MPEG's streams.
+                    None if track.codec == *b"hev1" => {}
+                    None => return Err(Reason::Damaged),
+                }
+                Ok(Run::Hevc(Box::new(run)))
             }
         }
     }
@@ -129,6 +150,18 @@ impl Why for paranoid_h264::Error {
     }
 }
 
+#[cfg(feature = "hevc")]
+impl Why for paranoid_hevc::Error {
+    fn why(self) -> Option<Reason> {
+        match self {
+            Self::Stopped => None,
+            Self::Unsupported(_) => Some(Reason::Unsupported),
+            Self::Truncated | Self::Corrupt(_) => Some(Reason::Damaged),
+            Self::TooLarge { .. } | Self::WorkLimit | Self::OutOfMemory => Some(Reason::TooMuch),
+        }
+    }
+}
+
 /// What is still to be decoded for a picture.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Needs {
@@ -143,6 +176,8 @@ pub(crate) enum Run {
     Mpeg(Box<paranoid_mpeg2::Run>),
     #[cfg(feature = "h264")]
     H264(Box<paranoid_h264::Run>),
+    #[cfg(feature = "hevc")]
+    Hevc(Box<paranoid_hevc::Run>),
 }
 
 /// The same for each decoder.
@@ -153,6 +188,8 @@ macro_rules! each {
             Self::Mpeg($run) => $does,
             #[cfg(feature = "h264")]
             Self::H264($run) => $does,
+            #[cfg(feature = "hevc")]
+            Self::Hevc($run) => $does,
         }
     };
 }
@@ -201,6 +238,11 @@ impl Run {
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::H264))
                 .map_err(Why::why),
+            #[cfg(feature = "hevc")]
+            Self::Hevc(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Hevc))
+                .map_err(Why::why),
         };
         made?.ok_or(Some(Reason::Damaged))
     }
@@ -227,6 +269,8 @@ pub(crate) enum Picture {
     Mpeg(paranoid_mpeg2::Picture),
     #[cfg(feature = "h264")]
     H264(paranoid_h264::Picture),
+    #[cfg(feature = "hevc")]
+    Hevc(paranoid_hevc::Picture),
 }
 
 impl Picture {
@@ -301,6 +345,32 @@ impl Picture {
                     full: info.is_full_range,
                     // The other places that there are lie nearer to the left one, and are hardly used.
                     place: if info.chroma_place == 2 { Place::Corner } else { Place::Left },
+                })
+            }
+            #[cfg(feature = "hevc")]
+            Self::Hevc(own) => {
+                let format = own.format;
+                let (light, colours) = parts(&own.planes, |own| Plane {
+                    width: own.width,
+                    height: own.height,
+                    samples: match &own.samples {
+                        paranoid_hevc::Samples::Narrow(own) => Samples::Narrow(own),
+                        paranoid_hevc::Samples::Wide(own) => Samples::Wide(own),
+                    },
+                })?;
+                // No film is known to have colours of another depth.
+                if colours.is_some() && format.depth != format.colour_depth {
+                    return Err(Reason::Unsupported);
+                }
+                Ok(capstan_paint::Picture {
+                    light,
+                    colours,
+                    halved: format.halved,
+                    depth: format.depth,
+                    matrix: matrix(format.matrix),
+                    full: format.full,
+                    // As for H.264: the others lie nearer to the left one.
+                    place: if format.place == 2 { Place::Corner } else { Place::Left },
                 })
             }
         }

@@ -172,3 +172,4 @@ plant_loudspeaker_never_crossed_out() { sed -i 's/^        let is_silent = level
 plant_window_from_elsewhere() { sed -i 's/^            self.stretches.clear();$/            self.stretches.truncate(64);/' "$film"; }
 plant_window_never_left() { sed -i 's/^            let is_elsewhere = shown == Shown::Nothing || is_far(film, track, time);$/            let is_elsewhere = shown == Shown::Nothing \&\& is_far(film, track, time);/' "$index"; }
 plant_window_begins_with_its_sound() { sed -i 's/^const BEFORE: i64 = 1;$/const BEFORE: i64 = 0;/' "$sound"; }
+plant_hevc_settings_not_read() { sed -i 's/^                match track.setup(\*b"hvcC") {$/                match track.setup(*b"hvcC").map(|own| own.get(..23).unwrap_or(own)) {/' "$codec"; }

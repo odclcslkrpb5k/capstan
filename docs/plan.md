@@ -1,7 +1,7 @@
 # Plan
 
-Status: draft 38, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
-as build options H.264 and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
+Status: draft 39, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
 
@@ -311,7 +311,7 @@ and HEVC but not AV1, so this waited for H.264 in paranoid-codecs, which is ther
 | **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. Measured in M0 on a laptop ([trials](trials.md)): 24 frames a second are in reach up to 1080p; 1080p at 60 is short by a factor of 1.4 to 2.4, and 4K at 24 by 2.1 to 3. The symbols of one frame read beside the pixels of another, in paranoid-codecs. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
 | **Formats take long to build.** Most people's files are H.264 with AAC | Both are there since 2026-12-27, in MP4. The order in section 9 is agreed |
 | **Presenting through a compositor** may give no exact times | It does on the one desktop tried, by its own account ([trials](trials.md)). A camera must confirm it |
-| **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche: `h264` and `aac` of `capstan-helper`. The gate checks both builds, and that the plain one has neither in it (Engineer). What is distributed is the owner's decision |
+| **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche: `h264`, `hevc` and `aac` of `capstan-helper`. The gate checks both builds, and that the plain one has neither in it (Engineer). What is distributed is the owner's decision |
 
 ## 9. Milestones
 
@@ -351,7 +351,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   that is wanted, found by the times in its packets, and it grows as the film goes on. A recording of 25 minutes and 3.9 GB, in 1920x1080 at 20 Mbit/s,
   in the release build and from memory, on a desktop of 8 threads (Intel(R) Core(TM) i7-6700T CPU @ 2.80GHz) with a load of 5 to 9: it is open after 33 ms (median of 5; the longest 42), where an
   index of all of it took some 6 s, more than the player waits; the first picture is there after 53 ms (p95 58), an exact one anywhere after 36 ms (n 40, p95 66),
-  the next one after 16 ms (n 480, p95 35), a still for the strip after 118 ms (n 40, p95 179), and sound elsewhere after 19 ms (n 40, p95 22). From a disk it was not measured. Pictures of two fields are shown as they are, with both in one); H.264 with AAC (in MP4 done 2026-12-27); HEVC; Matroska and WebM with
+  the next one after 16 ms (n 480, p95 35), a still for the strip after 118 ms (n 40, p95 179), and sound elsewhere after 19 ms (n 40, p95 22). From a disk it was not measured. Pictures of two fields are shown as they are, with both in one); H.264 with AAC (done 2026-12-27); HEVC
+  (done 2026-12-27); Matroska and WebM with
   VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus (in MP4 done 2026-12-27) come after AAC. So M3 is built with
   uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen, choosing tracks, subtitles (wanted, not critical), installing,

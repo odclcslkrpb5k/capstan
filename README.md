@@ -16,7 +16,7 @@ In priority order, it aims for:
 4. **An interface that always answers,** whatever the file, the disk or the decoder is doing.
 
 **Status: begun.** It plays AV1 films in MP4, MPEG-1 and MPEG-2 films in `.mpg`, `.vob` and `.ts`,
-and H.264 films if built for it, with sound in AC-3, E-AC-3 (Dolby
+and H.264 and HEVC films if built for it, with sound in AC-3, E-AC-3 (Dolby
 Digital), MP2, MP3 or Opus, and AAC if built for it: `capstan [--at TIME] [--paused] FILE`. A film plays as
 it is opened, unless `--paused` is given. The space bar plays and stops. Drag the shuttle, or use the keys: left and right for five seconds, `,` and
 `.` for one picture, Home and End, up and down for louder and softer (or the slider), `m` to mute, and `f` for the whole screen. To go to a time, type it, as in
@@ -31,11 +31,11 @@ built on [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs) and
 
 `cargo build --release` makes `capstan` and `capstan-helper`, which belong side by side.
 
-H.264 and AAC are build options, off by default, as they are covered by patents in many countries. Whether you
+H.264, HEVC and AAC are build options, off by default, as they are covered by patents in many countries. Whether you
 need a licence depends on where you are and what you do with it:
 
 ```sh
-cargo build --release --features capstan-helper/h264,capstan-helper/aac
+cargo build --release --features capstan-helper/h264,capstan-helper/hevc,capstan-helper/aac
 ```
 
 ## Development
