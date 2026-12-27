@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# What a plain `cargo build` makes: the helper without H.264, which is under patents and only there
-# when it is asked for (docs/plan.md, section 8). It must have none of it, compile unwarned, and pass its tests.
+# What a plain `cargo build` makes: the helper without H.264 and AAC, which are under patents and only there
+# when they are asked for (docs/plan.md, section 8). It must have none of them, compile unwarned, and pass its tests.
 {
 set -euo pipefail
 IFS=$'\n\t'
@@ -13,15 +13,17 @@ crates() {
 }
 plain=$(crates)
 all=$(crates --all-features)
-# It is there when asked for, or its name is another, and nothing would be found below.
-if ! grep -q '^paranoid-h264 v' <<<"$all"; then
-  printf 'no paranoid-h264 with all options on\n'
-  exit 1
-fi
-if grep '^paranoid-h264 ' <<<"$plain"; then
-  printf 'H.264 is built in though nobody asked for it\n'
-  exit 1
-fi
+for name in paranoid-h264 paranoid-aac; do
+  # It is there when asked for, or its name is another, and nothing would be found below.
+  if ! grep -q "^$name v" <<<"$all"; then
+    printf 'no %s with all options on\n' "$name"
+    exit 1
+  fi
+  if grep "^$name " <<<"$plain"; then
+    printf '%s is built in though nobody asked for it\n' "$name"
+    exit 1
+  fi
+done
 cargo clippy --package capstan-helper --all-targets --locked -- -D warnings
 cargo nextest run --package capstan-helper --locked --no-fail-fast
 exit

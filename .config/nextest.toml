@@ -2,3 +2,17 @@
 # nextest only reports a slow test, and never ends one unless told to. A decoder that loops for ever
 # is a defect to be shown, not a gate that hangs.
 slow-timeout = { period = "10s", terminate-after = 3 }
+
+# It has four threads at work, whatever nextest thinks.
+[[profile.default.overrides]]
+filter = 'test(a_drag_through_h264_on_threads_is_smooth)'
+threads-required = 4
+
+# These judge by the clock what a sound server and an X server of their own do, which other programs on the machine can
+# hold up. One that fails is tried twice more, and then is named as flaky: read why. A fault of ours fails each time.
+# (Administer: nothing here can keep a machine from being busy. What a late server does has a test that needs no luck,
+# `a_server_that_wakes_late_is_not_heard`.)
+[[profile.default.overrides]]
+filter = 'binary(voice) | test(what_is_heard_goes_with_what_is_seen)'
+threads-required = 2
+retries = 2

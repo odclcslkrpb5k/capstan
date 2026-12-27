@@ -1,7 +1,7 @@
 # Plan
 
-Status: draft 30, 2026-12-27. Films in MP4 can be dragged through and played, with AC-3 sound: AV1, and H.264
-as a build option. Numbers marked *target* are proposals until M0 has measured what is possible.
+Status: draft 31, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+as build options H.264 and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
 
@@ -306,9 +306,9 @@ and HEVC but not AV1, so this waited for H.264 in paranoid-codecs, which is ther
 | Risk | What we do |
 |---|---|
 | **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. Measured in M0 on a laptop ([trials](trials.md)): 24 frames a second are in reach up to 1080p; 1080p at 60 is short by a factor of 1.4 to 2.4, and 4K at 24 by 2.1 to 3. The symbols of one frame read beside the pixels of another, in paranoid-codecs. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
-| **Formats take long to build.** Most people's files are H.264 with AAC, which does not exist yet | H.264 does since 2026-12-27. The order in section 9 is agreed |
+| **Formats take long to build.** Most people's files are H.264 with AAC | Both are there since 2026-12-27, in MP4. The order in section 9 is agreed |
 | **Presenting through a compositor** may give no exact times | It does on the one desktop tried, by its own account ([trials](trials.md)). A camera must confirm it |
-| **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche: `h264` of `capstan-helper`. The gate checks both builds, and that the plain one has no H.264 in it (Engineer). What is distributed is the owner's decision |
+| **Patents** on H.264, HEVC and AAC | Build options, off by default, as in Cartouche: `h264` and `aac` of `capstan-helper`. The gate checks both builds, and that the plain one has neither in it (Engineer). What is distributed is the owner's decision |
 
 ## 9. Milestones
 
@@ -340,10 +340,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   same on any machine, however busy (Engineer). It does not cover painting and X11. Done 2026-12-26: dragging,
   stepping, jumping by keys, several stretches held, frames decoded ahead, typing a time, the film strip, the jitter test.
 - **M3, playing.** Pace, sound, pause, volume, and playing on after a seek. Done 2026-12-27: playing in
-  silence, with the space bar; and AC-3 sound in MP4. Still to come: volume, a button to play, and saying
+  silence, with the space bar; and AC-3 and AAC sound in MP4. Still to come: volume, a button to play, and saying
   why there is no sound. Still to decide: whether a film plays as soon as it is opened.
 - **M4, the files people have.** Each format as paranoid-codecs brings it, in the order agreed
-  there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 (in MP4 done 2026-12-27) with AAC; HEVC; Matroska and WebM with
+  there: MPEG-1 and MPEG-2 with MP2 and AC-3 sound; H.264 with AAC (in MP4 done 2026-12-27); HEVC; Matroska and WebM with
   VP9 and VP8; MPEG-4 part 2 and AVI. MP3 and Opus come after AAC. So M3 is built with
   uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen, choosing tracks, subtitles (wanted, not critical), installing,

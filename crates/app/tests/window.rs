@@ -355,7 +355,8 @@ mod window {
     fn when_loud(folder: &Path, least: f32) -> (Child, Receiver<Instant>) {
         let mut child = Command::new("parec")
             .args(["--device=none.monitor", "--format=float32le", "--rate=48000", "--channels=2"])
-            .args(["--latency-msec=10", "--raw"])
+            // Not less, or a server on a busy machine does not keep up.
+            .args(["--latency-msec=40", "--raw"])
             .env("PULSE_SERVER", format!("unix:{}", folder.join(SOCKET).display()))
             .env("HOME", folder)
             .stdout(Stdio::piped())

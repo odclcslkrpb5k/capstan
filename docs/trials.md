@@ -367,3 +367,46 @@ test of its own now, but only a real device can show that what it says of itself
 - PulseAudio hangs up on a client whose cookie has not 256 bytes; PipeWire does not mind.
 
 **Not answered:** how soon a real device begins, a real device's delay, a real screen, PipeWire with this version, and Bluetooth.
+
+## AAC after a jump (2026-12-27)
+
+**Question:** how many frames have to be decoded before the first that is heard?
+
+**Answer: one for plain AAC, and for HE-AAC as many as it takes until the stream repeats its settings.** Two films of
+2.5 s with a tone at 0.25, made by `fdkaac` 1.0.6, entered at six places and compared with all of the sound decoded from
+the beginning. The most that a sample was off:
+
+| Frames before | HE-AAC | HE-AAC v2 |
+|---|---|---|
+| 1 or 2 | 0.00005 | 0.073 |
+| 4 | 0.00005 | 0.073 |
+| 8 | 0.00002 | 0.00005 |
+| 16 | 0.00002 | 0.00005 |
+
+We take 12, which is half a second. Plain AAC and AC-3 are the same to the bit. **Not answered:** films by other
+encoders, which may repeat their settings less often.
+
+## Sound on a busy machine (2026-12-27)
+
+**Question:** what does it take for sound not to break off while other programs want the processor?
+
+**Answer: 400 ms in the server's hand, all of it ours.** PulseAudio 17 in a container, so without the priority that a
+desktop gives it; 12 loops that do nothing else on 8 processors; a device that takes 10 ms at once, as a recorder wants it so. 4 s of
+sound, three runs each:
+
+| In the server's hand | `adjust_latency` | Silence in 4 s | Breaks |
+|---|---|---|---|
+| 200 ms, of which 120 were left for us | yes | 990 to 1150 ms | 19 to 22 |
+| 400 ms | yes | 350 to 590 ms | 7 to 11 |
+| 800 ms | yes | 120 to 450 ms | 2 to 6 |
+| 200 ms | no | 450 to 780 ms | 9 to 15 |
+| **400 ms** | **no** | 40 to 100 ms | 1 to 2 |
+| 800 ms | no | 0 to 660 ms | 0 to 2 |
+
+- What is missing is missing for two recorders alike, so it was lost before the device. The server wakes late, takes at
+  once what it missed, and what it does not have by then is silence.
+- With a device that takes 200 ms at once nothing was lost at the same load, whatever we did.
+- With 20 loops the server's answers took up to 449 ms, and then none came. A film then stood still for up to 3 s while its sound
+  was heard, until it was given up to wait. That is left so: it needs a device of 10 ms and a server without its priority.
+
+**Not answered:** a real desktop under load.

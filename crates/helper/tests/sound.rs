@@ -73,51 +73,117 @@ fn loudest(all: &[f32]) -> f32 {
     all.iter().fold(0.0, |most, own| own.abs().max(most))
 }
 
+/// The tone is where it belongs, and as loud on each side as it should be.
+fn has_the_tone(name: &str, film: &str, loud: [f32; 2], from: usize) {
+    let film = Film::new(name, &bytes(film));
+    let mut listener = film.listen();
+    assert_eq!(listener.rate().map(|own| u64::from(own.get())), Ok(RATE));
+    let all = all(&mut listener);
+    for (own, loud) in loud.into_iter().enumerate() {
+        let side = side(&all, own);
+        let second = usize::try_from(RATE).unwrap();
+        let begins = side.iter().position(|own| own.abs() > loud / 12.0).unwrap();
+        assert!(begins.abs_diff(from) <= 4, "{name}: begins at {begins}");
+        // From a tenth of a second on: half a second of the tone, by how often it goes up through zero.
+        let tone = &side[from + second / 10..from + second / 10 * 6];
+        let ups = tone.windows(2).filter(|own| own[0] < 0.0 && own[1] >= 0.0).count();
+        assert!((499..=501).contains(&ups), "{name}: {ups}");
+        let most = loudest(tone);
+        assert!((most / loud - 1.0).abs() < 0.1, "{name}: {most} for {loud}");
+        // The tone ends after one and a half seconds, and at most two frames, the longest of which have 2048 samples.
+        assert_eq!(loudest(&side[from + second / 2 * 3 + 4096..]).to_bits(), 0, "{name}");
+    }
+}
+
+/// How loud the centre is where a film has six channels: less, so that they never sum up to too much.
+const SHARE: f32 = std::f32::consts::FRAC_1_SQRT_2 / (1.0 + 2.0 * std::f32::consts::FRAC_1_SQRT_2);
+
 #[test]
 fn sound_is_where_the_film_has_it() {
-    // A film's six channels are made less loud, so that they never sum up to too much.
-    let share = std::f32::consts::FRAC_1_SQRT_2 / (1.0 + 2.0 * std::f32::consts::FRAC_1_SQRT_2);
-    for (name, film, loud) in
-        [("stereo", STEREO, [0.25, 0.125]), ("six", SIX, [0.25 * share, 0.25 * share])]
-    {
-        let film = Film::new(name, &bytes(film));
-        let mut listener = film.listen();
-        assert_eq!(listener.rate().map(|own| u64::from(own.get())), Ok(RATE));
-        let all = all(&mut listener);
-        for (own, loud) in loud.into_iter().enumerate() {
-            let side = side(&all, own);
-            let second = usize::try_from(RATE).unwrap();
-            let begins = side.iter().position(|own| own.abs() > loud / 12.0).unwrap();
-            assert!(begins.abs_diff(second) <= 4, "{name}: begins at {begins}");
-            // From a tenth of a second on: half a second of the tone, by how often it goes up through zero.
-            let tone = &side[second + second / 10..second + second / 10 * 6];
-            let ups = tone.windows(2).filter(|own| own[0] < 0.0 && own[1] >= 0.0).count();
-            assert!((499..=501).contains(&ups), "{name}: {ups}");
-            let most = loudest(tone);
-            assert!((most / loud - 1.0).abs() < 0.1, "{name}: {most} for {loud}");
-            // The film ends after two and a half seconds and at most a frame.
-            assert_eq!(loudest(&side[second / 2 * 5 + 1536..]).to_bits(), 0, "{name}");
-        }
+    has_the_tone("stereo", STEREO, [0.25, 0.125], 48_000);
+    has_the_tone("six", SIX, [0.25 * SHARE; 2], 48_000);
+}
+
+/// The last two are made by an encoder that begins later than it says, and ffmpeg hears their tone at 51,010 and
+/// 52,034.
+#[cfg(feature = "aac")]
+#[test]
+fn aac_is_where_the_film_has_it() {
+    has_the_tone("aac", AAC[0], [0.25, 0.125], 48_000);
+    has_the_tone("aac-six", AAC[1], [0.25 * SHARE; 2], 48_000);
+    has_the_tone("aac-high", AAC[2], [0.25, 0.125], 51_010);
+    has_the_tone("aac-split", AAC[3], [0.25, 0.125], 52_034);
+}
+
+#[cfg(feature = "aac")]
+const AAC: [&str; 4] = [
+    include_str!("../films/aac.mp4.hex"),
+    include_str!("../films/aac-six.mp4.hex"),
+    include_str!("../films/aac-high.mp4.hex"),
+    include_str!("../films/aac-split.mp4.hex"),
+];
+
+#[cfg(feature = "aac")]
+#[test]
+fn aac_is_the_same_from_wherever_it_begins() {
+    is_the_same_from_anywhere("aac-from", AAC[0], 0.0);
+    is_the_same_from_anywhere("aac-from-six", AAC[1], 0.0);
+    // High sounds are made from all that was before, whose last digits stay: 68 dB less than the tone.
+    is_the_same_from_anywhere("aac-from-high", AAC[2], 1e-4);
+    is_the_same_from_anywhere("aac-from-split", AAC[3], 1e-4);
+}
+
+/// Many files have half of it for HE-AAC, as is true of the low sounds alone.
+#[cfg(feature = "aac")]
+#[test]
+fn how_many_samples_a_second_is_told_by_the_sound() {
+    for (name, film) in [("half", AAC[2]), ("half-split", AAC[3])] {
+        let mut film = bytes(film);
+        // It is a number of 16 bits before the point and 16 after, 28 bytes after where the name begins.
+        let at = film.windows(4).position(|own| own == b"mp4a").unwrap() + 28;
+        assert_eq!(film[at..at + 4], (48_000_u32 << 16).to_be_bytes(), "{name}");
+        film[at..at + 4].copy_from_slice(&(24_000_u32 << 16).to_be_bytes());
+        let film = Film::new(name, &film);
+        assert_eq!(film.listen().rate().map(|own| u64::from(own.get())), Ok(RATE), "{name}");
     }
+}
+
+/// Films name it as they name AAC. It is told apart, and not taken for noise.
+#[test]
+fn mp3_is_not_taken_for_aac() {
+    let film = Film::new("mp3", &bytes(include_str!("../films/mp3.mp4.hex")));
+    assert_eq!(film.listen().rate(), Err(Why::Said(Reason::Unsupported)));
+}
+
+#[cfg(not(feature = "aac"))]
+#[test]
+fn a_build_without_aac_says_so() {
+    let film = Film::new("aac-none", &bytes(include_str!("../films/aac.mp4.hex")));
+    assert_eq!(film.listen().rate(), Err(Why::Said(Reason::Unsupported)));
 }
 
 /// Wherever it begins, it is to the bit what is heard there by who hears all of the film.
 #[test]
 fn sound_is_the_same_from_wherever_it_begins() {
-    for (name, film) in [("from", STEREO), ("from-six", SIX)] {
-        let film = Film::new(name, &bytes(film));
-        let mut listener = film.listen();
-        let all = all(&mut listener);
-        for from in [0, 1, 1279, 1280, 1281, 47_000, 48_000, 60_001, 60_001, 30_000, 118_000] {
-            // Two in a row, the second of which goes on from the first.
-            for from in [from, from + long()] {
-                let at = usize::try_from(from * 2).unwrap();
-                let own = listener.block(from).unwrap();
-                assert!(own == all[at..at + BLOCK * 2], "{name}: from {from}");
-            }
+    is_the_same_from_anywhere("from", STEREO, 0.0);
+    is_the_same_from_anywhere("from-six", SIX, 0.0);
+}
+
+fn is_the_same_from_anywhere(name: &str, film: &str, most: f32) {
+    let film = Film::new(name, &bytes(film));
+    let mut listener = film.listen();
+    let all = all(&mut listener);
+    for from in [0, 1, 1279, 1280, 1281, 47_000, 48_000, 60_001, 60_001, 30_000, 118_000] {
+        // Two in a row, the second of which goes on from the first.
+        for from in [from, from + long()] {
+            let at = usize::try_from(from * 2).unwrap();
+            let own = listener.block(from).unwrap();
+            let off = own.iter().zip(&all[at..at + BLOCK * 2]).map(|(own, all)| own - all);
+            let off = loudest(&off.collect::<Vec<_>>());
+            assert!(off <= most, "{name}: {off} from {from}");
         }
-        assert_eq!(loudest(&listener.block(u64::MAX).unwrap()).to_bits(), 0);
     }
+    assert_eq!(loudest(&listener.block(u64::MAX).unwrap()).to_bits(), 0);
 }
 
 #[test]

@@ -10,14 +10,15 @@ use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
 
 use capstan_talk::{BLOCK, BLOCK_BYTES, LENGTH, Listen, Rate, Reason, Told};
-use paranoid_ac3::{Decoder, Place};
+use paranoid_ac3::Place;
 use paranoid_film::{Kind, Reader, Shown, Track};
 
 use crate::contained;
 use crate::film::{open, read};
+use crate::voice::{Heard, Voice};
 
 /// Left and right, at one moment.
-type Both = [f32; 2];
+pub(crate) type Both = [f32; 2];
 
 /// The most bytes that are decoded at once. The largest frames of these codecs, with all that belongs to
 /// them, have some 36 KB. What a file has beyond that is no sound.
@@ -26,6 +27,10 @@ const PACKET: u32 = 64 << 10;
 /// The most packets that are decoded for one block. The shortest have 256 samples, so 16 are enough for one, and
 /// some come before. A file whose times make no sense gets silence, and not a helper that never answers.
 const PACKETS: u32 = 64;
+
+/// So many packets are decoded to learn how many samples a second there are. That an HE-AAC film has twice as many as
+/// its file says is told by the first frame that has high sounds: the first, or the one after.
+const FIRST: usize = 3;
 
 /// So many thousandths of a second may a packet's time be off before it is believed that something is missing
 /// or there twice. Some files count in thousandths or coarser, and sound put together by such times would crackle.
@@ -52,7 +57,7 @@ pub(crate) struct Sound<'a> {
     second: (u32, u32),
     /// The first place that is heard, and the first after the film if the file says.
     heard: (i64, Option<i64>),
-    decoder: Decoder,
+    voice: Voice,
     /// The packet that is decoded next.
     next: usize,
     /// Where what was decoded last ends. None where nothing was that goes before.
@@ -68,18 +73,19 @@ impl<'a> Sound<'a> {
     pub(crate) fn read(file: &'a File, length: u64) -> Result<Self, Reason> {
         let (reader, problem) = open(file, length)?;
         let index = reader.film();
-        let (track, own) = match chosen(index.tracks()) {
+        let (track, own, mut voice) = match chosen(index.tracks()) {
             Ok(own) => own,
             Err(reason) => {
                 return Err(problem.filter(|_| index.tracks().is_empty()).unwrap_or(reason));
             }
         };
-        let rate = own.sound.and_then(|own| Rate::new(own.rate)).ok_or(Reason::Unsupported)?;
-        let second = own.second;
-        let heard = (place(own.starts, second, rate), own.ends.map(|own| place(own, second, rate)));
-        let (decoder, ready) = (Decoder::new(), VecDeque::new());
-        let (next, end, at) = (0, None, None);
-        Ok(Self { file, reader, track, rate, second, heard, decoder, next, end, ready, at })
+        let (second, starts, ends) = (own.second, own.starts, own.ends);
+        let said = own.sound.map_or(0, |own| own.rate);
+        let rate = first_rate(file, &reader, track, &mut voice).or(Rate::new(said));
+        let rate = rate.ok_or(Reason::Unsupported)?;
+        let heard = (place(starts, second, rate), ends.map(|own| place(own, second, rate)));
+        let (next, end, ready, at) = (0, None, VecDeque::new(), None);
+        Ok(Self { file, reader, track, rate, second, heard, voice, next, end, ready, at })
     }
 
     pub(crate) fn rate(&self) -> Rate {
@@ -160,7 +166,7 @@ impl<'a> Sound<'a> {
 
     /// Begins anew, some packets before a place: a decoder needs those for the first that is wanted.
     fn go(&mut self, from: i64) {
-        self.decoder.reset();
+        self.voice.reset();
         self.ready.clear();
         self.end = None;
         let time = time(from, self.second, self.rate);
@@ -169,35 +175,22 @@ impl<'a> Sound<'a> {
             Shown::Nothing | Shown::NotYet => 0,
         };
         // One more, as a time that was rounded may tell of the one after.
-        self.next = own.saturating_sub(Decoder::LEAD.saturating_add(1));
+        self.next = own.saturating_sub(self.voice.lead().saturating_add(1));
     }
 
     /// Decodes the next packet. False where there is none.
     fn decode(&mut self) -> Result<bool, Reason> {
-        let Some(sample) = self.reader.film().sample(self.track, self.next) else {
-            return Ok(false);
-        };
-        self.next = self.next.saturating_add(1);
-        if sample.size > PACKET {
-            return Ok(true);
-        }
-        let mut bytes = Vec::new();
-        read(self.file, sample.at, sample.size.into(), &mut bytes)?;
-        self.decoder.push(&bytes).map_err(|_error| Reason::TooMuch)?;
-        // A packet has whole frames.
-        self.decoder.finish();
-        let mut due = place(sample.shown, self.second, self.rate);
+        let own = self.next;
+        self.next = own.saturating_add(1);
+        let packet = packet(self.file, &self.reader, self.track, own, &mut self.voice)?;
+        let Some((shown, heard)) = packet else { return Ok(false) };
+        let mut due = place(shown, self.second, self.rate);
         let loose = i64::from(self.rate.get()).saturating_mul(LOOSE).checked_div(1000).unwrap_or(0);
-        while let Some(frame) = self.decoder.frame() {
+        for Heard { rate, all } in heard {
             // Sound at another rate would be too high or too low, and has no place here.
-            if frame.rate != self.rate.get() {
+            if rate != self.rate.get() {
                 continue;
             }
-            let share = Share::new(frame.places, frame.center, frame.surround, frame.is_two);
-            let times = frame.samples.chunks_exact(frame.places.len().max(1));
-            let mut all = Vec::new();
-            all.try_reserve_exact(times.len()).map_err(|_error| Reason::TooMuch)?;
-            all.extend(times.map(|own| share.mix(own)));
             let from = self.end.filter(|end| end.abs_diff(due) <= loose.unsigned_abs());
             let piece = Piece { from: from.unwrap_or(due), all };
             due = piece.end();
@@ -208,16 +201,40 @@ impl<'a> Sound<'a> {
     }
 }
 
+/// When a packet is heard, in the track's units, and its sound. None where there is no such packet.
+fn packet(
+    file: &File,
+    reader: &Reader,
+    track: usize,
+    own: usize,
+    voice: &mut Voice,
+) -> Result<Option<(i64, Vec<Heard>)>, Reason> {
+    let Some(sample) = reader.film().sample(track, own) else { return Ok(None) };
+    if sample.size > PACKET {
+        return Ok(Some((sample.shown, Vec::new())));
+    }
+    let mut bytes = Vec::new();
+    read(file, sample.at, sample.size.into(), &mut bytes)?;
+    Ok(Some((sample.shown, voice.decode(&bytes)?)))
+}
+
+/// Samples a second, by the first frames. None where they do not tell.
+fn first_rate(file: &File, reader: &Reader, track: usize, voice: &mut Voice) -> Option<Rate> {
+    let packets = (0..FIRST).map_while(|own| packet(file, reader, track, own, voice).ok()?);
+    Rate::new(packets.flat_map(|(_, heard)| heard).map(|own| own.rate).max()?)
+}
+
 /// How much of each channel goes to the left and to the right.
-struct Share(Vec<Both>);
+pub(crate) struct Share(Vec<Both>);
 
 impl Share {
     /// By where the speakers are, and how loud the film wants the centre and the sides. All of it is made
     /// less loud by so much that no sum can be louder than the loudest.
-    fn new(places: &[Place], center: f32, surround: f32, is_two: bool) -> Self {
+    pub(crate) fn new(places: &[Place], center: f32, surround: f32, is_two: bool) -> Self {
         // Two programmes, of which one is to be heard.
         if is_two {
-            return Self(vec![[1.0, 1.0]]);
+            let own = |at| if at == 0 { [1.0; 2] } else { [0.0; 2] };
+            return Self((0..places.len()).map(own).collect());
         }
         let has_front = places.contains(&Place::Left);
         let own = |place: &Place| match place {
@@ -245,6 +262,15 @@ impl Share {
         let [left, right] = all.iter().fold([0.0; 2], |sum: Both, own| add(sum, *own, 1.0));
         let most = left.max(right).max(1.0);
         Self(all.into_iter().map(|own| own.map(|own| own / most)).collect())
+    }
+
+    /// Of the samples of all channels for a time, and then for the next.
+    pub(crate) fn mix_all(&self, samples: &[f32]) -> Result<Vec<Both>, Reason> {
+        let times = samples.chunks_exact(self.0.len().max(1));
+        let mut all = Vec::new();
+        all.try_reserve_exact(times.len()).map_err(|_error| Reason::TooMuch)?;
+        all.extend(times.map(|own| self.mix(own)));
+        Ok(all)
     }
 
     fn mix(&self, samples: &[f32]) -> Both {
@@ -281,11 +307,14 @@ fn scaled(own: i64, by: (u32, u32), over: (u32, u32)) -> i64 {
 }
 
 /// The track to hear: of those that can be decoded, the first that is meant to be.
-fn chosen(tracks: &[Track]) -> Result<(usize, &Track), Reason> {
+fn chosen(tracks: &[Track]) -> Result<(usize, &Track, Voice), Reason> {
     let sounds = || tracks.iter().enumerate().filter(|(_, own)| own.kind == Kind::Sound);
-    let known = || sounds().filter(|(_, own)| matches!(&own.codec, b"ac-3" | b"ec-3"));
+    let known = |only: bool| {
+        let mut own = sounds().filter(move |(_, own)| own.is_default || !only);
+        own.find_map(|(at, own)| Some((at, own, Voice::new(own)?)))
+    };
     let nothing = if sounds().next().is_some() { Reason::Unsupported } else { Reason::NoFilm };
-    known().find(|(_, own)| own.is_default).or_else(|| known().next()).ok_or(nothing)
+    known(true).or_else(|| known(false)).ok_or(nothing)
 }
 
 #[cfg(test)]
@@ -337,6 +366,6 @@ mod tests {
         assert_eq!(mixed(&[Place::Left, Place::Right], &[0.5, -0.25]), [0.5, -0.25]);
         // Two programmes: the first.
         let two = Share::new(&[Place::Left, Place::Right], 0.5, 0.5, true);
-        assert_eq!(two.mix(&[0.5, -0.25]), [0.5, 0.5]);
+        assert_eq!(two.mix_all(&[0.5, -0.25, 0.125, 1.0]), Ok(vec![[0.5, 0.5], [0.125, 0.125]]));
     }
 }

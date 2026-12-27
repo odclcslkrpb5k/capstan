@@ -107,6 +107,11 @@ impl Server {
         }
     }
 
+    fn signal(&self, name: &str) {
+        let id = self.child.as_ref().unwrap().id().to_string();
+        assert!(Command::new("kill").args([name, &id]).status().unwrap().success());
+    }
+
     fn kill(&mut self) {
         let mut child = self.child.take().unwrap();
         child.kill().unwrap();
@@ -114,11 +119,12 @@ impl Server {
         fs::remove_file(self.socket()).unwrap();
     }
 
-    /// What the device is given, from now on: each piece with the time at which it came.
-    fn record(&self) -> Recorder {
+    /// What the device is given, from now on: each piece with the time at which it came. The device takes pieces as
+    /// long as the recorder wants them.
+    fn record(&self, ms: u32) -> Recorder {
         let mut child = Command::new("parec")
             .args(["--device=none.monitor", "--format=float32le", "--rate=48000", "--channels=2"])
-            .args(["--latency-msec=10", "--raw"])
+            .args([&format!("--latency-msec={ms}"), "--raw"])
             .env("PULSE_SERVER", format!("unix:{}", self.socket().display()))
             .env("HOME", &self.folder)
             .stdout(Stdio::piped())
@@ -224,6 +230,10 @@ impl Player {
     }
 }
 
+/// Pieces so long, in milliseconds, that a server on a busy machine keeps up with them, without the priority that a
+/// desktop gives it. (Of 10 ms it lost a quarter of the sound there, and of 200 nothing.)
+const CALM: u32 = 100;
+
 /// Samples in a millisecond.
 const PER_MS: u64 = 48;
 
@@ -233,7 +243,7 @@ const NO_END: u64 = u64::MAX;
 #[test]
 fn what_is_played_is_what_the_film_has_from_there_on() {
     let server = Server::new("exact");
-    let recorder = server.record();
+    let recorder = server.record(CALM);
     let player = Player::new(&server, NO_END);
     assert_eq!(player.hear(), News::Found);
     let mut before = 0..0;
@@ -242,9 +252,9 @@ fn what_is_played_is_what_the_film_has_from_there_on() {
         let wanted = ms * PER_MS;
         let heard = recorder.sound(Duration::from_millis(700));
         let all: Vec<u64> = heard.into_iter().flat_map(|own| own.1).flatten().collect();
-        // The device takes 10 ms at once. The piece in which a run begins may have been recorded before that as the
-        // silence it was. (That nothing is lost on this side: `what_goes_in_comes_out_in_whole_moments`.)
-        let first = all.iter().position(|own| (wanted..=wanted + 10 * PER_MS).contains(own));
+        // The piece in which a run begins may have been recorded before that as the silence it was, or some of it. (That nothing is lost on this side: `what_goes_in_comes_out_in_whole_moments`.)
+        let first =
+            all.iter().position(|own| (wanted..=wanted + u64::from(CALM) * PER_MS).contains(own));
         let (last, own) = all.split_at(first.unwrap());
         assert!(own.len() > 300 * 48, "{}", own.len());
         // No sample is missing, there twice or changed.
@@ -261,7 +271,7 @@ fn what_is_played_is_what_the_film_has_from_there_on() {
 #[test]
 fn the_time_that_is_said_is_the_time_it_is_heard() {
     let server = Server::new("time");
-    let recorder = server.record();
+    let recorder = server.record(10);
     let player = Player::new(&server, NO_END);
     player.play(1, 5_000);
     let heard = recorder.sound(Duration::from_millis(1_500));
@@ -281,7 +291,7 @@ fn the_time_that_is_said_is_the_time_it_is_heard() {
 #[test]
 fn it_stops_at_once() {
     let server = Server::new("stops");
-    let recorder = server.record();
+    let recorder = server.record(CALM);
     let player = Player::new(&server, NO_END);
     player.play(1, 0);
     recorder.sound(Duration::from_millis(500));
@@ -340,6 +350,25 @@ fn the_end_of_all_sound_is_said() {
     assert_eq!(last, Some(News::Over(Why::Said(Reason::Damaged))));
 }
 
+/// On a busy machine the server wakes late, and takes at once what it missed. It has enough in hand for that.
+#[test]
+fn a_server_that_wakes_late_is_not_heard() {
+    let server = Server::new("late");
+    let recorder = server.record(CALM);
+    let player = Player::new(&server, NO_END);
+    player.play(1, 0);
+    recorder.sound(Duration::from_millis(500));
+    for _ in 0..3 {
+        server.signal("-STOP");
+        thread::sleep(Duration::from_millis(250));
+        server.signal("-CONT");
+        let heard = recorder.sound(Duration::from_millis(600));
+        let all: Vec<Option<u64>> = heard.into_iter().flat_map(|own| own.1).collect();
+        let from = all.first().copied().flatten().unwrap();
+        assert!(all.iter().zip(from..).all(|(own, wanted)| *own == Some(wanted)), "from {from}");
+    }
+}
+
 /// Neither one that hangs while it plays, nor one that never answered at all.
 #[test]
 fn nobody_waits_for_ever_for_a_server() {
@@ -347,9 +376,7 @@ fn nobody_waits_for_ever_for_a_server() {
     let player = Player::new(&server, NO_END);
     player.play(1, 0);
     player.line(1);
-    let id = server.child.as_ref().unwrap().id().to_string();
-    let signal = |own| Command::new("kill").args([own, id.as_str()]).status().unwrap();
-    assert!(signal("-STOP").success());
+    server.signal("-STOP");
     let begun = Instant::now();
     while player.hear() != News::Unheard {}
     assert!(begun.elapsed() < Duration::from_secs(6), "{:?}", begun.elapsed());
@@ -357,6 +384,6 @@ fn nobody_waits_for_ever_for_a_server() {
     player.play(2, 0);
     assert_eq!(player.hear(), News::Unheard);
     assert!(begun.elapsed() < Duration::from_secs(12), "{:?}", begun.elapsed());
-    assert!(signal("-CONT").success());
+    server.signal("-CONT");
     player.line(2);
 }

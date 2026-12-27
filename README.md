@@ -15,8 +15,8 @@ In priority order, it aims for:
    beginning or at any offset.
 4. **An interface that always answers,** whatever the file, the disk or the decoder is doing.
 
-**Status: begun.** It plays AV1 films in MP4, and H.264 films if built for it, with sound if that is AC-3 or E-AC-3 (Dolby
-Digital): `capstan [--at TIME] FILE`. The space bar plays and stops. Drag the shuttle, or use the keys: left and right for five seconds, `,` and
+**Status: begun.** It plays AV1 films in MP4, and H.264 films if built for it, with sound in AC-3 or E-AC-3 (Dolby
+Digital), and AAC if built for it: `capstan [--at TIME] FILE`. The space bar plays and stops. Drag the shuttle, or use the keys: left and right for five seconds, `,` and
 `.` for one picture, Home and End, and `f` for the whole screen. To go to a time, type it, as in
 `1:23:45.678`, and press Enter. [The plan](docs/plan.md) has the design, the milestones, and what is
 still open.
@@ -29,11 +29,11 @@ built on [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs) and
 
 `cargo build --release` makes `capstan` and `capstan-helper`, which belong side by side.
 
-H.264 is a build option, off by default, as it is covered by patents in many countries. Whether you
+H.264 and AAC are build options, off by default, as they are covered by patents in many countries. Whether you
 need a licence depends on where you are and what you do with it:
 
 ```sh
-cargo build --release --features capstan-helper/h264
+cargo build --release --features capstan-helper/h264,capstan-helper/aac
 ```
 
 ## Development

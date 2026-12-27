@@ -8,6 +8,7 @@ mod codec;
 mod drag;
 mod film;
 mod sound;
+mod voice;
 mod wishes;
 
 use std::error::Error;

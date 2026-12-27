@@ -8,7 +8,9 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# H.264 films. It is under patents, so it is only built in when that is asked for: docs/plan.md, section 8.
+# AAC sound and H.264 films. They are under patents, so they are only built in when that is asked for:
+# docs/plan.md, section 8.
+aac = ["dep:paranoid-aac"]
 h264 = ["dep:paranoid-h264", "paranoid-film/h264"]
 
 [dependencies]
@@ -16,6 +18,7 @@ capstan-confine.workspace = true
 capstan-paint.workspace = true
 capstan-talk.workspace = true
 capstan-time.workspace = true
+paranoid-aac = { workspace = true, optional = true }
 paranoid-ac3.workspace = true
 paranoid-av1.workspace = true
 paranoid-film.workspace = true

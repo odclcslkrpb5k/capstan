@@ -19,9 +19,10 @@ use pulseaudio::{Client, ClientError, PlaybackStream, cookie_path_from_env};
 use crate::line::now;
 use crate::store::Store;
 
-/// How much the server has in hand. With less, a busy machine would be heard; what waits there is thrown
-/// away as the user goes elsewhere, so it costs nothing then.
-pub(crate) const BUFFER: Duration = Duration::from_millis(200);
+/// How much the server has in hand. On a busy machine it wakes late, and then takes all at once that it missed: what it
+/// has not got by then is lost. With 120 ms that was a quarter of the sound in the worst case, with this a fiftieth, and
+/// with twice as much no less (docs/trials.md). What waits there is thrown away as the user goes elsewhere, so it costs nothing then.
+pub(crate) const BUFFER: Duration = Duration::from_millis(400);
 
 /// How long the server may take for an answer. It takes a millisecond (`docs/trials.md`).
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -103,7 +104,8 @@ impl Server {
             cvolume: Some(ChannelVolume::norm(2)),
             sink_name: Some(DEFAULT_SINK.to_owned()),
             buffer_attr: BufferAttr { target_length: bytes(BUFFER, rate), ..BufferAttr::default() },
-            flags: StreamFlags { adjust_latency: true, ..StreamFlags::default() },
+            // Not `adjust_latency`: the server would keep 80 ms of that for other ends.
+            flags: StreamFlags::default(),
             ..PlaybackStreamParams::default()
         };
         within(self.0.create_playback_stream(params, store.clone())).map(Stream)

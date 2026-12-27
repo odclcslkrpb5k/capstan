@@ -20,6 +20,7 @@ film=crates/helper/src/film.rs
 wishes=crates/helper/src/wishes.rs
 codec=crates/helper/src/codec.rs
 sound=crates/helper/src/sound.rs
+codecs_of_sound=crates/helper/src/voice.rs
 voice=crates/sound/src/lib.rs
 server=crates/sound/src/server.rs
 store=crates/sound/src/store.rs
@@ -125,7 +126,7 @@ plant_settings_not_looked_at() { sed -i 's/^        own.new_run()?;$/        dro
 plant_bytes_averaged_otherwise() { sed -i 's/Samples::Narrow(own) => averages(own, (width, height), block),/Samples::Narrow(own) => averages(own, (width, height), (block.1, block.0)),/' "$paint_scale"; }
 plant_option_always_on() { sed -i 's/^h264 = \["dep:paranoid-h264", .*$/default = ["h264"]\n&/' crates/helper/Cargo.toml; }
 plant_sound_goes_on_from_elsewhere() { sed -i 's/^        if self.at != Some(from) {$/        if self.at.is_none() {/' "$sound"; }
-plant_sound_without_what_leads_to_it() { sed -i 's/^        self.next = own.saturating_sub(.*;$/        self.next = own;/' "$sound"; }
+plant_sound_without_what_leads_to_it() { sed -i 's/^        self.next = own.saturating_sub(.*;$/        self.next = own.max(self.voice.lead());/' "$sound"; }
 plant_sound_time_multiplied() { sed -i 's/^    scaled(place, (second.0, 1), (second.1, rate.get()))$/    scaled(place, second, (1, rate.get()))/' "$sound"; }
 plant_sound_too_loud_by_its_channels() { sed -i 's/^        let most = left.max(right).max(1.0);$/        let most = left.max(right).min(1.0);/' "$sound"; }
 plant_sound_not_made_harmless() { sed -i 's/ own.clamp(-1.0, 1.0) / own /' "$listener"; }
@@ -145,3 +146,9 @@ plant_sound_joins_behind() { sed -i 's/^        if self.is_unheard \&\& !self.ha
 plant_silent_film_begins_early() { sed -i 's/^            self.line.seen = now();$/            self.line.seen = now().saturating_sub(self.line.seen.min(NANOS));/' "$voice"; }
 plant_half_a_moment_of_sound() { sed -i 's/^        let count = count.saturating_sub(count.checked_rem(MOMENT).unwrap_or(0));$/        let count = count.saturating_sub(count.checked_rem(SAMPLE).unwrap_or(0));/' "$store"; }
 plant_sound_left_out_not_counted() { sed -i 's/^        (heard >= self.after).then(.*$/        (heard >= self.after).then_some(heard)/' "$store"; }
+plant_aac_always_on() { sed -i 's/^aac = \["dep:paranoid-aac"\]$/default = ["aac"]\n&/' crates/helper/Cargo.toml; }
+plant_aac_begins_too_late() { sed -i 's/^const LEAD: usize = 12;$/const LEAD: usize = 1;/' "$codecs_of_sound"; }
+plant_rate_as_the_file_says() { sed -i 's/&mut voice).or(Rate::new(said));$/\&mut voice).and(Rate::new(said));/' "$sound"; }
+plant_two_programmes_as_one() { sed -i 's/^            return Self((0..places.len()).map(own).collect());$/            return Self((0..1).map(own).collect());/' "$sound"; }
+plant_sides_swapped() { sed -i 's/frame.places.iter().map(|own| same(\*own))/frame.places.iter().rev().map(|own| same(*own))/' "$codecs_of_sound"; }
+plant_too_little_in_hand() { sed -i 's/^pub(crate) const BUFFER: Duration = Duration::from_millis(400);$/pub(crate) const BUFFER: Duration = Duration::from_millis(100);/' "$server"; }
