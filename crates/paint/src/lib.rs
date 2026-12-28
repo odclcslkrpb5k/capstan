@@ -3,9 +3,10 @@
 //!
 //! All of it is whole numbers. A picture that is made smaller by more than half is averaged over
 //! blocks first, so that thin lines do not flicker; the rest is done between the two nearest samples.
-//! High dynamic range is not mapped yet: such a picture looks dull.
+//! High dynamic range is brought into the ordinary one: `light.rs`.
 
 mod colour;
+mod light;
 mod scale;
 mod turn;
 
@@ -82,6 +83,23 @@ pub enum Fields {
     LowerFirst,
 }
 
+/// What the numbers of colours mean, each by its number in ITU-T H.273.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colour {
+    /// How much light a number is: 16 and 18 are high dynamic range, whose colours are taken for those of BT.2020, as BT.2100 has it. All others are
+    /// taken as the screen has them.
+    pub transfer: u8,
+    /// How they are mixed. One that is not known is guessed from the height, as players do.
+    pub matrix: u8,
+    /// How light a film in PQ gets, in candela per square metre; 0 where that is not said. Highlights are brought together by it.
+    pub brightest: u16,
+}
+
+impl Colour {
+    /// Nothing is said of them.
+    pub const UNSAID: Self = Self { transfer: 2, matrix: 2, brightest: 0 };
+}
+
 /// A decoded picture and what its numbers mean.
 #[derive(Debug, Clone, Copy)]
 pub struct Picture<'a> {
@@ -93,9 +111,8 @@ pub struct Picture<'a> {
     pub halved: (bool, bool),
     /// Bits of a sample, 8 to 12.
     pub depth: u8,
-    /// How the colours are mixed, by its number in ITU-T H.273. One that is not known is guessed from
-    /// the height, as players do.
-    pub matrix: u8,
+    /// What the numbers mean.
+    pub colour: Colour,
     /// All numbers are used, and not only those in the middle.
     pub full: bool,
     /// Where the samples of colours lie.

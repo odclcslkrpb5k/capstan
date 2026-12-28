@@ -9,7 +9,7 @@ capstan-graph 12
 capstan-helper::about 5
 capstan-helper::bin/capstan-helper 41
 capstan-helper::drawn 6
-capstan-helper::helper 37
+capstan-helper::helper 38
 capstan-helper::sound 27
 capstan-helper::texts 5
 capstan-keeper 0
@@ -18,8 +18,8 @@ capstan-keeper-proof::bin/capstan-keeper-proof 0
 capstan-keeper-proof::keeper 20
 capstan-keeper-proof::listener 6
 capstan-keeper-proof::speller 2
-capstan-paint 4
-capstan-paint::paint 18
+capstan-paint 9
+capstan-paint::paint 20
 capstan-sound 10
 capstan-sound::voice 9
 capstan-talk 6

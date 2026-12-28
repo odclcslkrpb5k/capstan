@@ -295,8 +295,8 @@ fn of_colour(page: &mut Page, own: Colour) {
         1 | 6 | 14 | 15 => Some("BT.709 and the like"),
         8 => Some("linear"),
         13 => Some("sRGB"),
-        16 => Some("PQ, as HDR10 and Dolby Vision have it: HDR"),
-        18 => Some("HLG: HDR"),
+        16 => Some("PQ, as HDR10 and Dolby Vision have it: HDR, shown here in the ordinary range"),
+        18 => Some("HLG: HDR, shown here in the ordinary range"),
         _ => None,
     };
     let matrix = match own.matrix {

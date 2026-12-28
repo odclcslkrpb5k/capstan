@@ -39,6 +39,7 @@ about_keeper=crates/keeper/src/about.rs
 talk_sound=crates/talk/src/sound.rs
 paint_colour=crates/paint/src/colour.rs
 paint_scale=crates/paint/src/scale.rs
+paint_light=crates/paint/src/light.rs
 chip=crates/helper/src/chip.rs
 chip_hevc=crates/helper/src/chip/hevc.rs
 coded_hevc=crates/coded/src/hevc.rs
@@ -289,3 +290,8 @@ plant_old_helper_installed() { sed -i 's/ -ot \(.*capstan-helper \]\]\)/ -ef \1/
 plant_rows_of_two_kinds() { sed -i 's/^    (0..height).all(|number| kind(rows.row(number)) == (is_narrow, width))$/    (0..height).all(|number| kind(rows.row(number)).1 == width || !is_narrow)/' crates/paint/src/lib.rs; }
 plant_drag_begins_the_next() { sed -i 's/^        let begun = if wish.which == Which::Exact { self.begun } else { 0 };$/        let begun = if wish.which == Which::Near { self.begun } else { 0 };/' "$film"; }
 plant_chip_picture_not_cut() { sed -i 's/^            let at = at.saturating_add(self.left).saturating_add(place)/            let at = at.saturating_add(place)/' "$chip"; }
+plant_hlg_without_its_power() { sed -i 's/own.powf(0.2)/own.powf(0.0)/' "$paint_light"; }
+plant_highlights_cut_off() { sed -i 's/^    if e < knee {/    if e < 1.0 {/' "$paint_light"; }
+plant_colours_no_screen_has() { sed -i 's/^        place(light).max(from).min(until)/        place(light).wrapping_abs().min(until)/' "$paint_light"; }
+plant_brightest_not_looked_at() { sed -i 's/^            brightest: self.colour.brightest,/            brightest: own.brightest,/' "$film"; }
+plant_range_only_the_file_says() { sed -i 's/^            transfer: either(own.transfer, self.colour.transfer),/            transfer: either(own.transfer, own.transfer),/' "$film"; }

@@ -702,7 +702,9 @@ runs each by turns. Pictures a second as fast as they come, and in brackets the 
 | 2160p, 8 bits | 54, 52 (17 / 28, 17 / 31) | 57, 58 (16 / 26, 16 / 26) |
 | 2160p, 10 bits | 29, 29 (31 / 53, 31 / 53) | 36, 36 (25 / 40, 25 / 39) |
 
-What is left was not taken apart yet. The driver's program makes a picture, copies it, and only then hears of the next one: those could overlap.
+**What is left,** by timers in a build made for this, 99 pictures of 2160p with 10 bits on that laptop, medians in ms: telling the driver 0.2, decoding 3.7, the copy by the driver's program 11.7, our
+reading of it 4.2. Of the copy 5 are the copying itself; over four threads, each with a file of its own, it was 2.5. The other 6 to 7 pass while the driver shows the picture, which lies in tiles, as
+lines. So four files would save some 2.5 of 20 ms, and reading one picture while the next is made at most 4. Neither was done.
 
 ## Large pages of memory (2026-12-28)
 
@@ -720,3 +722,23 @@ What is left was not taken apart yet. The driver's program makes a picture, copi
 | 1080p, 10 bits, graphics processor | 87 | 90 |
 
 With the graphics processor the p95 of 2160p rose from 22 to 39 ms to 52 to 70. So it stays as it was.
+
+## High dynamic range in the ordinary one (2026-12-28)
+
+**Question:** what does it cost to bring PQ and HLG into what an ordinary screen can do?
+
+**Answer: about 6 ms more for a picture of 1080p on four threads, with the helper for newer processors.** An i7-6700T, load 2.7, 12 pictures each of
+samples that differ from each to the next, 1920x1080 painted at its own size from 16 bits. Milliseconds, median / p95:
+
+| Helper | Threads | Ordinary | PQ | HLG |
+|---|---|---|---|---|
+| for any processor | 1 | 6.9 / 7.0 | 27.6 / 27.9 | 30.6 / 34.4 |
+| for any processor | 4 | 3.2 / 3.3 | 12.3 / 12.5 | 13.6 / 13.7 |
+| for x86-64-v3 | 1 | 3.1 / 3.4 | 16.4 / 16.7 | 17.9 / 22.4 |
+| for x86-64-v3 | 4 | 1.4 / 1.5 | 7.5 / 7.6 | 8.4 / 8.6 |
+
+- The first way was in whole numbers, a pixel at a time: 25.3 ms for PQ on four threads with the last helper. The bits of a floating-point number
+  are its place in a table by themselves, without a branch: 11.0. In steps of 64 pixels, of which processors do several at once: 7.5.
+- What is darker than two fifths of white paper is within two steps of 255 of what zimg makes of it, in PQ. In HLG zimg takes each colour to the power
+  of 1.2 and not the light of the pixel, which BT.2100 calls an approximation; there the numbers are held against the standard's.
+- Not tried: people's opinion of the curve.

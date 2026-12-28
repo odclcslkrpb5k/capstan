@@ -546,6 +546,35 @@ fn pictures_are_upright_and_their_pixels_square() {
     assert_eq!(size, Size::new(128, 48).unwrap());
 }
 
+/// High dynamic range is brought into the ordinary one, whether the codec says that a film has it or only the file, as with VP9. They were made with
+/// ffmpeg, without loss, of five fields: black, a grey card, a colour, white paper as PQ has it, and the brightest. What they are to be was worked
+/// out by BT.2100-3 and the curve of BT.2408-9, apart from this program.
+#[test]
+fn high_dynamic_range_is_shown_in_the_ordinary_one() {
+    let folder = Folder::new("high");
+    for (name, film, colour, paper) in [
+        ("pq-av1", include_str!("../films/pq-av1.mp4.hex"), [139, 90, 0], 230),
+        ("hlg-vp9", include_str!("../films/hlg-vp9.mp4.hex"), [119, 98, 65], 169),
+        // That one, with a record that its lightest pixel has 4,000 candela.
+        ("pq-bright", include_str!("../films/pq-bright.mp4.hex"), [139, 90, 0], 210),
+        #[cfg(feature = "hevc")]
+        ("pq-hevc", include_str!("../films/pq-hevc.mp4.hex"), [139, 90, 0], 230),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        assert!(matches!(player.hear(), Event::Film { .. }), "{name}");
+        player.want(1, 100_000_000, Which::Exact, (64, 48));
+        let (pixels, ..) = player.picture(1, (64, 48));
+        let row = pixels.as_chunks::<4>().0.get(24 * 64..25 * 64).unwrap();
+        let wanted = [[0; 3], [110; 3], colour, [paper; 3], [255; 3]];
+        for (wanted, column) in wanted.into_iter().zip([8, 22, 34, 46, 58]) {
+            let [own @ .., _] = row[column];
+            for (own, wanted) in own.into_iter().zip(wanted) {
+                assert!(own.abs_diff(wanted) <= 2, "{name}, {column}: {row:?}");
+            }
+        }
+    }
+}
+
 /// The index comes first, and says more than there is.
 #[test]
 fn an_mp4_that_is_cut_off_plays_as_far_as_it_goes() {

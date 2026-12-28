@@ -8,7 +8,7 @@ use std::ops::RangeInclusive;
 use std::os::unix::fs::FileExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use capstan_paint::Turn;
+use capstan_paint::{Colour, Turn};
 use capstan_talk::{Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use paranoid_film::{Kind, Sample, Shown, Track};
@@ -87,11 +87,17 @@ pub(crate) enum Found {
     Same { from: Offset, until: Offset },
 }
 
+/// Files say what a screen can do in so many parts of a candela per square metre.
+const SCREEN_UNITS: u32 = 10_000;
+
+/// The number of ITU-T H.273 for what is not said.
+const NOT_SAID: u8 = 2;
+
 /// What the file says of how its pictures are to be seen.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Look {
     pub(crate) turn: Turn,
-    matrix: Option<u8>,
+    colour: Colour,
 }
 
 impl Look {
@@ -101,10 +107,21 @@ impl Look {
         Self { turn: Turn { quarters, ..self.turn }, ..self }
     }
 
-    /// How colours are mixed where the codec says `own`: 2 is that it does not know.
-    pub(crate) fn matrix(self, own: u8) -> u8 {
-        if own == 2 { self.matrix.unwrap_or(own) } else { own }
+    /// What the numbers of colours mean where the codec says `own`: of what it does not know, what the file says.
+    pub(crate) fn colour(self, own: Colour) -> Colour {
+        let either = |own, file| if own == NOT_SAID { file } else { own };
+        Colour {
+            transfer: either(own.transfer, self.colour.transfer),
+            matrix: either(own.matrix, self.colour.matrix),
+            brightest: self.colour.brightest,
+        }
     }
+}
+
+/// The lightest pixel that a film has, in candela per square metre, or else what the screen that it was made on can do; 0 where neither is said.
+fn brightest(own: paranoid_film::Light) -> u16 {
+    let screen = own.screen.map_or(0, |own| own.most / SCREEN_UNITS);
+    u16::try_from(own.most.filter(|own| *own > 0).unwrap_or(screen)).unwrap_or(u16::MAX)
 }
 
 /// By which it is decided what frames to keep: those that the pointer is nearest to. Whether a drag has passed
@@ -219,8 +236,15 @@ impl<'a> Film<'a> {
         }
         let turn = Turn { quarters: own.turn, is_mirrored: own.is_mirrored };
         let size = seen(own.size, own.pixel, turn).ok_or(Reason::TooMuch)?;
-        let matrix = own.colour.and_then(|own| u8::try_from(own.matrix).ok());
-        let look = Look { turn, matrix };
+        let number = |own: u16| u8::try_from(own).unwrap_or(NOT_SAID);
+        let mut colour = own.colour.map_or(Colour::UNSAID, |own| Colour {
+            transfer: number(own.transfer),
+            matrix: number(own.matrix),
+            brightest: 0,
+        });
+        // Only what the file itself says: to look into the first picture too would take a start in the middle of a film longer.
+        colour.brightest = own.light(&[]).map_or(0, brightest);
+        let look = Look { turn, colour };
         let (second, shown) = (own.second, (own.starts, own.ends));
         let order = (own.is_counted && codec.is_out_of_order()).then(RefCell::default);
         let is_shapeless = codec == Codec::Dv && own.pixel == (1, 1);

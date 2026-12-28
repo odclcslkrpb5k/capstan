@@ -119,8 +119,11 @@ capstan (player)                               capstan-helper (one for pictures,
     a row there is no more sound, and the film goes on.
   - So far: AC-3 and E-AC-3 in MP4. MP2 comes with the files that have it.
 - **Painting** (`crates/paint`): colours by the numbers of ITU-T H.273, 8 to 12 bits, at the size of
-  the surface, in whole numbers and on threads. High dynamic range is not mapped yet and looks
-  dull. It is here as no other project of the family needs it so far; should one, it belongs in
+  the surface, in whole numbers and on threads. High dynamic range (PQ and
+  HLG) is brought into the ordinary one: white paper (203 candela, BT.2408) is as bright as the screen can do,
+  what is darker than two fifths of that stays as it is, and what is brighter comes together below the brightest by
+  the curve of BT.2408's annex 5. Where a file says how light its lightest pixel is, or the
+  screen that it was made on, that is the brightest (1,000, 2,000, 4,000 or 10,000 candela), and 1,000 otherwise. It is here as no other project of the family needs it so far; should one, it belongs in
   paranoid-codecs.
 - **While a film plays, up to three pictures after the wanted one are begun with it** (HEVC, 2026-12-28), by threads that would have nothing to do. Not in a drag, nor for a place that is
   gone to: there all is for the picture that is waited for. A picture of HEVC is painted from where it was decoded, and not copied first ([trials](trials.md)).
@@ -245,7 +248,7 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
   - [Measured](trials.md): what is heard and seen come within 25 ms of each other, on a virtual screen
     and device.
 - **Colours** are converted by the file's own description: matrix, range, depth. HDR is mapped to
-  the ordinary range, and labelled so.
+  the ordinary range, and the information window says so where the file says that it is HDR.
 
 Wanted from paranoid-ui. Its session finds that all of it fits the toolkit (2026-12-26):
 

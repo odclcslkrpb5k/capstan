@@ -9,10 +9,17 @@
 
 use std::num::NonZeroUsize;
 
-use capstan_paint::{Error, Fields, PIXEL, Picture, Place, Plane, Row, Rows, Samples, Turn, paint};
+use capstan_paint::{
+    Colour, Error, Fields, PIXEL, Picture, Place, Plane, Row, Rows, Samples, Turn, paint,
+};
 use proptest::prelude::*;
 
 const ONE: NonZeroUsize = NonZeroUsize::MIN;
+
+/// Colours that are mixed so.
+const fn mixed(matrix: u8) -> Colour {
+    Colour { matrix, ..Colour::UNSAID }
+}
 
 /// Rows as a decoder has them, each by itself.
 #[derive(Debug)]
@@ -47,7 +54,7 @@ fn dot(numbers: [u16; 3], depth: u8, matrix: u8, full: bool) -> [u8; 3] {
         colours: Some([plane(1, 1, &blue), plane(1, 1, &red)]),
         halved: (false, false),
         depth,
-        matrix,
+        colour: mixed(matrix),
         full,
         place: Place::Left,
         fields: Fields::One,
@@ -125,7 +132,7 @@ fn what_is_not_said_is_guessed_from_the_height() {
             colours: Some([plane(1, rows, &blue), plane(1, rows, &red)]),
             halved: (false, false),
             depth: 8,
-            matrix: 2,
+            colour: mixed(2),
             full: false,
             place: Place::Left,
             fields: Fields::One,
@@ -144,7 +151,7 @@ fn greys(light: Plane<'_>, size: (usize, usize)) -> Vec<u8> {
         colours: None,
         halved: (true, true),
         depth: 8,
-        matrix: 1,
+        colour: mixed(1),
         full: true,
         place: Place::Left,
         fields: Fields::One,
@@ -194,7 +201,7 @@ fn halved_colours_lie_where_they_should() {
             colours: Some([plane(small.0, small.1, &[128; 4]), plane(small.0, small.1, &red)]),
             halved,
             depth: 8,
-            matrix: 6,
+            colour: mixed(6),
             full: true,
             place,
             fields: Fields::One,
@@ -224,7 +231,7 @@ fn what_does_not_fit_is_refused() {
         colours: Some([plane(1, 1, &[0]), plane(1, 1, &[0])]),
         halved: (true, true),
         depth: 8,
-        matrix: 1,
+        colour: mixed(1),
         full: false,
         place: Place::Left,
         fields: Fields::One,
@@ -283,7 +290,7 @@ proptest! {
             colours: Some([plane(small.0, small.1, &blue), plane(small.0, small.1, &red)]),
             halved,
             depth: 8,
-            matrix: 1,
+            colour: mixed(1),
             full: false,
             place: if corner { Place::Corner } else { Place::Left },
             fields: Fields::One,
@@ -303,7 +310,7 @@ proptest! {
         let picture = Picture {
             light: plane(12, 10, &light),
             colours: Some([plane(6, 5, &light[..30]), plane(6, 5, &light[30..60])]),
-            halved: (true, true), depth: 8, matrix: 1, full: false, place: Place::Left, fields: Fields::One,
+            halved: (true, true), depth: 8, colour: mixed(1), full: false, place: Place::Left, fields: Fields::One,
         };
         let (mut one, mut many) = (vec![1; to.0 * to.1 * PIXEL], vec![2; to.0 * to.1 * PIXEL]);
         paint(&picture, to, &mut one, ONE).unwrap();
@@ -326,7 +333,7 @@ fn bytes_are_painted_as_numbers_are() {
             colours: Some([small(blue), small(red)]),
             halved: (true, true),
             depth: 8,
-            matrix: 1,
+            colour: mixed(1),
             full: false,
             place: Place::Left,
             fields: Fields::One,
@@ -366,7 +373,7 @@ fn rows_that_do_not_fit_are_refused() {
             colours: None,
             halved: (false, false),
             depth: 8,
-            matrix: 1,
+            colour: mixed(1),
             full: false,
             place: Place::Left,
             fields: Fields::One,
@@ -392,7 +399,7 @@ fn of_two_times(light: Plane<'_>, fields: Fields, size: (usize, usize)) -> Vec<u
         colours: None,
         halved: (true, true),
         depth: 8,
-        matrix: 1,
+        colour: mixed(1),
         full: true,
         place: Place::Left,
         fields,
@@ -462,6 +469,83 @@ proptest! {
             let near = [y.checked_sub(1), Some(y), Some(y + 1).filter(|own| *own < height)];
             let near = near.into_iter().flatten().map(|y| narrow[y * width + at % width]);
             prop_assert!((near.clone().min()..=near.max()).contains(&Some(*own)));
+        }
+    }
+}
+
+/// Greys of high dynamic range: black; a grey card and white paper, that BT.2408-9 has at 38% and 58% or 75%; and the brightest. Between them all is
+/// darker than it is, and neither has a colour. In PQ and in HLG they are the same.
+#[test]
+fn high_dynamic_range_is_brought_into_the_ordinary_one() {
+    let shown = |transfer: u8, percent: f64| {
+        // 10 bits, from 64 to 940.
+        let light = [u16::try_from(
+            (0..=940).rev().find(|own| f64::from(*own) <= 64.0 + 8.76 * percent).unwrap(),
+        )
+        .unwrap()];
+        let picture = Picture {
+            light: plane(1, 1, &light),
+            colours: Some([plane(1, 1, &[512]), plane(1, 1, &[512])]),
+            halved: (false, false),
+            depth: 10,
+            colour: Colour { transfer, matrix: 9, brightest: 0 },
+            full: false,
+            place: Place::Left,
+            fields: Fields::One,
+        };
+        let mut out = [9; PIXEL];
+        paint(&picture, (1, 1), &mut out, ONE).unwrap();
+        let mut grey = [9; PIXEL];
+        paint(&Picture { colours: None, ..picture }, (1, 1), &mut grey, ONE).unwrap();
+        let [blue, green, red, _] = out;
+        assert!(blue.abs_diff(red) <= 1 && green.abs_diff(red) <= 1, "{out:?}");
+        assert!(grey[0].abs_diff(green) <= 1, "{out:?} {grey:?}");
+        green
+    };
+    // 26 candela are (26 / 203) ^ (1 / 2.4) of the most, and paper is brought down by the curve to 159.
+    for (transfer, levels) in [(16, [0.0, 38.0, 58.0, 75.2]), (18, [0.0, 38.0, 75.0, 100.0])] {
+        let own = levels.map(|own| shown(transfer, own));
+        for (own, wanted) in own.into_iter().zip([0_u8, 108, 230, 255]) {
+            assert!(own.abs_diff(wanted) <= 3, "{transfer}: {own}, not {wanted}");
+        }
+    }
+    // The same numbers in an ordinary film are what they were.
+    assert!(shown(1, 75.0).abs_diff(191) <= 1);
+}
+
+/// Colours below the light from which on it is brought together, against what zimg makes of them (ffmpeg's `zscale`, to linear light of BT.709 with
+/// 203 candela as 1, and then to the power of 1 / 2.4). Those that a screen has not are 0 there. For HLG it takes each colour to the power of 1.2, which
+/// BT.2100-3 has as an approximation (note 5e); so those with a colour are worked out by its Table 5 instead, by hand.
+#[test]
+fn colours_of_high_dynamic_range_are_those_that_others_find() {
+    for (transfer, numbers, wanted) in [
+        (16, [300, 512, 512], [62, 62, 62]),
+        (16, [350, 560, 480], [0, 90, 139]),
+        (16, [330, 480, 560], [129, 56, 47]),
+        (16, [420, 500, 530], [152, 114, 107]),
+        (16, [280, 540, 540], [79, 42, 77]),
+        (18, [300, 512, 512], [77, 77, 77]),
+        (18, [350, 560, 480], [65, 98, 119]),
+        (18, [350, 440, 600], [148, 76, 49]),
+        (18, [380, 600, 430], [0, 116, 151]),
+        (18, [280, 540, 540], [89, 62, 86]),
+    ] {
+        let [light, blue, red] = numbers.map(|own: u16| [own]);
+        let picture = Picture {
+            light: plane(1, 1, &light),
+            colours: Some([plane(1, 1, &blue), plane(1, 1, &red)]),
+            halved: (false, false),
+            depth: 10,
+            colour: Colour { transfer, matrix: 9, brightest: 0 },
+            full: false,
+            place: Place::Left,
+            fields: Fields::One,
+        };
+        let mut out = [9; PIXEL];
+        paint(&picture, (1, 1), &mut out, ONE).unwrap();
+        let [blue, green, red, _] = out;
+        for (own, wanted) in [red, green, blue].into_iter().zip(wanted) {
+            assert!(own.abs_diff(wanted) <= 2, "{transfer} {numbers:?}: {out:?}, not {wanted}");
         }
     }
 }

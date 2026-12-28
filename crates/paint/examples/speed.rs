@@ -8,7 +8,7 @@ use std::error::Error;
 use std::num::NonZeroUsize;
 use std::time::Instant;
 
-use capstan_paint::{Fields, PIXEL, Picture, Place, Plane, Samples, paint};
+use capstan_paint::{Colour, Fields, PIXEL, Picture, Place, Plane, Samples, paint};
 
 /// Samples that differ from each to the next.
 fn samples(count: usize) -> Vec<u8> {
@@ -20,21 +20,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     let large = [3840 * 2160, 1920 * 1080, 1920 * 1080].map(samples);
     println!("2160p from 8 bits");
     let narrow = large.each_ref().map(|own| Samples::Narrow(own));
-    time(narrow, Fields::One, (3840, 2160), rounds)?;
+    time(narrow, (Fields::One, 1), (3840, 2160), rounds)?;
     let (light, blue, red) = (samples(1920 * 1080), samples(960 * 540), samples(960 * 540));
     println!("from 8 bits");
     let narrow = [&light, &blue, &red].map(|own| Samples::Narrow(own));
-    time(narrow, Fields::One, (1920, 1080), rounds)?;
+    time(narrow, (Fields::One, 1), (1920, 1080), rounds)?;
     println!("from 8 bits, in two fields");
-    time(narrow, Fields::UpperFirst, (1920, 1080), rounds)?;
+    time(narrow, (Fields::UpperFirst, 1), (1920, 1080), rounds)?;
     let wide = [light, blue, red].map(|own| own.into_iter().map(u16::from).collect::<Vec<_>>());
-    println!("from 16 bits");
-    time(wide.each_ref().map(|own| Samples::Wide(own)), Fields::One, (1920, 1080), rounds)
+    let wide = wide.each_ref().map(|own| Samples::Wide(own));
+    for (name, transfer) in [("from 16 bits", 1), ("the same in PQ", 16), ("the same in HLG", 18)] {
+        println!("{name}");
+        time(wide, (Fields::One, transfer), (1920, 1080), rounds)?;
+    }
+    Ok(())
 }
 
 fn time(
     [light, blue, red]: [Samples<'_>; 3],
-    fields: Fields,
+    (fields, transfer): (Fields, u8),
     (across, down): (usize, usize),
     rounds: usize,
 ) -> Result<(), Box<dyn Error>> {
@@ -44,7 +48,7 @@ fn time(
         colours: Some([small(blue), small(red)]),
         halved: (true, true),
         depth: 8,
-        matrix: 1,
+        colour: Colour { transfer, matrix: 1, brightest: 0 },
         full: false,
         place: Place::Left,
         fields,

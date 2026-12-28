@@ -559,7 +559,7 @@ fn put(
     room(canvas, length)?;
     // It is painted as it lies in the film, and turned after.
     let lying = if look.turn.is_sideways() { (size.1, size.0) } else { size };
-    let own = picture.to_paint(|own| look.matrix(own))?;
+    let own = picture.to_paint(|own| look.colour(own))?;
     paint(&own, lying, canvas, threads).map_err(|error| match error {
         capstan_paint::Error::Memory => Reason::TooMuch,
         capstan_paint::Error::Picture | capstan_paint::Error::Room => Reason::Damaged,

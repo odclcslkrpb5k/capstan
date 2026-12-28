@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use capstan_paint::{Fields, Place, Plane, Samples};
+use capstan_paint::{Colour, Fields, Place, Plane, Samples};
 #[cfg(feature = "hevc")]
 use capstan_paint::{Row, Rows};
 use capstan_talk::{LONGEST_SIDE, Reason};
@@ -456,6 +456,14 @@ impl Run {
     }
 }
 
+/// What a codec says of colours, each with a type of its own.
+macro_rules! said {
+    ($own:expr) => {
+        Colour { transfer: $own.transfer, matrix: $own.matrix, brightest: 0 }
+    };
+}
+pub(crate) use said;
+
 /// Which lines of a picture come first, if they are not all of one time.
 pub(crate) const fn fields(is_progressive: bool, top_first: bool) -> Fields {
     match (is_progressive, top_first) {
@@ -488,10 +496,10 @@ pub(crate) enum Picture {
 }
 
 impl Picture {
-    /// As it is painted. `matrix` says how colours are mixed, from what the codec says of it.
+    /// As it is painted. `colour` says what its numbers mean, from what the codec says of it.
     pub(crate) fn to_paint(
         &self,
-        matrix: impl Fn(u8) -> u8,
+        colour: impl Fn(Colour) -> Colour,
     ) -> Result<capstan_paint::Picture<'_>, Reason> {
         match self {
             Self::Av1(own) => {
@@ -506,7 +514,7 @@ impl Picture {
                     colours,
                     halved: format.halved,
                     depth: format.depth,
-                    matrix: matrix(format.matrix),
+                    colour: colour(said!(format)),
                     full: format.full,
                     place: if format.place == 2 { Place::Corner } else { Place::Left },
                     // Its decoder says nothing of fields.
@@ -526,7 +534,7 @@ impl Picture {
                     halved: (true, true),
                     depth: 8,
                     // 2 is that it does not say.
-                    matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
+                    colour: colour(info.colour.map_or(Colour::UNSAID, |own| said!(own))),
                     full: info.colour.is_some_and(|own| own.is_full),
                     place: Place::Left,
                     fields: fields(own.motion.is_progressive, own.motion.top_first),
@@ -549,25 +557,25 @@ impl Picture {
                     },
                     depth: 8,
                     // 2 is that it does not say.
-                    matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
+                    colour: colour(info.colour.map_or(Colour::UNSAID, |own| said!(own))),
                     full: false,
                     place: if info.is_mpeg2 { Place::Left } else { Place::Middle },
                     fields: fields(own.motion.is_progressive, own.motion.top_first),
                 })
             }
-            Self::Vp8(own) => of_vp8(own, matrix),
-            Self::Vp9(own) => of_vp9(own, matrix),
-            Self::Alone(own) => own.to_paint(matrix),
+            Self::Vp8(own) => of_vp8(own, colour),
+            Self::Vp9(own) => of_vp9(own, colour),
+            Self::Alone(own) => own.to_paint(colour),
             #[cfg(feature = "h264")]
-            Self::H264(own) => of_h264(own, matrix),
+            Self::H264(own) => of_h264(own, colour),
             #[cfg(feature = "chip")]
-            Self::Shared(own) => of_h264(own, matrix),
+            Self::Shared(own) => of_h264(own, colour),
             #[cfg(all(feature = "chip", feature = "hevc"))]
-            Self::SharedHevc(own) => of_hevc(own, matrix),
+            Self::SharedHevc(own) => of_hevc(own, colour),
             #[cfg(feature = "hevc")]
-            Self::Hevc(own) => of_still(own, matrix),
+            Self::Hevc(own) => of_still(own, colour),
             #[cfg(feature = "vc1")]
-            Self::Vc1(own) => of_vc1(own, matrix),
+            Self::Vc1(own) => of_vc1(own, colour),
         }
     }
 }
@@ -576,7 +584,7 @@ impl Picture {
 #[cfg(feature = "vc1")]
 fn of_vc1(
     own: &paranoid_vc1::Picture,
-    matrix: impl Fn(u8) -> u8,
+    colour: impl Fn(Colour) -> Colour,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
     let info = own.info;
     let (light, colours) = parts(&own.planes, |own| Plane {
@@ -590,7 +598,7 @@ fn of_vc1(
         halved: (true, true),
         depth: 8,
         // 2 is that it does not say.
-        matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
+        colour: colour(info.colour.map_or(Colour::UNSAID, |own| said!(own))),
         full: info.colour.is_some_and(|own| own.is_full),
         place: Place::Left,
         fields: fields(own.motion.is_progressive, own.motion.top_first),
@@ -600,7 +608,7 @@ fn of_vc1(
 #[cfg(feature = "h264")]
 fn of_h264(
     own: &paranoid_h264::Picture,
-    matrix: impl Fn(u8) -> u8,
+    colour: impl Fn(Colour) -> Colour,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
     let info = own.info;
     let (light, colours) = parts(&own.planes, |own| Plane {
@@ -622,7 +630,7 @@ fn of_h264(
         halved: (matches!(info.chroma, 1 | 2), info.chroma == 1),
         depth,
         // 2 is that it does not say.
-        matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
+        colour: colour(info.colour.map_or(Colour::UNSAID, |own| said!(own))),
         full: info.is_full_range,
         // The other places that there are lie nearer to the left one, and are hardly used.
         place: if info.chroma_place == 2 { Place::Corner } else { Place::Left },
@@ -638,7 +646,7 @@ fn of_h264(
 /// [`Picture::to_paint`] for a picture of VP8.
 fn of_vp8(
     own: &paranoid_vp8::Picture,
-    matrix: impl Fn(u8) -> u8,
+    colour: impl Fn(Colour) -> Colour,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
     let (light, colours) = parts(&own.planes, |own| Plane {
         width: own.width,
@@ -651,8 +659,8 @@ fn of_vp8(
         halved: (true, true),
         depth: 8,
         // It has one way only (RFC 6386, 9.2), the one of BT.601. A file that says otherwise was made so by its writer.
-        matrix: match matrix(2) {
-            2 => BT601,
+        colour: match colour(Colour::UNSAID) {
+            own if own.matrix == Colour::UNSAID.matrix => Colour { matrix: BT601, ..own },
             own => own,
         },
         full: false,
@@ -665,7 +673,7 @@ fn of_vp8(
 /// [`Picture::to_paint`] for a picture of VP9.
 fn of_vp9(
     own: &paranoid_vp9::Picture,
-    matrix: impl Fn(u8) -> u8,
+    colour: impl Fn(Colour) -> Colour,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
     let format = own.format;
     let (light, colours) = parts(&own.planes, |own| Plane {
@@ -681,7 +689,7 @@ fn of_vp9(
         colours,
         halved: format.halved,
         depth: format.depth,
-        matrix: matrix(format.matrix),
+        colour: colour(Colour { matrix: format.matrix, ..Colour::UNSAID }),
         full: format.full,
         // It does not say, and its encoders leave them where most films have them.
         place: Place::Left,
@@ -693,7 +701,7 @@ fn of_vp9(
 #[cfg(all(feature = "chip", feature = "hevc"))]
 fn of_hevc(
     own: &paranoid_hevc::Picture,
-    matrix: impl Fn(u8) -> u8,
+    colour: impl Fn(Colour) -> Colour,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
     let all = parts(&own.planes, |own| Plane {
         width: own.width,
@@ -703,7 +711,7 @@ fn of_hevc(
             paranoid_hevc::Samples::Wide(own) => Samples::Wide(own),
         },
     })?;
-    of_hevc_parts(own.format, all, matrix)
+    of_hevc_parts(own.format, all, colour)
 }
 
 /// A plane of a picture of HEVC that lies where it was decoded.
@@ -736,7 +744,7 @@ impl Rows for StillPlane {
 #[cfg(feature = "hevc")]
 fn of_still(
     own: &[StillPlane; 3],
-    matrix: impl Fn(u8) -> u8,
+    colour: impl Fn(Colour) -> Colour,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
     let [StillPlane { still, .. }, ..] = own;
     let there = own.get(..still.planes()).ok_or(Reason::Damaged)?;
@@ -744,14 +752,14 @@ fn of_still(
         let (width, height) = own.still.size(own.plane);
         Plane { width, height, samples: Samples::Rows(own) }
     })?;
-    of_hevc_parts(still.format, all, matrix)
+    of_hevc_parts(still.format, all, colour)
 }
 
 #[cfg(feature = "hevc")]
 fn of_hevc_parts(
     format: paranoid_hevc::Format,
     (light, colours): Parts<'_>,
-    matrix: impl Fn(u8) -> u8,
+    colour: impl Fn(Colour) -> Colour,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
     // No film is known to have colours of another depth.
     if colours.is_some() && format.depth != format.colour_depth {
@@ -762,7 +770,7 @@ fn of_hevc_parts(
         colours,
         halved: format.halved,
         depth: format.depth,
-        matrix: matrix(format.matrix),
+        colour: colour(said!(format)),
         full: format.full,
         // As for H.264: the others lie nearer to the left one.
         place: if format.place == 2 { Place::Corner } else { Place::Left },

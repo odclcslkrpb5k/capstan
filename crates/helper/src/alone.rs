@@ -4,10 +4,10 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use capstan_paint::{Place, Plane, Samples};
+use capstan_paint::{Colour, Place, Plane, Samples};
 use capstan_talk::{LONGEST_SIDE, Reason};
 
-use crate::codec::{BT601, Needs, WORK, Why, fields, parts};
+use crate::codec::{BT601, Needs, WORK, Why, fields, parts, said};
 use crate::forward::Forward;
 
 /// Which of both.
@@ -172,7 +172,7 @@ impl Made {
     /// As [`crate::codec::Picture::to_paint`].
     pub(crate) fn to_paint(
         &self,
-        matrix: impl Fn(u8) -> u8,
+        colour: impl Fn(Colour) -> Colour,
     ) -> Result<capstan_paint::Picture<'_>, Reason> {
         match self {
             Self::ProRes(own) => {
@@ -187,7 +187,7 @@ impl Made {
                     colours,
                     halved: (!info.is_full, false),
                     depth: u8::try_from(info.depth).map_err(|_too_many| Reason::Unsupported)?,
-                    matrix: matrix(info.colour.matrix),
+                    colour: colour(said!(info.colour)),
                     full: false,
                     place: Place::Left,
                     fields: fields(info.is_progressive, info.top_first),
@@ -207,7 +207,7 @@ impl Made {
                     halved: (true, is_quarter),
                     depth: 8,
                     // It has one way only, whatever its file says.
-                    matrix: BT601,
+                    colour: Colour { matrix: BT601, ..Colour::UNSAID },
                     full: false,
                     place: Place::Left,
                     fields: fields(info.is_progressive, info.top_first),
