@@ -277,3 +277,6 @@ plant_partial_unsaid() { sed -i 's/^        self.is_partial |= is_partial;$/    
 plant_partial_said_again() { sed -i 's/^                    if is_partial.get() \&\& !std::mem::replace(\&mut is_told, true) {$/                    if is_partial.get() \&\& !std::mem::replace(\&mut is_told, false) {/' crates/sound/src/lib.rs; }
 plant_earlier_frames_forgotten() { sed -i 's/^            Some(own) => i64::try_from(own).unwrap_or(0),$/            Some(own) => i64::try_from(own).unwrap_or(0).signum(),/' "$sound"; }
 plant_begins_anywhere() { sed -i 's/^            is_there \&\& self.voice.begins(\&bytes)$/            is_there || self.voice.begins(\&bytes)/' "$sound"; }
+plant_short_sound_coarse() { sed -i 's/^        let together = count.div_ceil(FINE).*$/        let together = count.div_ceil(FINE).max(MOST).next_power_of_two().min(MOST);/' crates/graph/src/levels.rs; }
+plant_wave_in_pieces() { sed -i 's/^        let from = |own: u32| own.checked_sub(1).map_or(0, |own| ends(own).saturating_sub(1));$/        let from = |own: u32| own.checked_sub(1).map_or(0, |own| begins(own.saturating_add(1)));/' crates/helper/src/drawn.rs; }
+plant_loudness_hides_the_wave() { sed -i 's/^        let is_loud = self.end >= LOUD/        let is_loud = self.end <= LOUD/' crates/helper/src/drawn.rs; }

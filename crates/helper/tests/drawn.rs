@@ -243,6 +243,45 @@ fn the_wave_is_as_high_as_the_sound() {
     assert_eq!(now, [SIZE.0 / 4]);
 }
 
+/// In a file so short that its waves are farther apart than the columns, the wave itself is seen: a line that nothing interrupts, where the samples are.
+/// In the last two, some samples have several columns, and in the last each is up to 12 rows from the next.
+#[test]
+fn a_short_sound_is_seen_sample_by_sample() {
+    /// So many places are looked at in each column, as a crest may be within it.
+    const PARTS: u32 = 16;
+    for (long, tone) in [(3000, 10.0), (100, 100.0), (5, 200.0), (10, 5010.0)] {
+        let name = format!("short-{long}.wav");
+        let player = Player::new(&name, &wav(long, [(tone, 0.5), (tone, 0.25)]), long.into());
+        let own = player.whole(1, 0);
+        let each = layout().wave / 2;
+        for (first, high) in [(0, 0.5), (each, 0.25)] {
+            let mut before = None;
+            // The first has the line of the time.
+            for column in 1..SIZE.0 {
+                let is_there = |row: &u32| !own.is_empty(column, *row);
+                let rows: Vec<_> = (first..first + each).filter(is_there).collect();
+                let (top, bottom) = (rows[0], rows[rows.len() - 1]);
+                let row = |part: u32| {
+                    let at = f64::from(part) / f64::from(PARTS * SIZE.0) * f64::from(long) / 1000.0;
+                    let wave = (at * tone * std::f64::consts::TAU).sin() * high;
+                    f64::from(first) + f64::from(each) * (1.0 - wave) / 2.0
+                };
+                // From where this column begins to where it ends, or a sample more, which has up to three columns.
+                let parts = || (column.saturating_sub(3) * PARTS..=(column + 1) * PARTS).map(row);
+                let least = parts().fold(f64::INFINITY, f64::min);
+                let most = parts().fold(0.0, f64::max);
+                // Pixels are whole.
+                let is_near = f64::from(top) > least - 2.0 && f64::from(bottom) < most + 1.0;
+                assert!(is_near, "{long} ms, {column}: {top} to {bottom} for {least} to {most}");
+                if let Some((above, below)) = before {
+                    assert!(top <= below + 1 && above <= bottom + 1, "{long} ms, {column}: a gap");
+                }
+                before = Some((top, bottom));
+            }
+        }
+    }
+}
+
 /// A picture is the same however one came to it: at once, by playing there, back from later, or out of a drag, whose pictures may leave out what
 /// there is no time for.
 #[test]

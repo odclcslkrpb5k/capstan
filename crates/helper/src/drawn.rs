@@ -38,6 +38,10 @@ const COLUMNS: usize = 16;
 /// stays empty, and is made once the pointer rests.
 const HURRY: Duration = Duration::from_millis(8);
 
+/// The loudness of a column is drawn if it has so many samples: 5 ms at 48,000 a second, a wave of 190 Hz. Of fewer it would follow the wave itself, and
+/// hide it.
+const LOUD: u64 = 256;
+
 type Colour = [u8; PIXEL];
 
 /// Blue, green, red, and nothing.
@@ -171,7 +175,8 @@ impl<'a> Drawn<'a> {
         let rate = near.track().rate.get();
         let spectra = (0..threads.get()).map(|_| Spectrum::new(BITS));
         let spectra = spectra.collect::<Result<_, _>>().map_err(no_memory)?;
-        let (held, levels) = ((0, VecDeque::new()), Default::default());
+        let levels = || Levels::new(usize::try_from(end).unwrap_or(usize::MAX));
+        let (held, levels) = ((0, VecDeque::new()), [levels(), levels()]);
         let (wave, pane) = (Wave::default(), Pane::default());
         Ok(Self { near, rate, end, held, whole, levels, wave, spectra, pane })
     }
@@ -422,9 +427,14 @@ impl<'a> Drawn<'a> {
             let own = scaled(own.into(), self.end, layout.width.into());
             usize::try_from(own).unwrap_or(usize::MAX)
         };
+        // Where there are fewer samples than columns, each is in several.
+        let ends = |own: u32| begins(own.saturating_add(1)).max(begins(own).saturating_add(1));
+        // From the last one of the column before, as a wave goes on from there.
+        let from = |own: u32| own.checked_sub(1).map_or(0, |own| ends(own).saturating_sub(1));
+        let is_loud = self.end >= LOUD.saturating_mul(layout.width.into());
         // The left above, and the right.
         for (side, levels) in self.levels.iter().enumerate() {
-            let of = |own: u32| levels.of(begins(own)..begins(own.saturating_add(1)));
+            let of = |own: u32| levels.of(from(own)..ends(own));
             let own: Vec<_> = (0..layout.width)
                 .map(|own| of(own).map(|own| [own.least.into(), own.most.into(), own.mean()]))
                 .collect();
@@ -436,7 +446,7 @@ impl<'a> Drawn<'a> {
                 let (top, bottom) = (high(row), high(row.saturating_add(1)));
                 for (to, level) in to.iter_mut().zip(&own) {
                     let Some([least, most, mean]) = *level else { continue };
-                    if bottom <= mean && top >= -mean {
+                    if is_loud && bottom <= mean && top >= -mean {
                         *to = LOUDNESS;
                     } else if bottom <= most && top >= least {
                         *to = WAVE;

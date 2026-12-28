@@ -449,4 +449,6 @@ analysis shows that a decoder always ends.
 
 5. Three ways to decode, chosen on the command line: automatic, GPU always, CPU always.
 6. Playlists and network streams are stretch goals, and so are files of sound alone, with accurate
-   waveforms and spectra (2026-12-27).
+   waveforms and spectra (2026-12-27). Of up to 2^18 samples (5 s) the wave is drawn sample by sample, as
+   a line that nothing interrupts; of longer ones the least, the most and the loudness of up to 256
+   together, 5 ms, so that an hour takes 32 MB for each channel (2026-12-28).

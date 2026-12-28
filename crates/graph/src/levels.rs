@@ -4,9 +4,13 @@ use std::ops::Range;
 
 use crate::{NoMemory, sound};
 
-/// So many samples are told apart no further: 5 ms at 48,000 a second. A whole song in a window has some thousand for each column of it, and an
-/// hour of sound takes 17 MB for each channel.
-const TOGETHER: usize = 256;
+/// The most samples that are told apart no further: 5 ms at 48,000 a second. A whole song in a window has some thousand for each column of it, and
+/// an hour of sound takes 32 MB for each channel.
+const MOST: usize = 256;
+
+/// Where that makes no more than so many for the whole, fewer samples are taken together, down to each alone: which is so up to 5 seconds. They take
+/// 13 MB for each channel, and where they are more than one sample they are at least 34 for each column of a screen of 3840.
+const FINE: usize = 1 << 18;
 
 /// The loudness of some samples.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,15 +60,29 @@ impl Level {
 }
 
 /// The levels of one channel from its beginning on, as far as it was heard.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Levels {
-    /// Each floor has one for two of the floor below. The lowest has one for [`TOGETHER`] samples.
+    /// So many samples are told apart no further.
+    together: usize,
+    /// Each floor has one for two of the floor below. The lowest has one for so many samples.
     floors: Vec<Vec<Level>>,
     /// Of samples that do not fill one yet.
     open: Option<Level>,
 }
 
 impl Levels {
+    /// For sound of about so many samples: the shorter it is, the finer.
+    #[must_use]
+    pub fn new(count: usize) -> Self {
+        let together = count.div_ceil(FINE).checked_next_power_of_two().unwrap_or(MOST).min(MOST);
+        Self { together, floors: Vec::new(), open: None }
+    }
+
+    /// In which of those that are taken together a sample is.
+    fn at(&self, sample: usize) -> usize {
+        sample.checked_div(self.together).unwrap_or(sample)
+    }
+
     /// Goes on with the next samples.
     ///
     /// # Errors
@@ -72,7 +90,7 @@ impl Levels {
     pub fn push(&mut self, samples: impl IntoIterator<Item = f32>) -> Result<(), NoMemory> {
         for own in samples {
             let level = self.open.take().unwrap_or(Level::NONE).with(sound(own));
-            if usize::try_from(level.count) == Ok(TOGETHER) {
+            if usize::try_from(level.count) == Ok(self.together) {
                 self.add(level)?;
             } else {
                 self.open = Some(level);
@@ -101,7 +119,7 @@ impl Levels {
     /// How many samples it knows.
     #[must_use]
     pub fn len(&self) -> usize {
-        let whole = self.floors.first().map_or(0, Vec::len).saturating_mul(TOGETHER);
+        let whole = self.floors.first().map_or(0, Vec::len).saturating_mul(self.together);
         let open = self.open.map_or(0, |own| usize::try_from(own.count).unwrap_or(0));
         whole.saturating_add(open)
     }
@@ -111,15 +129,15 @@ impl Levels {
         self.len() == 0
     }
 
-    /// Of a stretch, by samples: of all [`TOGETHER`] that it touches. None where nothing of it is known.
+    /// Of a stretch, by samples: of all that are taken together and that it touches. None where nothing of it is known.
     #[must_use]
     pub fn of(&self, stretch: Range<usize>) -> Option<Level> {
         if stretch.is_empty() {
             return None;
         }
         let known = self.floors.first().map_or(0, Vec::len);
-        let end = stretch.end.div_ceil(TOGETHER);
-        let mut at = stretch.start.div_euclid(TOGETHER);
+        let end = self.at(stretch.end.saturating_sub(1)).saturating_add(1);
+        let mut at = self.at(stretch.start);
         let has_open = (at..end).contains(&known);
         let mut all = self.open.filter(|_| has_open);
         while at < end.min(known) {
@@ -155,16 +173,26 @@ mod tests {
     /// Whatever the stretch, it is as if all of its samples had been gone through.
     #[test]
     fn any_stretch_has_the_level_of_its_samples() {
-        let all = noise(TOGETHER * 77 + 100);
-        let mut own = Levels::default();
+        any_stretch_of(MOST, FINE * MOST);
+        any_stretch_of(8, FINE * 8);
+        any_stretch_of(8, FINE * 4 + 1);
+        any_stretch_of(1, FINE);
+    }
+
+    #[expect(clippy::arithmetic_side_effects, reason = "in a test, a panic is the report")]
+    fn any_stretch_of(together: usize, count: usize) {
+        let all = noise(together * 77 + together / 2);
+        let mut own = Levels::new(count);
+        assert_eq!(own.together, together);
         // In pieces of any length, as decoders give them.
         for piece in all.chunks(1_000) {
             own.push(piece.iter().copied()).unwrap();
         }
         assert_eq!(own.len(), all.len());
-        for from in 0..78 {
-            for to in from + 1..=78 {
-                let stretch = from * TOGETHER..(to * TOGETHER).min(all.len());
+        let end = all.len().div_ceil(together);
+        for from in 0..end {
+            for to in from + 1..=end {
+                let stretch = from * together..(to * together).min(all.len());
                 let wanted = Level::of(&all[stretch.clone()]).unwrap();
                 let level = own.of(stretch.clone()).unwrap();
                 assert_eq!((level.least, level.most), (wanted.least, wanted.most), "{stretch:?}");
@@ -176,7 +204,7 @@ mod tests {
 
     #[test]
     fn what_is_not_known_is_not_guessed() {
-        let mut own = Levels::default();
+        let mut own = Levels::new(usize::MAX);
         assert_eq!((own.of(0..10), own.is_empty()), (None, true));
         own.push(noise(1000)).unwrap();
         assert_eq!(own.of(1024..5000), None);
@@ -189,7 +217,7 @@ mod tests {
     #[test]
     fn a_wave_has_its_mean_and_a_file_without_numbers_has_none() {
         let wave = (0..48_000_u16).map(|own| (f32::from(own) * std::f32::consts::TAU / 48.0).sin());
-        let mut own = Levels::default();
+        let mut own = Levels::new(48_000);
         own.push(wave).unwrap();
         let level = own.of(0..48_000).unwrap();
         assert!((level.mean() - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-4, "{level:?}");
