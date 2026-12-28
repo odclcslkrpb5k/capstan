@@ -720,6 +720,56 @@ mod window {
         see("none after the last", false);
     }
 
+    /// The list is off, the file beside the film, and the film's own.
+    #[test]
+    fn subtitles_are_chosen_from_a_list() {
+        let film = bytes(include_str!("../../helper/films/texts.mp4.hex"));
+        let beside = |folder: &Path| {
+            let text = "1\n00:00:02,300 --> 00:00:09,000\nBeside\n";
+            fs::write(folder.join("texts.en.srt"), text).unwrap();
+            None
+        };
+        let screen = Screen::with("800x600", "texts.mp4", &film, &["--at", "0.7"], beside);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 16);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        let [down, up, enter] = [0xff54, 0xff52, 0xff0d];
+        let choose = |keys: &[u32]| {
+            let (_, height) = screen.size(window);
+            // Right of the button for sound: this film has none, and so no slider.
+            screen.point(window, 120, height - 62);
+            screen.point(window, 121, height - 62);
+            screen.click(1);
+            for key in keys {
+                screen.key(*key);
+            }
+            // The controls have letters too, and go.
+            screen.rest(window);
+        };
+        let see = |what: &str, wanted| {
+            wait_for(what, || (has_letters(&screen, window) == wanted).then_some(()));
+        };
+        // The list is there once it is known what is in it, and so is what the key goes to: those of the film, past the file's.
+        screen.rest(window);
+        screen.key(0x76);
+        screen.key(0x76);
+        see("those that the key goes to", true);
+        choose(&[up, up, enter]);
+        see("none any more", false);
+        // Those of the film are read here, and the file's are not.
+        choose(&[down, down, enter]);
+        see("those of the film", true);
+        choose(&[up, enter]);
+        see("none of the file here", false);
+        choose(&[down, enter]);
+        see("those of the film again", true);
+        choose(&[up, up, enter]);
+        see("none", false);
+        // The keyboard is the player's again.
+        screen.key(0xff57);
+        see_picture(&screen, window, 59);
+    }
+
     #[test]
     fn q_quits() {
         let mut screen = Screen::new("quits.ivf", &bytes(GREYS), &[]);

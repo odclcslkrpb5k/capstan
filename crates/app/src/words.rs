@@ -6,8 +6,6 @@ use capstan_keeper::{Broken, Why};
 use capstan_talk::{Language, Reason, Track};
 use capstan_time::Offset;
 
-use crate::subtitles::Which;
-
 /// Characters of a name that are shown.
 const LONGEST: usize = 120;
 
@@ -98,14 +96,20 @@ pub(crate) fn track(own: Track) -> String {
     }
 }
 
-/// Which subtitles these are, of how many.
-pub(crate) fn subtitles(own: &Which) -> String {
-    let which = format!("{}/{}", own.number.saturating_add(1), own.count);
-    match (&own.name, own.language) {
-        (Some(own), _) => format!("{own} {which}"),
-        (None, Some(own)) => format!("{} {which}", language(own)),
-        (None, None) => which,
-    }
+/// What a film's subtitles are called: by their language, and with a number where there are several of one, or it is not known.
+pub(crate) fn subtitles(all: &[Option<Language>]) -> Vec<String> {
+    let all: Vec<_> = all.iter().map(|own| own.map(language)).collect();
+    let name = |(at, own): (usize, &Option<String>)| {
+        // Some languages have two codes, so it is the names that are counted.
+        let count = |until| all.iter().take(until).filter(|other| *other == own).count();
+        let number = count(at.saturating_add(1));
+        match own {
+            Some(own) if count(all.len()) == 1 => own.clone(),
+            Some(own) => format!("{own} {number}"),
+            None => format!("Unnamed {number}"),
+        }
+    };
+    all.iter().enumerate().map(name).collect()
 }
 
 pub(crate) fn why(why: Why) -> &'static str {
@@ -125,6 +129,13 @@ pub(crate) fn why(why: Why) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_two_subtitles_have_the_same_name() {
+        let all = [b"fre", b"eng", b"und", b"fra", b"xyz", b"und"].map(|own| Language::new(*own));
+        let named = ["French 1", "English", "Unnamed 1", "French 2", "xyz", "Unnamed 2"];
+        assert_eq!(subtitles(&all), named);
+    }
 
     #[test]
     fn a_time_has_all_its_digits() {

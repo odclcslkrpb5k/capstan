@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 
 use capstan_talk::{
     Cue, Cued, LENGTH, LONGEST_CUE, Language, Look, MOST_CUES, Place, Reason, write_cues,
+    write_languages,
 };
 use capstan_time::Offset;
 use paranoid_film::{Film, Kind, Reader, Shown, Track};
@@ -46,6 +47,8 @@ pub(crate) struct Texts<'a> {
     way: Way<'a>,
     /// What the player is told of them.
     its: Cued,
+    /// Of all that there are.
+    languages: Vec<Option<Language>>,
 }
 
 enum Way<'a> {
@@ -94,7 +97,7 @@ impl<'a> Texts<'a> {
         let time = |own: u64| Offset::from_nanos(own.saturating_mul(THOUSANDTH));
         let cues = own.cues.iter().map(|own| cue(&own.text, time(own.from), time(own.until)));
         let its = Cued::Texts { number: 0, count: 1, language: None };
-        Ok(Self { way: Way::File(cues.collect()), its })
+        Ok(Self { way: Way::File(cues.collect()), its, languages: vec![None] })
     }
 
     fn of_film(index: Index<'a>, wanted: Option<u8>) -> Result<Self, Reason> {
@@ -108,16 +111,22 @@ impl<'a> Texts<'a> {
         if known.is_empty() {
             return Err(Reason::NoFilm);
         }
+        let languages = known.iter().map(|own| own.1.language.and_then(Language::new)).collect();
         let (track, own, decoder) = known.swap_remove(which);
         let number = u8::try_from(which).unwrap_or(0);
         let its = Cued::Texts { number, count, language: own.language.and_then(Language::new) };
         let guide = tracks.iter().position(|own| own.kind == Kind::Picture).unwrap_or(track);
         let own = Own { index, track, decoder, guide, window: None };
-        Ok(Self { way: Way::Film(Box::new(own)), its })
+        Ok(Self { way: Way::Film(Box::new(own)), its, languages })
     }
 
     pub(crate) fn its(&self) -> Cued {
         self.its
+    }
+
+    /// As they are to lie where the player sees them.
+    pub(crate) fn languages(&self) -> Vec<u8> {
+        write_languages(&self.languages)
     }
 
     /// Answers until the player goes away.

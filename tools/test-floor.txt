@@ -8,7 +8,7 @@ capstan-helper::about 4
 capstan-helper::bin/capstan-helper 26
 capstan-helper::helper 28
 capstan-helper::sound 17
-capstan-helper::texts 4
+capstan-helper::texts 5
 capstan-keeper 0
 capstan-keeper-proof::about 1
 capstan-keeper-proof::bin/capstan-keeper-proof 0
@@ -19,10 +19,10 @@ capstan-paint 4
 capstan-paint::paint 17
 capstan-sound 10
 capstan-sound::voice 8
-capstan-talk 5
+capstan-talk 6
 capstan-talk::messages 9
 capstan-time 0
 capstan-time::offset 8
-capstan::bin/capstan 48
+capstan::bin/capstan 49
 capstan::cli 2
-capstan::window 24
+capstan::window 25

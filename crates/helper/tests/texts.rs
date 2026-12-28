@@ -81,6 +81,16 @@ fn a_film_has_the_texts_that_were_put_into_it() {
     assert_eq!(cues, [Cue { from, until, place, is_italic: false, colour, text }]);
 }
 
+/// Whichever of them is read.
+#[test]
+fn every_track_of_texts_has_its_language() {
+    let film = Film::new("languages.mkv", &bytes(include_str!("../films/texts.mkv.hex")));
+    for wanted in [None, Some(0), Some(1)] {
+        let own = film.read(wanted).languages();
+        assert_eq!(own, Ok([b"eng", b"deu"].map(|own| Language::new(*own)).to_vec()));
+    }
+}
+
 /// MP4 has one text at a time: ffmpeg ends the one as the next begins.
 #[test]
 fn a_film_in_mp4_has_texts_too() {

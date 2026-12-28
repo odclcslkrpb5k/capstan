@@ -367,7 +367,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen (done), choosing tracks of sound (done 2026-12-27: a key, or a button where there are several, goes to the
   next one that can be played. The helper for sound is told its number and begins anew, and the film waits as after a jump), subtitles
-  (those that are text, done 2026-12-27: the key `v` or a button goes through those in files beside the film, those that it has itself, and none, which it begins with.
+  (those that are text, done 2026-12-27: it begins with none; a list in the controls has all of them by name, those in files beside the film first, and the key `v` goes through them.
+  The helper names the languages of all at once, so that nothing has to be opened for the list.
   A helper of its own reads them, some ten seconds ahead, and what breaks over them breaks neither picture nor sound (Eliminate). The player sees that what it says
   is UTF-8, of a limited length, and of a time after the one asked for (Engineer), and shows a text from the first picture in its time to the last. After a jump in a long film a text that
   began more than ten seconds before is missed if another began after it. Pictures of text, as discs have them, are not read yet), installing (from a checkout done 2026-12-27, `tools/install`: the player and its helper are put in place as a pair, and

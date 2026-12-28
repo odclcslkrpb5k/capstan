@@ -158,6 +158,18 @@ pub fn write_cues(cues: &[Cue], until: Offset) -> (Vec<u8>, Offset) {
     (all, until)
 }
 
+/// The languages of all subtitles there are, in the order of their numbers, as they lie where both can see them until the first question.
+#[must_use]
+pub fn write_languages(all: &[Option<Language>]) -> Vec<u8> {
+    all.iter().flat_map(|own| own.map_or([0; 3], |own| own.0)).collect()
+}
+
+/// What [`write_languages`] made. What is no language is as one that is not known.
+#[must_use]
+pub fn read_languages(bytes: &[u8]) -> Vec<Option<Language>> {
+    bytes.as_chunks::<3>().0.iter().map(|own| Language::new(*own)).collect()
+}
+
 /// What [`write_cues`] made.
 ///
 /// # Errors
@@ -232,6 +244,14 @@ mod tests {
         let all =
             [cue(3, ""), cue(3, &"x".repeat(LONGEST_CUE + 1)), Cue { until: own.from, ..own }];
         assert_eq!(write_cues(&all, END), (Vec::new(), END));
+    }
+
+    #[test]
+    fn languages_arrive_as_they_were_sent() {
+        let all = [Language::new(*b"deu"), None, Language::new(*b"eng")];
+        let bytes = write_languages(&all);
+        assert_eq!(read_languages(&bytes), all);
+        assert_eq!(read_languages(b"\x1b[2deu"), [None, all[0]]);
     }
 
     #[test]

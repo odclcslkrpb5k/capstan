@@ -17,9 +17,9 @@ use capstan_sound::{News, Voice, users_server};
 use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Track, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
-    App, Buffer, Buffers, Button, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key, Label, Moment,
-    MouseButton, Options, Panel, Program, Rect, Row, Showing, Shuttle, Shuttling, Size, Stills,
-    Surface, Time, Ui, UiError, Window, WindowId, run,
+    App, Buffer, Buffers, Button, Dropdown, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key,
+    Label, Moment, MouseButton, Options, Panel, Program, Rect, Row, Showing, Shuttle, Shuttling,
+    Size, Stills, Surface, Time, Ui, UiError, Window, WindowId, run,
 };
 
 use crate::about::{self, Facts};
@@ -77,6 +77,17 @@ const BY_FINGERS: i64 = 1_000_000_000 / 180;
 /// With Shift both go so many times slower, to find a place precisely (the owner's number, to be tried).
 const SLOWER: i64 = 10;
 
+/// Of the subtitles.
+#[derive(Debug, Clone)]
+enum Texts {
+    /// The next ones, or none after the last.
+    Next,
+    /// Those with this key among the choices.
+    Choose(u64),
+    /// What their thread says.
+    News(subtitles::News),
+}
+
 #[derive(Clone, Debug)]
 enum Message {
     Helper(Event),
@@ -86,7 +97,7 @@ enum Message {
     /// To hear another track.
     NextTrack,
     /// Of subtitles; or to see the next ones.
-    Subtitles(Option<subtitles::News>),
+    Subtitles(Texts),
     Late,
     Shuttle(Shuttling),
     /// Play, or stop.
@@ -150,7 +161,7 @@ struct Widgets {
     /// Which sound is heard, where there are others, and a way to the next.
     track: Id<Button<Message>>,
     /// Which subtitles are seen, and a way to the next.
-    texts: Id<Button<Message>>,
+    texts: Id<Dropdown<Message>>,
     /// Why nothing is heard.
     note: Id<Label>,
 }
@@ -333,7 +344,7 @@ fn key(own: Key) -> Option<Message> {
         Key::Down => Message::Volume(false),
         Key::Char('m') => Message::Mute,
         Key::Char('a') => Message::NextTrack,
-        Key::Char('v') => Message::Subtitles(None),
+        Key::Char('v') => Message::Subtitles(Texts::Next),
         Key::Left => Message::Leap(false),
         Key::Right => Message::Leap(true),
         Key::Char(',') => Message::Step(false),
@@ -363,6 +374,9 @@ fn key(own: Key) -> Option<Message> {
 /// Fills the window.
 /// The slider for the volume is so wide at the least: with it, the row still fits in the smallest window.
 const NARROW: i32 = 50;
+
+/// And that for subtitles. What is too long for it is cut, and shown whole in the list.
+const CHOICE: i32 = 110;
 
 /// And so wide at the most, which is enough to set it to a hundredth or two.
 const WIDE: i32 = 150;
@@ -401,8 +415,10 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     let track = ui.add(row, Button::new("", Message::NextTrack))?;
     ui.set_tip(track, "Next sound track")?;
     ui.set_visible(track, false)?;
-    let texts = ui.add(row, Button::new("", Message::Subtitles(None)))?;
-    ui.set_tip(texts, "Next subtitles, or none")?;
+    let texts = Dropdown::new(Vec::new())
+        .on_change(|keys| Message::Subtitles(Texts::Choose(keys.first().copied().unwrap_or(0))));
+    let texts = ui.add_view(row, texts, Size::new(CHOICE, 0))?;
+    ui.limit_width(texts, CHOICE)?;
     ui.set_visible(texts, false)?;
     let clock = ui.add_expanding(row, Label::new(words::clock(Offset::default())))?;
     let shuttle = Shuttle::new(0).on_move(Message::Shuttle).on_stills(Message::Stills);
@@ -497,13 +513,7 @@ impl Player {
 
     /// Lets the controls say what is so, if they do not yet.
     fn set_said(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
-        let said = Said::new(
-            self.pace.is_on(),
-            self.volume,
-            self.hearing,
-            self.track,
-            self.subtitles.said(),
-        );
+        let said = Said::new(self.pace.is_on(), self.volume, self.hearing, self.track);
         let Some((window, own)) = self.shown else { return Ok(()) };
         let Some(ui) = program.window(window) else { return Ok(()) };
         if self.said.as_ref() == Some(&said) {
@@ -521,8 +531,6 @@ impl Player {
         ui.set_visible(own.value, said.level.is_some())?;
         ui.set_text(own.track, said.track.as_deref().unwrap_or_default())?;
         ui.set_visible(own.track, said.track.is_some())?;
-        ui.set_text(own.texts, said.texts.as_deref().unwrap_or_default())?;
-        ui.set_visible(own.texts, said.texts.is_some())?;
         ui.set_text(own.note, said.note.as_deref().unwrap_or_default())?;
         ui.set_visible(own.note, said.note.is_some())?;
         self.said = Some(said);
@@ -840,13 +848,28 @@ impl Player {
     fn hear_subtitles(
         &mut self,
         program: &mut Program<Message>,
-        news: Option<subtitles::News>,
+        news: Texts,
     ) -> Result<(), UiError> {
         match news {
-            Some(own) => self.subtitles.hear(own),
-            None => self.subtitles.next(),
+            Texts::News(own) => {
+                self.subtitles.hear(own);
+                self.set_choices(program)?;
+            }
+            Texts::Next => self.subtitles.next(),
+            Texts::Choose(key) => self.subtitles.choose(key),
         }
         self.set_subtitles(program)
+    }
+
+    /// Lets the list say what there is and what is chosen, whoever chose it.
+    fn set_choices(&self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((window, own)) = self.shown else { return Ok(()) };
+        let Some(ui) = program.window(window) else { return Ok(()) };
+        let (all, key) = (self.subtitles.choices(), self.subtitles.chosen_key());
+        ui.set_visible(own.texts, !all.is_empty())?;
+        let chosen: Vec<_> = all.iter().filter(|own| own.key() == key).cloned().collect();
+        ui.update_view(own.texts, |list| list.set_choices(all))?;
+        ui.update_view(own.texts, |list| list.set_chosen(chosen))
     }
 
     /// Those that go with the picture that is seen. The toolkit does nothing if they are there already.
@@ -864,7 +887,7 @@ impl Player {
             let (helper, film) = self.source.clone();
             let proxy = program.proxy();
             let hear = move |own| {
-                proxy.send(Message::Subtitles(Some(own))).unwrap_or_default();
+                proxy.send(Message::Subtitles(Texts::News(own))).unwrap_or_default();
             };
             self.subtitles.start(helper, film, hear);
         }

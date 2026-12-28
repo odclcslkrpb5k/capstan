@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io;
 use std::marker::PhantomData;
 use std::os::fd::AsFd as _;
+use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -85,6 +86,13 @@ impl<D: Duty> Served<D> {
                 Err(Lost::Helper(how)) => self.lose(how)?,
             }
         }
+    }
+
+    /// Reads so much of what the helper put there, beside what it said.
+    pub(crate) fn shared(&self, length: usize) -> io::Result<Vec<u8>> {
+        let mut own = vec![0; length];
+        self.shared.read_exact_at(&mut own, 0)?;
+        Ok(own)
     }
 
     /// Asks something, and has the answer read. Both get the question's number. None where helpers break over it.

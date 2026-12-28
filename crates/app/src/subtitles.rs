@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use capstan_keeper::Speller;
 use capstan_talk::{Cue, Language, Place};
 use capstan_time::Offset;
-use paranoid_ui::{Color, Subtitle};
+use paranoid_ui::{Choice, Color, Subtitle};
 
 use crate::words;
 
@@ -26,29 +26,24 @@ const LATER: u64 = 10_000_000_000;
 /// How long it is said which ones were chosen.
 const HINT: Duration = Duration::from_secs(2);
 
+/// What is said, and can be chosen, where none are shown.
+const OFF: &str = "Subtitles off";
+
 /// What files of subtitles are called.
 const ENDINGS: [&str; 4] = ["srt", "vtt", "ass", "ssa"];
 
 /// More files beside a film than anybody goes through with a key.
 const MOST_FILES: usize = 32;
 
-/// Which ones are shown, of all there are.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Which {
-    pub(crate) number: usize,
-    pub(crate) count: usize,
-    pub(crate) language: Option<Language>,
-    /// What a file beside the film has in its name after that of the film.
-    pub(crate) name: Option<String>,
-}
-
-/// What the thread says.
+/// What the thread says. Subtitles go by their place in the list.
 #[derive(Debug, Clone)]
 pub(crate) enum News {
-    /// So many there are, as is known before any is wanted.
-    Count(usize),
+    /// What there is to choose from, by name, as is known before any is wanted.
+    Found(Vec<String>),
     /// These are shown from now on, or none.
-    Chosen(Option<Which>),
+    Chosen(Option<usize>),
+    /// The ones that were chosen cannot be read, or not any more. None are shown.
+    Unreadable,
     /// All that is to be read around the picture that is seen.
     Cues(Vec<Cue>),
     /// It was said long enough which were chosen.
@@ -58,6 +53,8 @@ pub(crate) enum News {
 enum Ask {
     /// The next ones, or none after the last.
     Next,
+    /// These, or none.
+    Choose(Option<usize>),
     /// This is the time of the picture that is seen.
     At(Offset),
 }
@@ -68,10 +65,12 @@ pub(crate) struct Subtitles {
     /// Once it is gone, so is the thread, and the helper with it.
     ask: Option<Sender<Ask>>,
     at: Offset,
-    count: usize,
-    chosen: Option<Which>,
+    /// What there is to choose from.
+    names: Vec<String>,
+    chosen: Option<usize>,
     cues: Vec<Cue>,
-    is_hinted: bool,
+    /// What is said over the picture for a moment.
+    hint: Option<String>,
 }
 
 impl Subtitles {
@@ -100,6 +99,11 @@ impl Subtitles {
         self.say(Ask::Next);
     }
 
+    /// `key` is as in [`Self::choices`].
+    pub(crate) fn choose(&self, key: u64) {
+        self.say(Ask::Choose(key.checked_sub(1).and_then(|own| usize::try_from(own).ok())));
+    }
+
     /// The picture of this time is seen.
     pub(crate) fn see(&mut self, at: Offset) {
         self.at = at;
@@ -108,21 +112,44 @@ impl Subtitles {
 
     pub(crate) fn hear(&mut self, news: News) {
         match news {
-            News::Count(count) => self.count = count,
+            News::Found(names) => self.names = names,
             News::Chosen(own) => {
-                (self.chosen, self.is_hinted) = (own, true);
+                self.chosen = own;
                 self.cues.clear();
+                self.hint = Some(self.chosen_name().map_or_else(
+                    || {
+                        if self.names.is_empty() { "There are no subtitles" } else { OFF }
+                            .to_owned()
+                    },
+                    |own| format!("Subtitles: {own}"),
+                ));
+            }
+            News::Unreadable => {
+                self.chosen = None;
+                self.cues.clear();
+                self.hint = Some("These subtitles cannot be read".to_owned());
             }
             News::Cues(own) => self.cues = own,
-            News::Quiet => self.is_hinted = false,
+            News::Quiet => self.hint = None,
         }
     }
 
-    /// What the controls say of them. None if there are none.
-    pub(crate) fn said(&self) -> Option<String> {
-        (self.count > 0).then(|| {
-            self.chosen.as_ref().map_or_else(|| "Subtitles off".to_owned(), words::subtitles)
-        })
+    fn chosen_name(&self) -> Option<&String> {
+        self.names.get(self.chosen?)
+    }
+
+    /// What there is to choose from: none, and then all there are. Nothing if there are none.
+    pub(crate) fn choices(&self) -> Vec<Choice> {
+        if self.names.is_empty() {
+            return Vec::new();
+        }
+        Choice::numbered(std::iter::once(OFF).chain(self.names.iter().map(String::as_str)))
+    }
+
+    /// The key of the one that is chosen among these.
+    pub(crate) fn chosen_key(&self) -> u64 {
+        let own = self.chosen.and_then(|own| u64::try_from(own).ok());
+        own.map_or(0, |own| own.saturating_add(1))
     }
 
     /// What goes with the picture that is seen: above, and below.
@@ -130,13 +157,8 @@ impl Subtitles {
         let now = self.cues.iter().filter(|own| own.from <= self.at && self.at < own.until);
         let [mut above, below] = [Place::Top, Place::Bottom]
             .map(|place| now.clone().filter(|own| own.place == place).map(subtitle).collect());
-        if self.is_hinted {
-            let hint = match (&self.chosen, self.count) {
-                (Some(own), _) => format!("Subtitles: {}", words::subtitles(own)),
-                (None, 0) => "There are no subtitles".to_owned(),
-                (None, _) => "Subtitles off".to_owned(),
-            };
-            above = vec![Subtitle::new(&hint)];
+        if let Some(hint) = &self.hint {
+            above = vec![Subtitle::new(hint)];
         }
         [above, below]
     }
@@ -153,8 +175,8 @@ struct Shelf {
     helper: PathBuf,
     film: PathBuf,
     files: Vec<PathBuf>,
-    /// How many the film itself has. They come after those in files.
-    own: usize,
+    /// The languages of those that the film itself has. They come after those in files.
+    own: Vec<Option<Language>>,
     /// Those that are shown, by their number.
     open: Option<(usize, Speller)>,
     /// From when until when all is known.
@@ -163,11 +185,11 @@ struct Shelf {
 
 impl Shelf {
     fn new(helper: PathBuf, film: PathBuf) -> Self {
-        Self { helper, files: beside(&film), film, own: 0, open: None, known: None }
+        Self { helper, files: beside(&film), film, own: Vec::new(), open: None, known: None }
     }
 
     fn count(&self) -> usize {
-        self.files.len().saturating_add(self.own)
+        self.files.len().saturating_add(self.own.len())
     }
 
     /// Until the player has no more questions.
@@ -175,9 +197,9 @@ impl Shelf {
         // Its helper ends with this, and another is started once some are wanted.
         self.own = self
             .speller(&self.film, None)
-            .and_then(|mut own| own.texts().ok())
-            .map_or(0, |own| own.count.into());
-        hear(News::Count(self.count()));
+            .and_then(|mut own| own.languages().ok())
+            .unwrap_or_default();
+        hear(News::Found(self.names()));
         let mut at = Offset::default();
         let mut quiet_at: Option<Instant> = None;
         loop {
@@ -194,19 +216,33 @@ impl Shelf {
                     continue;
                 }
             };
-            let mut is_next = false;
+            let mut said = None;
             // Of the times only the last one counts, and each press of the key goes one further.
             for own in std::iter::once(first).chain(asked.try_iter()) {
                 match own {
                     Ask::Next => {
-                        self.go_on();
-                        is_next = true;
+                        let next = self.open.take().map_or(0, |own| own.0.saturating_add(1));
+                        let found = (next..self.count()).any(|number| self.open(number));
+                        let number = self.open.as_ref().filter(|_| found).map(|own| own.0);
+                        said = Some(News::Chosen(number));
+                    }
+                    Ask::Choose(None) => {
+                        self.open = None;
+                        said = Some(News::Chosen(None));
+                    }
+                    Ask::Choose(Some(number)) => {
+                        let is_there = self.open(number);
+                        said = Some(if is_there {
+                            News::Chosen(Some(number))
+                        } else {
+                            News::Unreadable
+                        });
                     }
                     Ask::At(own) => at = own,
                 }
             }
-            if is_next {
-                hear(News::Chosen(self.which()));
+            if let Some(own) = said {
+                hear(own);
                 quiet_at = Instant::now().checked_add(HINT);
             }
             match self.look(at) {
@@ -215,7 +251,7 @@ impl Shelf {
                 // Helpers broke over them, again and again.
                 Err(()) => {
                     self.open = None;
-                    hear(News::Chosen(None));
+                    hear(News::Unreadable);
                     quiet_at = Instant::now().checked_add(HINT);
                 }
             }
@@ -226,26 +262,23 @@ impl Shelf {
         Speller::new(self.helper.clone(), file.to_owned(), track, PATIENCE).ok()
     }
 
-    /// Opens the next ones that can be read. None after the last.
-    fn go_on(&mut self) {
-        let next = self.open.take().map_or(0, |own| own.0.saturating_add(1));
-        self.known = None;
-        self.open = (next..self.count()).find_map(|number| {
-            let mut own = if let Some(file) = self.files.get(number) {
-                self.speller(file, None)?
-            } else {
-                let track = u8::try_from(number.saturating_sub(self.files.len())).ok()?;
-                self.speller(&self.film, Some(track))?
-            };
-            own.texts().is_ok().then_some((number, own))
-        });
+    /// Opens some instead of any that were open. False if they cannot be read, and then none are.
+    fn open(&mut self, number: usize) -> bool {
+        (self.known, self.open) = (None, None);
+        let own = if let Some(file) = self.files.get(number) {
+            self.speller(file, None)
+        } else {
+            let track = u8::try_from(number.saturating_sub(self.files.len())).ok();
+            track.and_then(|own| self.speller(&self.film, Some(own)))
+        };
+        self.open = own.and_then(|mut own| own.texts().is_ok().then_some((number, own)));
+        self.open.is_some()
     }
 
-    fn which(&mut self) -> Option<Which> {
-        let count = self.count();
-        let (number, own) = self.open.as_mut()?;
-        let name = self.files.get(*number).map(|own| after(own, &self.film));
-        Some(Which { number: *number, count, language: own.texts().ok()?.language, name })
+    /// What they are called, those in files first.
+    fn names(&self) -> Vec<String> {
+        let files = self.files.iter().map(|own| after(own, &self.film));
+        files.chain(words::subtitles(&self.own)).collect()
     }
 
     /// What is to be read from a time on, if that is not known yet or soon not any more.
@@ -332,15 +365,18 @@ mod tests {
     #[test]
     fn it_is_said_which_were_chosen_and_those_before_are_gone() {
         let mut own = Subtitles::default();
-        assert_eq!(own.said(), None);
-        own.hear(News::Count(2));
-        assert_eq!(own.said().as_deref(), Some("Subtitles off"));
+        assert_eq!(own.choices(), []);
+        own.hear(News::Found(vec!["en.srt".into(), "German".into()]));
+        assert_eq!(own.choices(), Choice::numbered(["Subtitles off", "en.srt", "German"]));
+        assert_eq!(own.chosen_key(), 0);
         own.hear(News::Cues(vec![cue(0, 9, Place::Bottom)]));
-        let which = Which { number: 0, count: 2, language: Language::new(*b"deu"), name: None };
-        own.hear(News::Chosen(Some(which)));
-        assert_eq!(own.said().as_deref(), Some("German 1/2"));
-        assert_eq!(own.shown(), [vec![Subtitle::new("Subtitles: German 1/2")], Vec::new()]);
+        own.hear(News::Chosen(Some(1)));
+        assert_eq!(own.chosen_key(), 2);
+        assert_eq!(own.shown(), [vec![Subtitle::new("Subtitles: German")], Vec::new()]);
         own.hear(News::Quiet);
         assert_eq!(own.shown(), [Vec::new(), Vec::new()]);
+        own.hear(News::Unreadable);
+        assert_eq!(own.chosen_key(), 0);
+        assert_eq!(own.shown()[0], [Subtitle::new("These subtitles cannot be read")]);
     }
 }

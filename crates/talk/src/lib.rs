@@ -18,7 +18,8 @@ pub use sound::{
     ABOUT, BLOCK, BLOCK_BYTES, CHANNELS, LONGEST_ABOUT, Language, Listen, Rate, SOUND, Told, Track,
 };
 pub use texts::{
-    Cue, Cued, LONGEST_CUE, LONGEST_CUES, Look, MOST_CUES, Place, TEXT, read_cues, write_cues,
+    Cue, Cued, LONGEST_CUE, LONGEST_CUES, Look, MOST_CUES, Place, TEXT, read_cues, read_languages,
+    write_cues, write_languages,
 };
 
 /// The length of every message, in bytes: the longest, a [`Answer::Shown`], and some room.

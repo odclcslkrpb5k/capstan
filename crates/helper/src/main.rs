@@ -129,8 +129,9 @@ fn spell(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
         Ok(own) => own,
         Err(reason) => return Ok(talk.write_all(&Cued::Nothing(reason).write())?),
     };
-    talk.write_all(&texts.its().write())?;
     let [shared] = shared;
+    shared.write_all_at(&texts.languages(), 0)?;
+    talk.write_all(&texts.its().write())?;
     texts.serve(&mut talk, &shared)
 }
 

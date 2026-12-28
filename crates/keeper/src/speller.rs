@@ -5,7 +5,9 @@ use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use capstan_talk::{Cue, Cued, Language, Look, Malformed, Message, Reason, TEXT, read_cues};
+use capstan_talk::{
+    Cue, Cued, Language, Look, Malformed, Message, Reason, TEXT, read_cues, read_languages,
+};
 use capstan_time::Offset;
 
 use crate::served::{Duty, Served};
@@ -61,6 +63,18 @@ impl Speller {
     /// Why there are none, for good.
     pub fn texts(&mut self) -> Result<Texts, Why> {
         self.0.its()
+    }
+
+    /// The languages of all there are, in the order of their numbers. To be asked before any [`Self::cues`], which take the place where these lie:
+    /// after that they are not known.
+    ///
+    /// # Errors
+    /// Why there are none, for good.
+    pub fn languages(&mut self) -> Result<Vec<Option<Language>>, Why> {
+        let count = usize::from(self.0.its()?.count);
+        let own = self.0.shared(count.saturating_mul(3)).map(|own| read_languages(&own));
+        // Those that cannot be read have no name, and can be chosen as well.
+        Ok(own.unwrap_or_else(|_error| vec![None; count]))
     }
 
     /// What is to be read at some moment from a time on, and until when that is all: always later than that time. None where helpers break

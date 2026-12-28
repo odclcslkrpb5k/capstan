@@ -230,3 +230,6 @@ plant_text_past_its_end() { sed -i 's/ \&\& self.at < own.until);$/ \&\& self.at
 plant_subtitles_of_another_film() { sed -i 's/^            \&\& rest.is_some_and(|own| own.first() == Some(\&b.\..))$/            \&\& rest.is_some_and(|own| !own.is_empty())/' "$subtitles"; }
 plant_subtitles_stay_behind() { sed -i 's/^                self.subtitles.see(at);$/                self.subtitles.see(at.min(Offset::default()));/' "$player"; }
 plant_average_rounded_wrong() { sed -i 's/factor: (1_u64 << Self::POINT).div_ceil(count) }$/factor: (1_u64 << Self::POINT).div_euclid(count) }/' "$paint_scale"; }
+plant_subtitles_one_off() { sed -i 's/^        own.map_or(0, |own| own.saturating_add(1))$/        own.unwrap_or(0)/' "$subtitles"; }
+plant_subtitles_named_alike() { sed -i 's/^            Some(own) if count(all.len()) == 1 => own.clone(),$/            Some(own) if count(all.len()) >= 1 => own.clone(),/' "$words"; }
+plant_languages_of_none() { sed -i 's/^    shared.write_all_at(&texts.languages(), 0)?;$/    texts.languages();/' "$helper_main"; }
