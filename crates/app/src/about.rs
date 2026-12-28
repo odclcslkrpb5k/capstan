@@ -4,7 +4,8 @@ use std::path::Path;
 
 use capstan_keeper::Why;
 use paranoid_ui::{
-    Id, Offer, Size, Table, TableCell, TableColumn, TableData, Ui, UiError, WindowId,
+    Button, Id, Label, Offer, Panel, Size, Table, TableCell, TableColumn, TableData, Ui, UiError,
+    WindowId,
 };
 
 use crate::words;
@@ -82,16 +83,60 @@ impl Facts {
         self.0.push(Row { name, value: Some(line) });
     }
 
-    /// The whole value that a row is a part of.
-    fn value(&self, row: usize) -> String {
-        let is_first = |own: &Row| own.value.is_none() || !own.name.is_empty();
-        let from = (0..=row).rev().find(|own| self.0.get(*own).is_none_or(is_first)).unwrap_or(row);
-        let mut own = self.0.iter().skip(from);
-        let first = own.next().and_then(|own| own.value.clone()).unwrap_or_default();
-        own.take_while(|own| !is_first(own))
-            .filter_map(|own| own.value.as_deref())
-            .fold(first, |all, own| all + own)
+    /// Whether something begins in a row, and does not go on from the one above.
+    fn begins(&self, row: usize) -> bool {
+        self.0.get(row).is_none_or(|own| own.value.is_none() || !own.name.is_empty())
     }
+
+    /// What the rows that it `has` say, for the clipboard: the value alone if that is all that was chosen, or else each with its name. A heading that is chosen
+    /// alone stands for all that is under it.
+    fn text(&self, has: impl Fn(usize) -> bool) -> String {
+        // Of a value in several rows any one stands for it.
+        let mut all: Vec<(&Row, String)> = Vec::new();
+        let mut is_wanted = Vec::new();
+        for (number, row) in self.0.iter().enumerate() {
+            let value = row.value.as_deref().unwrap_or_default();
+            if !self.begins(number)
+                && let (Some((_, before)), Some(is_before)) = (all.last_mut(), is_wanted.last_mut())
+            {
+                before.push_str(value);
+                *is_before |= has(number);
+            } else {
+                all.push((row, value.to_owned()));
+                is_wanted.push(has(number));
+            }
+        }
+        let is_head = |own: &(&Row, String)| own.0.value.is_none();
+        let mut wanted = is_wanted.iter().enumerate().filter(|own| *own.1).map(|own| own.0);
+        if let (Some(only), None) = (wanted.next(), wanted.next()) {
+            let own = all.get(only);
+            if let Some((_, value)) = own.filter(|own| !is_head(own)) {
+                return value.clone();
+            }
+            let under = all.iter().skip(only.saturating_add(1)).take_while(|own| !is_head(own));
+            return lines(own.into_iter().chain(under));
+        }
+        lines(all.iter().zip(is_wanted).filter(|own| own.1).map(|own| own.0))
+    }
+}
+
+/// Each on a line of its own, and an empty one before each heading but the first.
+fn lines<'a>(all: impl Iterator<Item = &'a (&'a Row, String)>) -> String {
+    let mut text = String::new();
+    for (row, value) in all {
+        if row.value.is_some() {
+            text.push_str(&row.name);
+            text.push_str(": ");
+            text.push_str(value);
+        } else {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&row.name);
+        }
+        text.push('\n');
+    }
+    text
 }
 
 impl TableData for Facts {
@@ -119,26 +164,62 @@ pub(crate) enum Page<M> {
     Open(WindowId, Sheet<M>),
 }
 
-/// The rows of the window.
-pub(crate) type Sheet<M> = Id<Table<Facts, M>>;
-
-pub(crate) fn build<M: Clone + 'static>(ui: &mut Ui<M>, facts: Facts) -> Result<Sheet<M>, UiError> {
-    ui.set_margin(0);
-    let columns = vec![TableColumn::new("Name"), TableColumn::new("Value").grows()];
-    let table = Table::new(columns, facts).without_headings();
-    let table = ui.add_view(ui.root(), table, ROOM)?;
-    ui.focus(table)?;
-    Ok(table)
+/// What is in the window.
+#[derive(Debug)]
+pub(crate) struct Sheet<M> {
+    table: Id<Table<Facts, M>>,
+    /// What was copied last.
+    said: Id<Label>,
 }
 
-/// Puts the value of the row that is selected on the clipboard.
-pub(crate) fn copy<M: Clone + 'static>(ui: &mut Ui<M>, sheet: Sheet<M>) -> Result<(), UiError> {
-    let own = ui.view(sheet)?;
-    let value = own.selected().map(|row| own.data().value(row)).filter(|own| !own.is_empty());
-    if let Some(value) = value {
-        ui.copy(Offer::new().text(value));
+// Derived, they would want the same of the messages.
+impl<M> Clone for Sheet<M> {
+    fn clone(&self) -> Self {
+        *self
     }
-    Ok(())
+}
+
+impl<M> Copy for Sheet<M> {}
+
+/// `copy` is the message to have copied what is chosen, or else all.
+pub(crate) fn build<M: Clone + 'static>(
+    ui: &mut Ui<M>,
+    facts: Facts,
+    copy: impl Fn(bool) -> M,
+) -> Result<Sheet<M>, UiError> {
+    ui.set_margin(0);
+    let columns = vec![TableColumn::new("Name"), TableColumn::new("Value").grows()];
+    let table = Table::new(columns, facts).without_headings().several();
+    let table = ui.add_view(ui.root(), table, ROOM)?;
+    let below = ui.add(ui.root(), Panel::raised())?;
+    let row = ui.add(below, paranoid_ui::Row::new())?;
+    ui.add(row, Button::new("Copy", copy(false)))?;
+    ui.add(row, Button::new("Copy all", copy(true)))?;
+    let hint = "Ctrl+C copies what is selected: a row, several, or all that is under a heading";
+    let said = ui.add_expanding(row, Label::new(hint).dim().shortened(200))?;
+    // The keys stay with the rows.
+    ui.keep_from_keyboard(below)?;
+    ui.focus(table)?;
+    Ok(Sheet { table, said })
+}
+
+/// Puts what is chosen on the clipboard, or all, and says so.
+pub(crate) fn copy<M: Clone + 'static>(
+    ui: &mut Ui<M>,
+    sheet: Sheet<M>,
+    is_all: bool,
+) -> Result<(), UiError> {
+    let table = ui.view(sheet.table)?;
+    let facts = table.data();
+    let chosen = table.chosen();
+    let text = facts.text(|row| is_all || chosen.iter().any(|own| own.contains(&row)));
+    if text.is_empty() {
+        return Ok(());
+    }
+    let count = text.lines().count();
+    let said = if count > 1 { format!("Copied {count} lines") } else { format!("Copied: {text}") };
+    ui.copy(Offer::new().text(text));
+    ui.set_text(sheet.said, &said)
 }
 
 #[cfg(test)]
@@ -177,9 +258,21 @@ mod tests {
         let all = rows(&own);
         assert!(all.iter().all(|own| own.1.is_none_or(|own| own.chars().count() <= LINE)));
         assert!(all.len() > 7 && all[3].0.is_empty(), "{all:?}");
+        // Any row of it stands for the whole.
         for row in 2..all.len() - 1 {
-            assert_eq!(own.value(row), long);
+            assert_eq!(own.text(|own| own == row), long);
         }
-        assert_eq!((own.value(all.len() - 1), own.value(0)), ("one".to_owned(), String::new()));
+        assert_eq!(own.text(|own| own == all.len() - 1), "one");
+    }
+
+    #[test]
+    fn a_heading_stands_for_what_is_under_it_and_several_rows_have_their_names() {
+        let own = Facts::new(Path::new("a"), Ok("Size\t9\nSound\nFormat\tOpus\nRate\t48,000 Hz"));
+        assert_eq!(own.text(|own| own == 0), "File\nName: a\nSize: 9\n");
+        assert_eq!(own.text(|own| own == 3), "Sound\nFormat: Opus\nRate: 48,000 Hz\n");
+        assert_eq!(own.text(|own| own == 2 || own == 5), "Size: 9\nRate: 48,000 Hz\n");
+        let all = "File\nName: a\nSize: 9\n\nSound\nFormat: Opus\nRate: 48,000 Hz\n";
+        assert_eq!(own.text(|_| true), all);
+        assert_eq!(own.text(|_| false), "");
     }
 }

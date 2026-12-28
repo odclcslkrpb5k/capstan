@@ -68,11 +68,11 @@ fn has(text: &str, head: &str, wanted: &[(&str, &str)]) {
 fn a_film_says_what_was_told_to_it() {
     let text = told("notes.mp4", &bytes(include_str!("../films/notes.mp4.hex"))).unwrap();
     has(&text, "", &[("Type", "MP4"), ("Brands", "isom, av01, dby1, iso2, mp41")]);
-    let place = "27.59160° N, 86.56400° E, 8850.0 m above the sea";
     let own = [
         ("Title", "A hill in the morning"),
         ("Created", "2026-07-01 06:30:00 UTC"),
-        ("Location", place),
+        ("Location", "27.59160° N, 86.56400° E"),
+        ("Altitude", "8850.0 m above the sea"),
         ("Comment", "two"),
         ("", "lines"),
     ];
@@ -105,6 +105,26 @@ fn a_film_in_matroska_says_as_much_and_what_nobody_knows_has_its_own_name() {
     let own = [("Title", "A hill"), ("Artist", "Somebody"), ("X_OWN", "kept")];
     has(&text, "What it says about itself", &own);
     has(&text, "Picture", &[("Pictures", "60")]);
+}
+
+/// The numbers are those that were told to the encoder, x265.
+#[test]
+fn how_pictures_are_coded_and_how_light_they_are_is_told() {
+    let text = told("light.mp4", &bytes(include_str!("../films/light.mp4.hex"))).unwrap();
+    let own = [
+        ("Profile", "Main 10"),
+        ("Bits of a sample", "10"),
+        ("Samples of colour", "4:2:0, one for each four pixels"),
+        ("Lightest pixel (MaxCLL)", "1,000 cd/m²"),
+        ("Lightest picture (MaxFALL)", "400 cd/m²"),
+        ("Made on a screen of", "0.0050 to 1000.0000 cd/m²"),
+        ("Its red", "x 0.6800, y 0.3200"),
+        ("Its white", "x 0.3127, y 0.3290"),
+    ];
+    has(&text, "Picture", &own);
+    let rows = under(&text, "Picture");
+    let encoder = rows.iter().find(|own| own.0 == "Encoder's settings").unwrap();
+    assert!(encoder.1.contains("x265") && encoder.1.contains(" cll=1000,400"), "{encoder:?}");
 }
 
 #[test]

@@ -13,9 +13,11 @@ mod window {
     use std::time::{Duration, Instant};
 
     use x11rb::connection::Connection as _;
+    use x11rb::protocol::Event;
     use x11rb::protocol::xproto::{
         AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConfigureWindowAux, ConnectionExt as _,
-        ImageFormat, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, MapState,
+        CreateWindowAux, ImageFormat, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+        MOTION_NOTIFY_EVENT, MapState, WindowClass,
     };
     use x11rb::protocol::xtest::ConnectionExt as _;
     use x11rb::rust_connection::RustConnection;
@@ -216,13 +218,43 @@ mod window {
             self.fake(BUTTON_RELEASE_EVENT, button, 0, 0);
         }
 
-        /// With Shift, whose key is held around it.
+        /// With Shift held around it: that on the left, as X's own keyboards have it.
         fn shifted(&self, act: impl FnOnce()) {
-            /// Shift on the left, as X's own keyboards have it.
-            const SHIFT: u8 = 50;
-            self.fake(KEY_PRESS_EVENT, SHIFT, 0, 0);
+            self.held(50, act);
+        }
+
+        /// The same with Ctrl.
+        fn with_ctrl(&self, act: impl FnOnce()) {
+            self.held(37, act);
+        }
+
+        fn held(&self, key: u8, act: impl FnOnce()) {
+            self.fake(KEY_PRESS_EVENT, key, 0, 0);
             act();
-            self.fake(KEY_RELEASE_EVENT, SHIFT, 0, 0);
+            self.fake(KEY_RELEASE_EVENT, key, 0, 0);
+        }
+
+        /// The text that another program would paste now, or none.
+        fn clipboard(&self) -> String {
+            let atom = |name: &[u8]| self.x.intern_atom(false, name).unwrap().reply().unwrap().atom;
+            let [clipboard, text, to] = [&b"CLIPBOARD"[..], b"UTF8_STRING", b"PASTED"].map(atom);
+            let own = self.x.generate_id().unwrap();
+            let aux = CreateWindowAux::new();
+            let class = WindowClass::INPUT_ONLY;
+            self.x.create_window(0, own, self.root, 0, 0, 1, 1, 0, class, 0, &aux).unwrap();
+            self.x.convert_selection(own, clipboard, text, to, x11rb::CURRENT_TIME).unwrap();
+            self.x.flush().unwrap();
+            let told =
+                wait_for("what is on the clipboard", || match self.x.poll_for_event().unwrap() {
+                    Some(Event::SelectionNotify(told)) => Some(told.property),
+                    _ => None,
+                });
+            // The server's word for nobody having it.
+            if told == x11rb::NONE {
+                return String::new();
+            }
+            let value = self.x.get_property(true, own, to, AtomEnum::ANY, 0, 1 << 16).unwrap();
+            String::from_utf8(value.reply().unwrap().value).unwrap()
         }
 
         fn see(&self, window: u32, (x, y): (u16, u16), wanted: [u8; 3]) {
@@ -606,6 +638,13 @@ mod window {
             let (about, title) = screen.window_with("About");
             assert_eq!(title, "About notes.mp4");
             screen.x.set_input_focus(InputFocus::PARENT, about, x11rb::CURRENT_TIME).unwrap();
+            // The heading of the file is selected at first, and then its name.
+            screen.with_ctrl(|| screen.key(0x63));
+            let is_there = || screen.clipboard().starts_with("File\nName: notes.mp4\n");
+            wait_for("all of the file", || is_there().then_some(()));
+            screen.key(0xff54);
+            screen.with_ctrl(|| screen.key(0x63));
+            wait_for("the name alone", || (screen.clipboard() == "notes.mp4").then_some(()));
             screen.key(0x69);
             wait_for("its end", || {
                 let own = screen.x.get_window_attributes(about).unwrap().reply();

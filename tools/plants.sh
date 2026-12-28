@@ -215,3 +215,5 @@ plant_south_is_north() { sed -i 's/^    let north = if latitude < 0.0 /    let n
 plant_vorbis_without_the_one_before() { sed -i 's/^            Self::Vorbis(_) => LEAD_OF_VORBIS,$/            Self::Vorbis(_) => LEAD_OF_VORBIS - 1,/' "$codecs_of_sound"; sed -i 's/^        self.next = own.saturating_sub(lead.packets.saturating_add(1));$/        self.next = own.saturating_sub(lead.packets);/' "$sound"; }
 plant_samples_of_24_bits_too_soft() { sed -i 's/^    let up = 32_u32.checked_sub(depth)/    let up = 31_u32.checked_sub(depth)/' "$codecs_of_sound"; }
 plant_which_byte_is_first_not_read() { sed -i 's/^                let setup = track.setup(\*b"pcmC").or_else(|| track.setup(\*b"enda"));$/                let setup = track.setup(*b"pcmC").filter(|own| own.is_empty());/' "$codecs_of_sound"; }
+plant_copy_is_of_nothing() { sed -i 's/^    if own == Key::Char(.c.) \&\& is_with_ctrl {$/    if own == Key::Char('"'C'"') \&\& is_with_ctrl {/' "$player"; }
+plant_lightest_and_mean_swapped() { sed -i 's/^        if let Some(most) = own.most {$/        if let Some(most) = own.mean {/' "$about_helper"; }

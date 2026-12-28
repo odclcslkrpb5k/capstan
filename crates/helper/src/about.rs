@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::fs::File;
 
 use capstan_talk::{LONGEST_ABOUT, Reason};
-use paranoid_film::{About, Colour, Container, Film, Key, Kind, Note, Sound, Track, Value};
+use paranoid_film::{About, Chroma, Colour, Container, Film, Key, Kind, Note, Sound, Track, Value};
 
 use crate::index::{Index, Most};
 
@@ -38,7 +38,7 @@ pub(crate) fn text(file: &File, length: u64) -> Result<String, Reason> {
     page.head("What it says about itself");
     of_notes(&mut page, known, |about| about == About::Film);
     for (number, track) in known.tracks().iter().enumerate() {
-        of_track(&mut page, known, number, track);
+        of_track(&mut page, &index, number, track);
     }
     page.head("Chapters, attached files and others");
     of_notes(&mut page, known, |about| !matches!(about, About::Film | About::Track(_)));
@@ -127,7 +127,8 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
     }
 }
 
-fn of_track(page: &mut Page, film: &Film, number: usize, track: &Track) {
+fn of_track(page: &mut Page, index: &Index<'_>, number: usize, track: &Track) {
+    let film = index.film();
     page.head(match track.kind {
         Kind::Picture => "Picture",
         Kind::Sound => "Sound",
@@ -140,6 +141,12 @@ fn of_track(page: &mut Page, film: &Film, number: usize, track: &Track) {
     }
     if track.kind == Kind::Picture {
         of_pictures(page, track);
+        // Some of it is only in the first picture. Without that there is less to say.
+        let mut first = Vec::new();
+        if index.load(number, 0, &mut first).is_err() {
+            first.clear();
+        }
+        of_coding(page, track, &first);
     }
     if let Some(own) = track.sound {
         of_sound(page, own, is_exact(track.codec));
@@ -179,6 +186,54 @@ fn of_pictures(page: &mut Page, track: &Track) {
     page.row("Turned to be upright", &format!("{turn}{mirror}"));
     if let Some(own) = track.colour {
         of_colour(page, own);
+    }
+}
+
+/// What the codec's own headers say.
+fn of_coding(page: &mut Page, track: &Track, first: &[u8]) {
+    if let Some(own) = track.coding(first) {
+        let number = format!("number {}", own.number);
+        page.row("Profile", own.profile.unwrap_or(&number));
+        if let Some(level) = own.level {
+            let tier = if own.is_high_tier { ", high tier" } else { "" };
+            page.row("Level", &format!("{level}{tier}"));
+        }
+        page.row("Bits of a sample", &own.depth.to_string());
+        let chroma = match own.chroma {
+            Chroma::None => "none, it is grey",
+            Chroma::Quarter => "4:2:0, one for each four pixels",
+            Chroma::Half => "4:2:2, one for each two pixels side by side",
+            Chroma::Full => "4:4:4, one for each pixel",
+            Chroma::Rows => "4:4:0, one for each two pixels, one above the other",
+        };
+        page.row("Samples of colour", chroma);
+    }
+    if let Some(own) = track.light(first) {
+        let light = |own: u32| format!("{} cd/m²", grouped(own.into()));
+        if let Some(most) = own.most {
+            page.row("Lightest pixel (MaxCLL)", &light(most));
+        }
+        if let Some(mean) = own.mean {
+            page.row("Lightest picture (MaxFALL)", &light(mean));
+        }
+        if let Some(own) = own.screen {
+            let part = |own: u32| format!("{}.{:04}", own / 10_000, own % 10_000);
+            let range = format!("{} to {} cd/m²", part(own.least), part(own.most));
+            page.row("Made on a screen of", &range);
+            for (name, (x, y)) in [
+                ("Its red", own.red),
+                ("Its green", own.green),
+                ("Its blue", own.blue),
+                ("Its white", own.white),
+            ] {
+                // In parts of 50,000.
+                let [x, y] = [x, y].map(|own| part(u32::from(own) / 5));
+                page.row(name, &format!("x {x}, y {y}"));
+            }
+        }
+    }
+    if let Ok(Some(own)) = track.encoder(first) {
+        page.row("Encoder's settings", &own);
     }
 }
 
@@ -347,6 +402,10 @@ fn of_notes(page: &mut Page, film: &Film, is_wanted: impl Fn(About) -> bool) {
         let row = (name(own), value(own));
         if before.as_ref() != Some(&row) {
             page.row(&row.0, &row.1);
+            // In a row of its own, as a map takes the rest as it is.
+            if let Value::Place { altitude: Some(high), .. } = own.value {
+                page.row("Altitude", &altitude(high));
+            }
         }
         before = Some(row);
     }
@@ -413,7 +472,7 @@ fn value(note: &Note) -> String {
         Value::Part { number, of: 0 } => number.to_string(),
         Value::Part { number, of } => format!("{number} of {of}"),
         Value::Time { seconds, .. } => moment(*seconds),
-        Value::Place { latitude, longitude, altitude } => place(*latitude, *longitude, *altitude),
+        Value::Place { latitude, longitude, .. } => place(*latitude, *longitude),
         Value::File { kind, size, .. } if kind.is_empty() => bytes(*size),
         Value::File { kind, size, .. } => format!("{kind}, {}", bytes(*size)),
         Value::Data { size, .. } => format!("{} of a kind that is not known here", bytes(*size)),
@@ -424,15 +483,15 @@ fn value(note: &Note) -> String {
     format!("{}{cut}{damaged}", own.trim_end())
 }
 
-fn place(latitude: f64, longitude: f64, altitude: Option<f64>) -> String {
+fn place(latitude: f64, longitude: f64) -> String {
     let north = if latitude < 0.0 { "S" } else { "N" };
     let east = if longitude < 0.0 { "W" } else { "E" };
-    let own = format!("{:.5}° {north}, {:.5}° {east}", latitude.abs(), longitude.abs());
-    match altitude {
-        Some(high) if high < 0.0 => format!("{own}, {:.1} m below the sea", high.abs()),
-        Some(high) => format!("{own}, {high:.1} m above the sea"),
-        None => own,
-    }
+    format!("{:.5}° {north}, {:.5}° {east}", latitude.abs(), longitude.abs())
+}
+
+fn altitude(own: f64) -> String {
+    let side = if own < 0.0 { "below" } else { "above" };
+    format!("{:.1} m {side} the sea", own.abs())
 }
 
 /// Seconds of a day.
@@ -586,15 +645,10 @@ mod tests {
 
     #[test]
     fn a_place_says_which_way() {
-        assert_eq!(
-            place(-33.8568, 151.2153, Some(4.25)),
-            "33.85680° S, 151.21530° E, 4.2 m above the sea"
-        );
-        assert_eq!(
-            place(36.5, -116.93, Some(-86.0)),
-            "36.50000° N, 116.93000° W, 86.0 m below the sea"
-        );
-        assert_eq!(place(0.0, 0.0, None), "0.00000° N, 0.00000° E");
+        assert_eq!(place(-33.8568, 151.2153), "33.85680° S, 151.21530° E");
+        assert_eq!(place(36.5, -116.93), "36.50000° N, 116.93000° W");
+        assert_eq!(place(0.0, 0.0), "0.00000° N, 0.00000° E");
+        assert_eq!([4.25, -86.0].map(altitude), ["4.2 m above the sea", "86.0 m below the sea"]);
     }
 
     #[test]

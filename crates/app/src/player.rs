@@ -116,7 +116,8 @@ enum Message {
     /// It is there. With the key that asked for it.
     Known(Result<String, capstan_keeper::Why>, Option<Moment>),
     /// To have the value on the clipboard that is selected there.
-    Copy,
+    /// Or all of it.
+    Copy(bool),
     /// Its window is gone.
     AboutGone,
     Quit,
@@ -601,7 +602,7 @@ impl Player {
         let window = window.on_closed(Message::AboutGone);
         let own = program.open(window, |ui| {
             ui.on_key(|own, held| about_key(own, held.ctrl));
-            about::build(ui, facts)
+            about::build(ui, facts, Message::Copy)
         })?;
         if let Some((window, sheet)) = own {
             self.about = about::Page::Open(window, sheet);
@@ -907,7 +908,7 @@ fn buffer_of(buffer: Buffer) -> Option<capstan_talk::Buffer> {
 /// The keys of the window with what is known of the film.
 fn about_key(own: Key, is_with_ctrl: bool) -> Option<Message> {
     if own == Key::Char('c') && is_with_ctrl {
-        Some(Message::Copy)
+        Some(Message::Copy(false))
     } else {
         matches!(own, Key::Escape | Key::Char('i' | 'q')).then_some(Message::About)
     }
@@ -947,9 +948,9 @@ impl Player {
                 Ok(())
             }
             Message::Known(told, moment) => self.show_about(program, &told, moment),
-            Message::Copy => {
+            Message::Copy(is_all) => {
                 let about::Page::Open(window, sheet) = self.about else { return Ok(()) };
-                program.window(window).map_or(Ok(()), |ui| about::copy(ui, sheet))
+                program.window(window).map_or(Ok(()), |ui| about::copy(ui, sheet, is_all))
             }
             Message::AboutGone => {
                 self.about = about::Page::Closed;

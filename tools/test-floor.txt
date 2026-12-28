@@ -4,7 +4,7 @@ capstan-coded 7
 capstan-confine 2
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 38
-capstan-helper::about 3
+capstan-helper::about 4
 capstan-helper::bin/capstan-helper 23
 capstan-helper::helper 28
 capstan-helper::sound 17
@@ -21,6 +21,6 @@ capstan-talk 0
 capstan-talk::messages 9
 capstan-time 0
 capstan-time::offset 8
-capstan::bin/capstan 44
+capstan::bin/capstan 45
 capstan::cli 2
 capstan::window 23
