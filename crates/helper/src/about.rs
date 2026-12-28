@@ -107,6 +107,7 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::TransportStream => "MPEG transport stream, as it is broadcast",
         Container::Bare => "pictures alone, in no container",
         Container::Ogg => "Ogg",
+        Container::Avi => "AVI",
         Container::Wav => "WAV",
         Container::Aiff => "AIFF",
         Container::Caf => "Core Audio (CAF)",

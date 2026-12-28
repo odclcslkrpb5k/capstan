@@ -166,6 +166,31 @@ const MP3: &str = include_str!("../films/mp3.mp4.hex");
 const OPUS: [&str; 2] =
     [include_str!("../films/opus.mp4.hex"), include_str!("../films/opus-six.mp4.hex")];
 
+/// Sound of old films. Differences grow by steps, so that a tone needs some samples to be as loud as it was. That of telephones is heard at 8000 samples a second there, and is not exact.
+#[test]
+fn sound_of_old_films_is_where_they_have_it() {
+    has_the_tone("ima.mov", OLD[0], [0.25, 0.125], 48_004);
+    has_the_tone("ima.avi", OLD[1], [0.25, 0.125], 48_004);
+    has_the_tone("ms.wav", OLD[2], [0.25, 0.125], 48_000);
+    // One channel, and 8000 samples a second: a tone after one second there too.
+    let film = Film::new("gsm.avi", &bytes(include_str!("../films/gsm.avi.hex")));
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| own.rate.get()), Ok(8000));
+    let left = side(&all(&mut listener), 0);
+    assert!(loudest(&left[..7800]) < 0.01);
+    let ups = left[8400..11_600].windows(2).filter(|own| own[0] < 0.0 && own[1] >= 0.0).count();
+    assert!((397..=403).contains(&ups), "{ups}");
+    for (name, film) in [("ima.mov", OLD[0]), ("ima.avi", OLD[1]), ("ms.wav", OLD[2])] {
+        is_the_same_from_anywhere(&format!("{name}-from"), film, 1e-3);
+    }
+}
+
+const OLD: [&str; 3] = [
+    include_str!("../films/adpcm-ima.mov.hex"),
+    include_str!("../films/adpcm-ima.avi.hex"),
+    include_str!("../films/adpcm-ms.wav.hex"),
+];
+
 #[test]
 fn mp2_mp3_and_opus_are_the_same_from_wherever_they_begin() {
     is_the_same_from_anywhere("mp2-from", MP2, 0.0);
@@ -267,6 +292,8 @@ const VORBIS: [&str; 2] =
 fn dts_is_where_the_film_has_it() {
     has_the_tone("dts", DTS[0], [0.25, 0.125], 48_513);
     has_the_tone("dts-six", DTS[1], [0.25 * SHARE; 2], 48_513);
+    // The stream does not say that it is of a disc, and nothing else says that it is DTS but its number.
+    has_the_tone("dts.ts", include_str!("../films/dts.ts.hex"), [0.25, 0.125], 48_513);
 }
 
 #[cfg(feature = "dts")]

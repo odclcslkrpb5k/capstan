@@ -182,6 +182,14 @@ mod window {
             self.x.sync().unwrap();
         }
 
+        /// How many windows are on the screen.
+        fn windows(&self) -> usize {
+            let all = self.x.query_tree(self.root).unwrap().reply().unwrap().children;
+            // One may be gone by now.
+            let state = |own: &u32| self.x.get_window_attributes(*own).unwrap().reply().ok();
+            all.iter().filter_map(state).filter(|own| own.map_state == MapState::VIEWABLE).count()
+        }
+
         /// Moves the pointer to a place in a window.
         fn point(&self, window: u32, x: u16, y: u16) {
             let place = [x, y].map(|own| i16::try_from(own).unwrap());
@@ -740,10 +748,14 @@ mod window {
             // Right of the button for sound: this film has none, and so no slider.
             screen.point(window, 120, height - 62);
             screen.point(window, 121, height - 62);
+            // The list is a window of its own. What is typed or clicked before it is there, or while it is still there, goes elsewhere.
+            let before = screen.windows();
             screen.click(1);
+            wait_for("the list", || (screen.windows() > before).then_some(()));
             for key in keys {
                 screen.key(*key);
             }
+            wait_for("the list to go", || (screen.windows() == before).then_some(()));
             // The controls have letters too, and go.
             screen.rest(window);
         };

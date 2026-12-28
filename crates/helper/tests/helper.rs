@@ -171,6 +171,7 @@ fn films_in_matroska_have_their_pictures_too() {
         ("greys.mkv", include_str!("../films/greys.mkv.hex"), 5),
         ("greys.webm", include_str!("../films/greys.webm.hex"), 0),
         ("mpeg2.mkv", include_str!("../films/mpeg2.mkv.hex"), 5),
+        ("mpeg4.mkv", include_str!("../films/mpeg4.mkv.hex"), 0),
         // Both have pictures that are only there for others to be made of, and are never shown.
         ("vp8.webm", include_str!("../films/vp8.webm.hex"), 0),
         ("vp9.webm", include_str!("../films/vp9.webm.hex"), 0),
@@ -678,6 +679,40 @@ fn are_as_exact(codec: &str, films: [&str; 2], names: [&[u8; 4]; 2]) {
     }
 }
 
+/// Films of `DivX` and Xvid. AVI tells no times, and some of its pictures are stored before others that are seen earlier; or two of them as
+/// one, and nothing later. All come at their time, in any order.
+#[test]
+fn films_of_divx_and_xvid_are_as_exact() {
+    let folder = Folder::new("mpeg4");
+    for (name, film, late) in [
+        ("mpeg4.mp4", include_str!("../films/mpeg4.mp4.hex"), 0),
+        ("mpeg4.avi", include_str!("../films/mpeg4.avi.hex"), 0),
+        // Its second sample is empty, so that the first picture is seen twice, and each other one place later. ffmpeg has it so too.
+        ("xvid.avi", include_str!("../films/xvid.avi.hex"), 1),
+        // Two in a sample, and then one that is as good as empty.
+        ("packed.avi", include_str!("../films/packed.avi.hex"), 0),
+        ("unpacked.avi", include_str!("../films/unpacked.avi.hex"), 0),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let size = Size::new(64, 48).unwrap();
+        assert_eq!(player.hear(), Event::Film { size, length: Offset::from_nanos(begins(60)) });
+        let some = [21, 17, 19, 20, 18, 41, 39, 37, 59, 0, 58, 38];
+        let wanted = some.into_iter().chain(0..60).chain((0..60).rev());
+        for (number, picture) in (1..).zip(wanted) {
+            player.want(number, begins(picture), Which::Exact, (64, 48));
+            let (pixels, from, until) = player.picture(number, (64, 48));
+            assert_eq!(number_of(&pixels), picture.saturating_sub(late), "{name}");
+            // The one that is seen twice is one that lasts longer.
+            let wanted = if picture <= late {
+                (0, begins(late + 1))
+            } else {
+                (begins(picture), begins(picture + 1))
+            };
+            assert_eq!((from, until), wanted, "{name}");
+        }
+    }
+}
+
 /// While the shuttle is dragged, what comes is the picture of the time that is said, over key pictures too.
 #[test]
 #[cfg(feature = "h264")]
@@ -728,8 +763,9 @@ fn colours_and_depths_of_hevc_are_kept() {
 
 /// The film of 10 bits is one of VP9, as VP8 has none.
 #[test]
-fn colours_and_depths_of_vp8_and_vp9_are_kept() {
+fn colours_and_depths_of_mpeg4_vp8_and_vp9_are_kept() {
     let ten = include_str!("../films/vp9-ten.webm.hex");
+    keeps_colours_and_depths("mpeg4-colours", include_str!("../films/mpeg4-quarters.avi.hex"), ten);
     keeps_colours_and_depths("vp8-colours", include_str!("../films/vp8-quarters.webm.hex"), ten);
     keeps_colours_and_depths("vp9-colours", include_str!("../films/vp9-quarters.webm.hex"), ten);
 }

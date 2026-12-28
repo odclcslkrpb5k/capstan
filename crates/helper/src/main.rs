@@ -15,6 +15,7 @@ mod film;
 #[cfg(feature = "chip")]
 mod forward;
 mod index;
+mod order;
 mod slow;
 mod sound;
 mod texts;

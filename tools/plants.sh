@@ -200,7 +200,7 @@ plant_window_never_left() { sed -i 's/^            let is_elsewhere = shown == S
 plant_window_begins_with_its_sound() { sed -i 's/^const BEFORE: i64 = 1;$/const BEFORE: i64 = 0;/' "$sound"; }
 plant_hevc_settings_not_read() { sed -i 's/^                match track.setup(\*b"hvcC") {$/                match track.setup(*b"hvcC").map(|own| own.get(..23).unwrap_or(own)) {/' "$codec"; }
 plant_fields_not_told_apart() { sed -i 's/^        let is_later = |number: usize| number % 2 == later;$/        let is_later = |number: usize| number % 2 == later.max(7);/' "$paint_scale"; }
-plant_fields_the_wrong_way_round() { sed -i 's/^                    fields: match (own.motion.is_progressive, own.motion.top_first) {$/                    fields: match (own.motion.is_progressive, !own.motion.top_first) {/' "$codec"; }
+plant_fields_the_wrong_way_round() { sed -i 's/^    match (is_progressive, top_first) {$/    match (is_progressive, !top_first) {/' "$codec"; }
 plant_thin_lines_lost() { sed -i 's/^            let slack = .*;$/            let slack = c.wrapping_sub(d).min(0);/' "$paint_scale"; }
 plant_track_not_told() { sed -i 's/^        told.extend(wanted.as_deref());$/        told.extend(wanted.as_deref().filter(|own| own.is_empty()));/' "$served"; }
 plant_track_for_all_ignored() { sed -i 's/position(|own| own\.1)/position(|own| own.0 == 0)/' "$sound"; }
@@ -243,3 +243,5 @@ plant_truehd_begins_too_late() { sed -i 's/^            Self::TrueHd(_) => paran
 plant_one_hitch_is_slow() { sed -i 's/^const IN_A_ROW: u32 = 2;$/const IN_A_ROW: u32 = 1;/' crates/helper/src/slow.rs; }
 plant_driver_never_waits() { sed -i 's/^        self.when == When::Slow \&\& !self.is_started()$/        self.when == When::AtOnce \&\& !self.is_started()/' crates/keeper/src/chip.rs; }
 plant_slow_unsaid() { sed -i 's/^                if held.is_some()$/                if held.is_none()/' "$helper_main"; }
+plant_counted_as_stored() { sed -i 's/^        let order = (own.is_counted \&\& codec == Codec::Mpeg4)/        let order = (own.is_edited \&\& codec == Codec::Mpeg4)/' "$film"; }
+plant_counted_led_pictures() { sed -i 's/^            while self.order.is_some() \&\& first > 0/            while self.order.is_none() \&\& first > 0/' "$film"; }

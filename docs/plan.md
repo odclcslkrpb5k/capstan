@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 49, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 50, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -366,7 +366,9 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   (done 2026-12-27); Matroska and WebM with what is there already (done 2026-12-27: begun as long films in packets are, by the film's cues or by trying places;
   25 minutes and 3.8 GB, under the same conditions as the recording above and with a load of 6 to 9, are open after 5 ms with cues and 4 without (medians of 5),
   and an exact picture anywhere is there after 38 and 24 ms (n 40, p95 58 and 53), sound elsewhere after 2 and 4 ms (p95 3 and 6). What an encoder put after the end of the sound is still heard, some hundredths of a second); VP9 and
-  VP8; MPEG-4 part 2 and AVI. MP3 and Opus (in MP4 done 2026-12-27) come after AAC; Vorbis, FLAC, ALAC and plain samples of every kind done 2026-12-27, and so are DTS with DTS-HD, and TrueHD with MLP (not yet: DTS Express, and DTS in a transport stream that is not of a disc). So M3 is built with
+  VP8; MPEG-4 part 2 and AVI. MP3 and Opus (in MP4 done 2026-12-27) come after AAC; Vorbis, FLAC, ALAC and plain samples of every kind done 2026-12-27, and so are DTS with DTS-HD, and TrueHD with MLP (not yet: DTS Express). MPEG-4 part 2 and AVI, with ADPCM and GSM sound, done 2026-12-28: AVI tells no times, and which picture is seen when is asked of the codec
+  (`crates/helper/src/order.rs`). H.264 with B pictures in AVI is still shown in the order in which it is stored: asked of paranoid-codecs. MPEG-4 part 2 is no build option: the last patent known of
+  ended in July 2026 (Via LA's list; nobody promises that there are no others). So M3 is built with
   uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen (done), choosing tracks of sound (done 2026-12-27: a key, or a button where there are several, goes to the
   next one that can be played. The helper for sound is told its number and begins anew, and the film waits as after a jump), subtitles

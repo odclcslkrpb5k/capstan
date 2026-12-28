@@ -1,6 +1,6 @@
 //! A film: which picture is shown when, and decoding it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::num::NonZeroUsize;
@@ -17,6 +17,7 @@ use paranoid_film::{Kind, Sample, Shown, Track};
 use crate::chip::{Lent, Shared};
 use crate::codec::{Codec, Picture, Run};
 use crate::index::{Index, Most};
+use crate::order::Order;
 use crate::wishes::{Aim, Still};
 
 /// How many pixels of decoded frames are held. Each takes some 3 bytes.
@@ -173,6 +174,8 @@ pub(crate) struct Film<'a> {
     threads: NonZeroUsize,
     /// The one used last is at the back.
     stretches: VecDeque<Stretch>,
+    /// Where the film tells no times: in which order its pictures are seen.
+    order: Option<RefCell<Order>>,
     pub(crate) room: Room,
     /// The time that was wanted last, by which it is decided what to keep.
     at: Offset,
@@ -211,6 +214,7 @@ impl<'a> Film<'a> {
         let matrix = own.colour.and_then(|own| u8::try_from(own.matrix).ok());
         let look = Look { turn, matrix };
         let (second, shown) = (own.second, (own.starts, own.ends));
+        let order = (own.is_counted && codec == Codec::Mpeg4).then(RefCell::default);
         let mut own = Self {
             index,
             track,
@@ -222,6 +226,7 @@ impl<'a> Film<'a> {
             end: Offset::default(),
             threads,
             stretches: VecDeque::new(),
+            order,
             room: ROOM,
             at: Offset::default(),
             #[cfg(feature = "chip")]
@@ -317,13 +322,13 @@ impl<'a> Film<'a> {
         if is_moved && self.index.is_long() {
             self.stretches.clear();
         }
-        found.map(|own| own.0)
+        found.map(|own| self.seen_at(own.0))
     }
 
     /// The same by what is known already. None if that does not tell.
     fn known_at(&self, time: i64) -> Option<usize> {
         match self.index.film().at(self.track, self.within(time)) {
-            Shown::Sample(number) => Some(number),
+            Shown::Sample(number) => Some(self.seen_at(number)),
             // Before the first one, unless the film only begins elsewhere for now.
             Shown::Nothing if !self.index.is_long() => Some(0),
             Shown::Nothing | Shown::NotYet => None,
@@ -331,7 +336,37 @@ impl<'a> Film<'a> {
     }
 
     fn sample(&self, number: usize) -> Option<Sample> {
-        self.index.film().sample(self.track, number)
+        let film = self.index.film();
+        let mut own = film.sample(self.track, number)?;
+        let Some(order) = &self.order else { return Some(own) };
+        let (first, make, next) = self.to_order(number);
+        // Nothing that is called here asks for it again.
+        let place = order.try_borrow_mut().ok()?.place((first, number), make, next);
+        let times = film.sample(self.track, place)?;
+        (own.shown, own.until) = (times.shown, times.until);
+        Some(own)
+    }
+
+    /// The sample that is seen as the one with a number would be, if all were stored as they are seen.
+    fn seen_at(&self, place: usize) -> usize {
+        let Some(order) = &self.order else { return place };
+        let (first, make, next) = self.to_order(place);
+        order.try_borrow_mut().map_or(place, |mut own| own.number((first, place), make, next))
+    }
+
+    /// What [`Order`] needs: where the group of a sample begins, a decoder for it, and its samples.
+    fn to_order(
+        &self,
+        number: usize,
+    ) -> (usize, impl FnOnce() -> Option<Run>, impl Fn(usize) -> Option<Vec<u8>>) {
+        let film = self.index.film();
+        let make =
+            || self.codec.run(film.tracks().get(self.track)?, ROOM.all, NonZeroUsize::MIN).ok();
+        let next = |number| {
+            let mut bytes = Vec::new();
+            self.load(number, &mut bytes).ok().map(|()| bytes)
+        };
+        (film.begin(self.track, number).unwrap_or(0), make, next)
     }
 
     /// A time of the track, rounded up: so that it is not before the picture it belongs to.
@@ -766,7 +801,12 @@ impl<'a> Film<'a> {
     /// The last sample up to one where decoding can begin. One below `least` is not looked for: then
     /// it is the one before `least`, or the first of all.
     fn begin(&self, wanted: usize, least: usize) -> Result<usize, Reason> {
-        if let Some(first) = self.index.film().begin(self.track, wanted) {
+        if let Some(mut first) = self.index.film().begin(self.track, wanted) {
+            // Only here is it known that it is seen before that one, if the film tells no times.
+            while self.order.is_some() && first > 0 && !self.can_begin(first, wanted) {
+                let before = self.index.film().begin(self.track, first.saturating_sub(1));
+                first = before.unwrap_or(0).min(first.saturating_sub(1));
+            }
             return Ok(if first < least { least.saturating_sub(1) } else { first });
         }
         // The file does not say, but the codec does.

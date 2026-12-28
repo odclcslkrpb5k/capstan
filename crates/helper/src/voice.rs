@@ -36,6 +36,9 @@ pub(crate) enum Voice {
     Vorbis(Box<paranoid_vorbis::Decoder>),
     Flac(Box<paranoid_flac::Decoder>),
     Alac(Box<paranoid_alac::Decoder>),
+    /// Differences of samples, of so many channels at a rate; and the voice of the first telephones without wires.
+    Adpcm(Box<paranoid_adpcm::Decoder>, u32),
+    Gsm(Box<paranoid_gsm::Decoder>, u32),
     /// Plain samples, with what the film says of how many there are in a second. Those of discs say it themselves.
     Plain(Box<paranoid_pcm::Decoder>, u32),
     #[cfg(feature = "aac")]
@@ -83,6 +86,16 @@ impl Voice {
             }
             #[cfg(feature = "aac")]
             b"adts" | b"latm" => Some(Self::AacStream(Box::new(paranoid_aac::Stream::new()))),
+            b"ms\0\x02" | b"ms\0\x11" | b"ima4" => {
+                let said = track.sound?;
+                let setup = track.setup(*b"priv").unwrap_or_default();
+                let own = paranoid_adpcm::Decoder::new(track.codec, said.channels, setup).ok()?;
+                Some(Self::Adpcm(Box::new(own), said.rate))
+            }
+            b"ms\0\x31" | b"agsm" => {
+                let own = paranoid_gsm::Decoder::new(track.codec).ok()?;
+                Some(Self::Gsm(Box::new(own), track.sound?.rate))
+            }
             _ => {
                 let said = track.sound?;
                 // `QuickTime` says in a box of its own which byte comes first.
@@ -107,7 +120,8 @@ impl Voice {
             Self::Opus(_) => return Lead { packets: 0, samples: LEAD_OF_OPUS },
             Self::Vorbis(_) => LEAD_OF_VORBIS,
             // Each packet has all that it needs.
-            Self::Flac(_) | Self::Alac(_) | Self::Plain(..) => 0,
+            Self::Flac(_) | Self::Alac(_) | Self::Plain(..) | Self::Adpcm(..) => 0,
+            Self::Gsm(..) => LEAD_OF_GSM,
             #[cfg(feature = "aac")]
             Self::Aac(_) | Self::AacStream(_) => LEAD,
         };
@@ -125,6 +139,8 @@ impl Voice {
             Self::Opus(own) => own.reset(),
             Self::Vorbis(own) => own.reset(),
             Self::Plain(own, _) => own.reset(),
+            Self::Adpcm(own, _) => own.reset(),
+            Self::Gsm(own, _) => own.reset(),
             Self::Flac(_) | Self::Alac(_) => {}
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
@@ -192,6 +208,14 @@ impl Voice {
                 let samples = parts(frame.samples, depth)?;
                 let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
                 heard.push(Heard { rate, all, at: None });
+            }
+            Self::Adpcm(own, rate) => {
+                let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+                heard.push(small(frame.samples, frame.channels, *rate)?);
+            }
+            Self::Gsm(own, rate) => {
+                let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+                heard.push(small(frame.samples, 1, *rate)?);
             }
             Self::Plain(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
@@ -299,6 +323,35 @@ const _: () = assert!(LEAD >= paranoid_aac::Decoder::LEAD, "it needs so many at 
 /// How loud the centre and the sides are in two channels, where the film does not say: the root of a half, which
 /// is what ITU-R BS.775 has for it.
 const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// How many packets of GSM come before the first that is wanted: a voice is made of what was heard up to 120 samples ago, and its filters go on from
+/// there. A packet has 160 samples or 320.
+const LEAD_OF_GSM: usize = 25;
+
+/// Samples of 16 bits, of channels in the order that files of Windows have them in.
+fn small(samples: &[i16], channels: usize, rate: u32) -> Result<Heard, Reason> {
+    let places = match channels {
+        1 => &[Place::Center][..],
+        _ => ORDER.get(..channels).ok_or(Reason::Unsupported)?,
+    };
+    let mut all = Vec::new();
+    all.try_reserve_exact(samples.len()).map_err(|_error| Reason::TooMuch)?;
+    all.extend(samples.iter().map(|own| f32::from(*own) / 32_768.0));
+    let all = Share::new(places, SIDE, SIDE, false).mix_all(&all)?;
+    Ok(Heard { rate, all, at: None })
+}
+
+/// Where the channels are, if there are two or more.
+const ORDER: [Place; 8] = [
+    Place::Left,
+    Place::Right,
+    Place::Center,
+    Place::Low,
+    Place::BackLeft,
+    Place::BackRight,
+    Place::SideLeft,
+    Place::SideRight,
+];
 
 /// How many packets of Vorbis come before the first that is wanted: each is heard together with the one before.
 const LEAD_OF_VORBIS: usize = 1;

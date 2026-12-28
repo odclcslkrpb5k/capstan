@@ -22,6 +22,8 @@ pub(crate) enum Codec {
     Av1,
     /// MPEG-1 and MPEG-2.
     Mpeg,
+    /// MPEG-4, part 2: `DivX`, Xvid, and telephones of that time.
+    Mpeg4,
     Vp8,
     Vp9,
     #[cfg(feature = "h264")]
@@ -37,6 +39,7 @@ impl Codec {
             b"av01" => Some(Self::Av1),
             // The first is where nothing was read yet that tells which.
             b"mpgv" | b"mpg1" | b"mpg2" => Some(Self::Mpeg),
+            b"mp4v" | b"s263" | b"h263" => Some(Self::Mpeg4),
             // As Matroska has them, or MP4; and as IVF does.
             b"vp08" | b"vp80" => Some(Self::Vp8),
             b"vp09" | b"vp90" => Some(Self::Vp9),
@@ -52,7 +55,7 @@ impl Codec {
     pub(crate) fn frames(self) -> u64 {
         match self {
             Self::Av1 => 9,
-            Self::Mpeg => 3,
+            Self::Mpeg | Self::Mpeg4 => 3,
             Self::Vp8 | Self::Vp9 => 4,
             #[cfg(feature = "h264")]
             Self::H264 => 17,
@@ -64,11 +67,7 @@ impl Codec {
     /// A decoder with what the file says apart from all samples. It holds so many pixels at the most.
     #[cfg_attr(
         not(any(feature = "h264", feature = "hevc")),
-        expect(
-            clippy::unnecessary_wraps,
-            unused_variables,
-            reason = "the others need nothing more"
-        )
+        expect(clippy::unnecessary_wraps, reason = "the others need nothing more")
     )]
     pub(crate) fn run(
         self,
@@ -87,6 +86,17 @@ impl Codec {
                 let limits =
                     paranoid_mpeg2::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
                 Ok(Run::Mpeg(Box::new(paranoid_mpeg2::Run::new(limits).on_threads(threads))))
+            }
+            Self::Mpeg4 => {
+                let limits =
+                    paranoid_mpeg4::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                // It has no use for more than one thread.
+                let mut run = paranoid_mpeg4::Run::new(limits);
+                if let Some(own) = track.setup(*b"esds") {
+                    // Its samples may say it better, and mostly say it all again.
+                    run.setup(own).unwrap_or_default();
+                }
+                Ok(Run::Mpeg4(Box::new(run)))
             }
             Self::Vp8 => {
                 let limits =
@@ -158,6 +168,7 @@ macro_rules! why {
 
 why!(paranoid_av1::Error);
 why!(paranoid_mpeg2::Error);
+why!(paranoid_mpeg4::Error);
 why!(paranoid_vp8::Error);
 why!(paranoid_vp9::Error);
 #[cfg(feature = "h264")]
@@ -177,6 +188,7 @@ pub(crate) struct Needs {
 pub(crate) enum Run {
     Av1(Box<paranoid_av1::Run>),
     Mpeg(Box<paranoid_mpeg2::Run>),
+    Mpeg4(Box<paranoid_mpeg4::Run>),
     Vp8(Box<paranoid_vp8::Run>),
     Vp9(Box<paranoid_vp9::Run>),
     #[cfg(feature = "h264")]
@@ -193,6 +205,7 @@ macro_rules! each {
         match $own {
             Self::Av1($run) => $does,
             Self::Mpeg($run) => $does,
+            Self::Mpeg4($run) => $does,
             Self::Vp8($run) => $does,
             Self::Vp9($run) => $does,
             #[cfg(feature = "h264")]
@@ -224,6 +237,20 @@ impl Run {
     /// Reads the headers of the next sample: whether decoding can begin there. None if they are wrong.
     pub(crate) fn push(&mut self, data: &[u8]) -> Option<bool> {
         each!(self, run => run.push(data).ok().map(|said| said.begins))
+    }
+
+    /// As which of all samples one is seen, where the film has no times: `paranoid_mpeg4::Run::place`. The others are taken as they are stored.
+    pub(crate) fn place(&self, sample: usize) -> Option<usize> {
+        match self {
+            Self::Mpeg4(run) => run.place(sample),
+            Self::Av1(_) | Self::Mpeg(_) | Self::Vp8(_) | Self::Vp9(_) => Some(sample),
+            #[cfg(feature = "h264")]
+            Self::H264(_) => Some(sample),
+            #[cfg(feature = "chip")]
+            Self::Chip(_) => Some(sample),
+            #[cfg(feature = "hevc")]
+            Self::Hevc(_) => Some(sample),
+        }
     }
 
     /// How many samples it was given.
@@ -258,6 +285,10 @@ impl Run {
             Self::Mpeg(run) => run
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Mpeg))
+                .map_err(Why::why),
+            Self::Mpeg4(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Mpeg4))
                 .map_err(Why::why),
             Self::Vp8(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -302,10 +333,20 @@ impl Run {
     }
 }
 
+/// Which lines of a picture come first, if they are not all of one time.
+const fn fields(is_progressive: bool, top_first: bool) -> Fields {
+    match (is_progressive, top_first) {
+        (true, _) => Fields::One,
+        (false, true) => Fields::UpperFirst,
+        (false, false) => Fields::LowerFirst,
+    }
+}
+
 /// A decoded picture.
 pub(crate) enum Picture {
     Av1(paranoid_av1::Picture),
     Mpeg(paranoid_mpeg2::Picture),
+    Mpeg4(paranoid_mpeg4::Picture),
     Vp8(paranoid_vp8::Picture),
     Vp9(paranoid_vp9::Picture),
     #[cfg(feature = "h264")]
@@ -343,6 +384,25 @@ impl Picture {
                     fields: Fields::One,
                 })
             }
+            Self::Mpeg4(own) => {
+                let info = own.info;
+                let (light, colours) = parts(&own.planes, |own| Plane {
+                    width: own.width,
+                    height: own.height,
+                    samples: Samples::Narrow(&own.samples),
+                })?;
+                Ok(capstan_paint::Picture {
+                    light,
+                    colours,
+                    halved: (true, true),
+                    depth: 8,
+                    // 2 is that it does not say.
+                    matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
+                    full: info.colour.is_some_and(|own| own.is_full),
+                    place: Place::Left,
+                    fields: fields(own.motion.is_progressive, own.motion.top_first),
+                })
+            }
             Self::Mpeg(own) => {
                 let info = own.info;
                 let (light, colours) = parts(&own.planes, |own| Plane {
@@ -363,11 +423,7 @@ impl Picture {
                     matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
                     full: false,
                     place: if info.is_mpeg2 { Place::Left } else { Place::Middle },
-                    fields: match (own.motion.is_progressive, own.motion.top_first) {
-                        (true, _) => Fields::One,
-                        (false, true) => Fields::UpperFirst,
-                        (false, false) => Fields::LowerFirst,
-                    },
+                    fields: fields(own.motion.is_progressive, own.motion.top_first),
                 })
             }
             Self::Vp8(own) => of_vp8(own, matrix),
