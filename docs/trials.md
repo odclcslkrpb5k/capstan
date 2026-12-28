@@ -669,3 +669,20 @@ with an HEVC decoder that was still being worked on, and begins three pictures a
 | 2160p, 10 bits | 25, 24 | 25.3 / 108, 25.6 / 113 | 28, 28 | 21.1 / 100, 20.9 / 100 |
 
 A program picks between ways to do a thing by itself only with `unsafe`, which is forbidden here. So it is a second program, and the player picks (plan, section 3).
+
+## HEVC while a film plays: faster, begun ahead, and not copied (2026-12-28)
+
+**Question:** what do the faster decoder (paranoid-codecs `858beb5`), up to three pictures that are begun with the wanted one, and painting from where a picture was decoded bring?
+
+**Answer: with the helper for newer processors, 1080p with 10 bits plays at 60 to 70 pictures a second,** up from 36 to 41; and 2160p at about 1.5 times the speed, which is still
+half of what a film of 60 a second needs. `measure`, films of 60 pictures a second, painted at 1920x1080, a laptop with an i7-8650U and its UHD Graphics 620, 4 threads, load 0.4 to 3.3, no
+window, two runs each by turns. Pictures a second as fast as they come, and in brackets the ms to the next, median / p95:
+
+| | before | now | now, x86-64-v3 | now, `--decode gpu` | that, x86-64-v3 |
+|---|---|---|---|---|---|
+| 1080p, 10 bits | 41, 36 (22 / 63, 23 / 76) | 58, 46 (12 / 51, 15 / 62) | 70, 60 (10 / 45, 11 / 57) | not tried | not tried |
+| 2160p, 8 bits | 24, 22 (37 / 105, 39 / 117) | 29, 27 (21 / 98, 22 / 103) | 34, 33 (17 / 92, 18 / 95) | 50, 49 (19 / 27, 19 / 28) | 51, 53 (17 / 35, 17 / 27) |
+| 2160p, 10 bits | 19, 19 (42 / 143, 44 / 147) | 25, 24 (25 / 113, 27 / 121) | 30, 29 (21 / 102, 22 / 103) | 29, 29 (31 / 53, 31 / 52) | 29, 29 (31 / 55, 31 / 50) |
+
+Most of it comes from what is begun ahead: in an earlier trial with a decoder that was not finished, one run each, 1080p came from 43 to 47 by the decoder alone, and to 60 with that. The p95 is high
+as pictures are stored in another order than they are shown: one waits for several, and the next few are there. Where the film does not simply play on, nothing is begun ahead.

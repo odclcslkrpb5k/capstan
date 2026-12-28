@@ -154,7 +154,7 @@ plant_late_ones_not_left_out() { sed -i 's/{ until.max(line.at(now)) }$/{ until.
 plant_open_group_entered_late() { sed -i 's/^        let is_led = shown(wanted) < shown(first);$/        let is_led = shown(wanted) < shown(first).min(None);/' "$film"; }
 plant_frames_counted_twice() { sed -i 's/count.set(count.get().saturating_add(1));/count.set(count.get().saturating_add(4));/' "$film"; }
 plant_settings_not_looked_at() { sed -i 's/^        own.new_run()?;$/        drop(own.new_run());/' "$film"; }
-plant_bytes_averaged_otherwise() { sed -i 's/Samples::Narrow(own) => averages(own, (width, height), block, threads),/Samples::Narrow(own) => averages(own, (width, height), (block.1, block.0), threads),/' "$paint_scale"; }
+plant_bytes_averaged_otherwise() { sed -i 's/^            averages::<u8>(&Flat { samples, width }, (width, height), block, threads)$/            averages::<u8>(\&Flat { samples, width }, (width, height), (block.1, block.0), threads)/' "$paint_scale"; }
 plant_option_always_on() { sed -i 's/^h264 = \["dep:paranoid-h264", .*$/default = ["h264"]\n&/' crates/helper/Cargo.toml; }
 plant_sound_goes_on_from_elsewhere() { sed -i 's/^        if self.at != Some(from) {$/        if self.at.is_none() {/' "$sound"; }
 plant_sound_without_what_leads_to_it() { sed -i 's/^        self.next = own.saturating_sub(.*;$/        self.next = own.max(lead.packets);/' "$sound"; }
@@ -286,3 +286,5 @@ plant_voice_of_phones_unprepared() { sed -i 's/^            Self::Amr(_) => LEAD
 plant_newer_helper_unused() { sed -i 's/^    if is_newer \&\& newer.is_file() { newer }/    if is_newer \&\& newer.is_dir() { newer }/' "$player"; }
 plant_newer_helper_not_installed() { sed -i 's/^  more+=(".newer")$/  :/' tools/install; }
 plant_old_helper_installed() { sed -i 's/ -ot \(.*capstan-helper \]\]\)/ -ef \1/' tools/install; }
+plant_rows_of_two_kinds() { sed -i 's/^    (0..height).all(|number| kind(rows.row(number)) == (is_narrow, width))$/    (0..height).all(|number| kind(rows.row(number)).1 == width || !is_narrow)/' crates/paint/src/lib.rs; }
+plant_drag_begins_the_next() { sed -i 's/^        let begun = if wish.which == Which::Exact { self.begun } else { 0 };$/        let begun = if wish.which == Which::Near { self.begun } else { 0 };/' "$film"; }

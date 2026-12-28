@@ -7,7 +7,7 @@ capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 38
 capstan-graph 12
 capstan-helper::about 5
-capstan-helper::bin/capstan-helper 39
+capstan-helper::bin/capstan-helper 40
 capstan-helper::drawn 6
 capstan-helper::helper 37
 capstan-helper::sound 27
@@ -19,7 +19,7 @@ capstan-keeper-proof::keeper 20
 capstan-keeper-proof::listener 6
 capstan-keeper-proof::speller 2
 capstan-paint 4
-capstan-paint::paint 17
+capstan-paint::paint 18
 capstan-sound 10
 capstan-sound::voice 9
 capstan-talk 6

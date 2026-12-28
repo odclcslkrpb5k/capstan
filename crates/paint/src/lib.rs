@@ -28,15 +28,23 @@ pub enum Samples<'a> {
     Narrow(&'a [u8]),
     /// Of any depth.
     Wide(&'a [u16]),
+    /// Still with the decoder, which gives one row after another: so nothing is copied first.
+    Rows(&'a dyn Rows),
 }
 
-impl Samples<'_> {
-    fn len(&self) -> usize {
-        match self {
-            Self::Narrow(own) => own.len(),
-            Self::Wide(own) => own.len(),
-        }
-    }
+/// A plane that gives its rows, to several threads at a time.
+pub trait Rows: Sync + fmt::Debug {
+    /// Row `number`, or an empty one if there is none. All rows of a plane are as long, and of the same kind.
+    fn row(&self, number: usize) -> Row<'_>;
+}
+
+/// A row of [`Rows`].
+#[derive(Debug, Clone, Copy)]
+pub enum Row<'a> {
+    /// Of 8 bits.
+    Narrow(&'a [u8]),
+    /// Of any depth.
+    Wide(&'a [u16]),
 }
 
 /// One plane of a picture: rows from the top, each from the left, with nothing in between.
@@ -190,11 +198,25 @@ fn share<P: Send>(
     })
 }
 
+/// Whether so many rows are there, all of a length and of one kind.
+fn are_alike(rows: &dyn Rows, width: usize, height: usize) -> bool {
+    let kind = |own| match own {
+        Row::Narrow(own) => (true, own.len()),
+        Row::Wide(own) => (false, own.len()),
+    };
+    let (is_narrow, _) = kind(rows.row(0));
+    (0..height).all(|number| kind(rows.row(number)) == (is_narrow, width))
+}
+
 /// Whether the parts of a picture fit each other.
 fn check(picture: &Picture<'_>) -> Result<(), Error> {
     let fits = |plane: &Plane<'_>| {
-        plane.width.checked_mul(plane.height) == Some(plane.samples.len())
-            && plane.samples.len() > 0
+        let count = plane.width.checked_mul(plane.height).filter(|own| *own > 0);
+        match plane.samples {
+            Samples::Narrow(own) => count == Some(own.len()),
+            Samples::Wide(own) => count == Some(own.len()),
+            Samples::Rows(own) => count.is_some() && are_alike(own, plane.width, plane.height),
+        }
     };
     let light = &picture.light;
     let part = |own: usize, halved: bool| if halved { own.div_ceil(2) } else { own };

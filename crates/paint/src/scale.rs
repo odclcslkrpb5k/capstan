@@ -1,8 +1,9 @@
 //! Making planes smaller and larger.
 
 use std::num::NonZeroUsize;
+use std::ops::Range;
 
-use crate::{Error, Fields, Plane, Samples};
+use crate::{Error, Fields, Plane, Row, Rows, Samples};
 
 /// Bits behind the point of a place between two samples, and so of a weight.
 const POINT: u32 = 7;
@@ -63,6 +64,37 @@ fn double(x: usize, last: usize) -> Tap {
     Tap { at, next, weight: if is_between { WHOLE / 2 } else { 0 } }
 }
 
+/// Where rows of samples of one kind come from.
+trait Lines<T>: Sync {
+    /// Row `number`, or an empty one if there is none.
+    fn line(&self, number: usize) -> &[T];
+}
+
+/// Rows that lie one after another.
+struct Flat<'a, T> {
+    samples: &'a [T],
+    width: usize,
+}
+
+impl<T: Sync> Lines<T> for Flat<'_, T> {
+    fn line(&self, number: usize) -> &[T] {
+        let from = number.saturating_mul(self.width);
+        self.samples.get(from..from.saturating_add(self.width)).unwrap_or(&[])
+    }
+}
+
+impl Lines<u8> for &dyn Rows {
+    fn line(&self, number: usize) -> &[u8] {
+        if let Row::Narrow(own) = self.row(number) { own } else { &[] }
+    }
+}
+
+impl Lines<u16> for &dyn Rows {
+    fn line(&self, number: usize) -> &[u16] {
+        if let Row::Wide(own) = self.row(number) { own } else { &[] }
+    }
+}
+
 /// Samples that are borrowed, or were made.
 enum Kept<'a> {
     Theirs(Samples<'a>),
@@ -95,8 +127,16 @@ pub(crate) fn smaller<'a>(
         return Ok(Own { width, height, samples: Kept::Theirs(plane.samples), fields });
     }
     let made = match plane.samples {
-        Samples::Narrow(own) => averages(own, (width, height), block, threads),
-        Samples::Wide(own) => averages(own, (width, height), block, threads),
+        Samples::Narrow(samples) => {
+            averages::<u8>(&Flat { samples, width }, (width, height), block, threads)
+        }
+        Samples::Wide(samples) => {
+            averages::<u16>(&Flat { samples, width }, (width, height), block, threads)
+        }
+        Samples::Rows(own) => match own.row(0) {
+            Row::Narrow(_) => averages::<u8>(&own, (width, height), block, threads),
+            Row::Wide(_) => averages::<u16>(&own, (width, height), block, threads),
+        },
     };
     let (width, height) = (width.div_ceil(block.0), height.div_ceil(block.1));
     // Rows of both times are in each average.
@@ -143,8 +183,8 @@ fn add<T: Copy + Into<u32>, const N: usize>(row: &[T], sums: &mut [u32]) {
     }
 }
 
-fn averages<T: Copy + Into<u32> + Sync>(
-    plane: &[T],
+fn averages<T: Copy + Into<u32>>(
+    plane: &dyn Lines<T>,
     size: (usize, usize),
     block: (usize, usize),
     threads: NonZeroUsize,
@@ -156,34 +196,36 @@ fn averages<T: Copy + Into<u32> + Sync>(
     samples.resize(count, 0);
     // Each thread has some rows of blocks.
     let each = height.div_ceil(threads.get()).max(1);
-    let from = plane.chunks(size.0.saturating_mul(block.1).saturating_mul(each).max(1));
-    let to = samples.chunks_mut(width.saturating_mul(each).max(1));
-    let band =
-        |(from, to): (&[T], &mut [u16])| averages_of(from, (size.0, width.max(1)), block, to);
-    crate::share(from.zip(to), band)?;
+    let firsts = (0..size.1).step_by(each.saturating_mul(block.1).max(1));
+    let to = firsts.zip(samples.chunks_mut(width.saturating_mul(each).max(1)));
+    let band = |(from, to): (usize, &mut [u16])| {
+        averages_of(plane, from..size.1, (size.0, width.max(1)), block, to)
+    };
+    crate::share(to, band)?;
     Ok(samples)
 }
 
-/// The averages of some rows of blocks, `width` in each of `across` samples.
+/// The averages of some rows of blocks, `width` in each of `across` samples: of as many of `rows` as there is room for.
 fn averages_of<T: Copy + Into<u32>>(
-    plane: &[T],
+    plane: &dyn Lines<T>,
+    rows: Range<usize>,
     (across, width): (usize, usize),
     block: (usize, usize),
     to: &mut [u16],
 ) -> Result<(), Error> {
     if block.0.saturating_mul(block.1) > QUICK {
-        return averages_of_many(plane, (across, width), block, to);
+        return averages_of_many(plane, rows, width, block, to);
     }
     let mut sums = Vec::new();
     sums.try_reserve_exact(width).map_err(|_error| Error::Memory)?;
     // The last of a row may have fewer samples.
     let last = across.checked_rem(block.0).filter(|own| *own > 0).unwrap_or(block.0);
-    let rows = plane.chunks(across.saturating_mul(block.1).max(1));
-    for (rows, to) in rows.zip(to.chunks_mut(width)) {
+    let firsts = rows.clone().step_by(block.1.max(1));
+    for (first, to) in firsts.zip(to.chunks_mut(width)) {
         sums.clear();
         sums.resize(width, 0);
         let mut count = 0_usize;
-        for row in rows.chunks(across.max(1)) {
+        for row in (first..rows.end).take(block.1).map(|number| plane.line(number)) {
             count = count.saturating_add(1);
             // What the compiler knows the length of, it does many at once.
             match block.0 {
@@ -211,18 +253,19 @@ fn averages_of<T: Copy + Into<u32>>(
 
 /// The same for blocks of any size, whose sums can be larger.
 fn averages_of_many<T: Copy + Into<u32>>(
-    plane: &[T],
-    (across, width): (usize, usize),
+    plane: &dyn Lines<T>,
+    rows: Range<usize>,
+    width: usize,
     block: (usize, usize),
     to: &mut [u16],
 ) -> Result<(), Error> {
     let mut sums: Vec<(u64, u64)> = Vec::new();
     sums.try_reserve_exact(width).map_err(|_error| Error::Memory)?;
-    let rows = plane.chunks(across.saturating_mul(block.1).max(1));
-    for (rows, to) in rows.zip(to.chunks_mut(width)) {
+    let firsts = rows.clone().step_by(block.1.max(1));
+    for (first, to) in firsts.zip(to.chunks_mut(width)) {
         sums.clear();
         sums.resize(width, (0, 0));
-        for row in rows.chunks(across.max(1)) {
+        for row in (first..rows.end).take(block.1).map(|number| plane.line(number)) {
             for (sum, own) in sums.iter_mut().zip(row.chunks(block.0)) {
                 let all =
                     own.iter().fold(0_u64, |all, one| all.wrapping_add(u64::from((*one).into())));
@@ -286,15 +329,23 @@ impl Own<'_> {
     /// A row between two rows.
     pub(crate) fn row(&self, tap: Tap, out: &mut [i32]) {
         match &self.samples {
-            Kept::Theirs(Samples::Narrow(own)) => self.any_row(own, tap, out),
-            Kept::Theirs(Samples::Wide(own)) => self.any_row(own, tap, out),
-            Kept::Made(own) => self.any_row(own, tap, out),
+            Kept::Theirs(Samples::Narrow(own)) => self.any_row(&self.flat(own), tap, out),
+            Kept::Theirs(Samples::Wide(own)) => self.any_row(&self.flat(own), tap, out),
+            Kept::Theirs(Samples::Rows(own)) => match own.row(0) {
+                Row::Narrow(_) => self.any_row::<u8>(own, tap, out),
+                Row::Wide(_) => self.any_row::<u16>(own, tap, out),
+            },
+            Kept::Made(own) => self.any_row(&self.flat(own), tap, out),
         }
     }
 
-    fn any_row<T: Copy + Into<i32>>(&self, samples: &[T], tap: Tap, out: &mut [i32]) {
+    fn flat<'b, T>(&self, samples: &'b [T]) -> Flat<'b, T> {
+        Flat { samples, width: self.width }
+    }
+
+    fn any_row<T: Copy + Into<i32>>(&self, samples: &dyn Lines<T>, tap: Tap, out: &mut [i32]) {
         let later = match self.fields {
-            Fields::One => return row(samples, self.width, tap, out),
+            Fields::One => return row(samples, tap, out),
             Fields::UpperFirst => 1,
             Fields::LowerFirst => 0,
         };
@@ -302,7 +353,7 @@ impl Own<'_> {
         if is_later(tap.at) {
             self.later_row(samples, tap.at, |to, own| *to = own, out);
         } else {
-            row(samples, self.width, Tap { weight: 0, ..tap }, out);
+            row(samples, Tap { weight: 0, ..tap }, out);
         }
         if tap.weight == 0 {
             return;
@@ -311,7 +362,7 @@ impl Own<'_> {
         if is_later(tap.next) {
             self.later_row(samples, tap.next, mix, out);
         } else {
-            for (to, own) in out.iter_mut().zip(whole(samples, self.width, tap.next)) {
+            for (to, own) in out.iter_mut().zip(samples.line(tap.next)) {
                 mix(to, (*own).into());
             }
         }
@@ -321,7 +372,7 @@ impl Own<'_> {
     /// own time: there it is moved towards them. A thin line that stays also sticks out, but is not like those, and is kept.
     fn later_row<T: Copy + Into<i32>>(
         &self,
-        samples: &[T],
+        samples: &dyn Lines<T>,
         number: usize,
         put: impl Fn(&mut i32, i32),
         out: &mut [i32],
@@ -330,13 +381,13 @@ impl Own<'_> {
         let row = |own: Option<usize>, other: Option<usize>| {
             let there = |own: &usize| *own <= bottom;
             let own = own.filter(there).or(other.filter(there)).unwrap_or(number);
-            whole(samples, self.width, own)
+            samples.line(own)
         };
         let [above, below] = [number.checked_sub(1), number.checked_add(1)];
         let [far_above, far_below] = [number.checked_sub(2), number.checked_add(2)];
         let beside = row(above, below).iter().zip(row(below, above));
         let alike = row(far_above, far_below).iter().zip(row(far_below, far_above));
-        let rows = whole(samples, self.width, number).iter().zip(beside).zip(alike);
+        let rows = samples.line(number).iter().zip(beside).zip(alike);
         for (to, ((own, beside), alike)) in out.iter_mut().zip(rows) {
             let own: i32 = (*own).into();
             let [a, b]: [i32; 2] = [(*beside.0).into(), (*beside.1).into()];
@@ -350,21 +401,15 @@ impl Own<'_> {
     }
 }
 
-/// A row as it is.
-fn whole<T>(samples: &[T], width: usize, number: usize) -> &[T] {
-    let from = number.saturating_mul(width);
-    samples.get(from..from.saturating_add(width)).unwrap_or(&[])
-}
-
-fn row<T: Copy + Into<i32>>(samples: &[T], width: usize, tap: Tap, out: &mut [i32]) {
-    let first = whole(samples, width, tap.at);
+fn row<T: Copy + Into<i32>>(samples: &dyn Lines<T>, tap: Tap, out: &mut [i32]) {
+    let first = samples.line(tap.at);
     if tap.weight == 0 {
         for (to, from) in out.iter_mut().zip(first) {
             *to = (*from).into();
         }
         return;
     }
-    for ((to, one), other) in out.iter_mut().zip(first).zip(whole(samples, width, tap.next)) {
+    for ((to, one), other) in out.iter_mut().zip(first).zip(samples.line(tap.next)) {
         *to = between((*one).into(), (*other).into(), tap.weight);
     }
 }
@@ -468,8 +513,20 @@ mod tests {
                 let count = width.div_ceil(block.0) * height.div_ceil(block.1);
                 let right: Vec<_> = (0..count).map(average).collect();
                 for own in [1, 3] {
-                    let one = averages(&wide, (width, height), block, threads(own)).unwrap();
-                    let other = averages(&narrow, (width, height), block, threads(own)).unwrap();
+                    let one = averages(
+                        &Flat { samples: &wide, width },
+                        (width, height),
+                        block,
+                        threads(own),
+                    )
+                    .unwrap();
+                    let other = averages(
+                        &Flat { samples: &narrow, width },
+                        (width, height),
+                        block,
+                        threads(own),
+                    )
+                    .unwrap();
                     let made: Vec<_> =
                         one.into_iter().zip(other).map(|own| [own.0, own.1]).collect();
                     assert_eq!(made, right, "{width}x{height} by {block:?}");

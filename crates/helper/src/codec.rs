@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use capstan_paint::{Fields, Place, Plane, Samples};
+#[cfg(feature = "hevc")]
+use capstan_paint::{Row, Rows};
 use capstan_talk::{LONGEST_SIDE, Reason};
 use paranoid_film::Track;
 
@@ -315,6 +317,16 @@ impl Run {
         matches!(self, Self::Chip(_))
     }
 
+    /// So many pictures after the one that is asked for may be begun with it, by threads that have nothing else to do.
+    pub(crate) fn read_ahead(&mut self, pictures: usize) {
+        #[cfg(feature = "hevc")]
+        if let Self::Hevc(run) = self {
+            run.read_ahead(pictures);
+        }
+        #[cfg(not(feature = "hevc"))]
+        let _ = (&self, pictures);
+    }
+
     /// Reads the headers of the next sample: whether decoding can begin there. None if they are wrong.
     pub(crate) fn push(&mut self, data: &[u8]) -> Option<bool> {
         each!(self, run => run.push(data).ok().map(|said| said.begins))
@@ -416,8 +428,8 @@ impl Run {
                 .map_err(Why::why),
             #[cfg(feature = "hevc")]
             Self::Hevc(run) => run
-                .picture_told(sample, data, stop, worth, each)
-                .map(|own| own.map(Picture::Hevc))
+                .still(sample, data, stop, worth, each)
+                .map(|own| own.map(|own| Picture::Hevc(Box::new(StillPlane::all(&own)))))
                 .map_err(Why::why),
             #[cfg(feature = "vc1")]
             Self::Vc1(run) => run
@@ -469,7 +481,8 @@ pub(crate) enum Picture {
     #[cfg(all(feature = "chip", feature = "hevc"))]
     SharedHevc(Arc<paranoid_hevc::Picture>),
     #[cfg(feature = "hevc")]
-    Hevc(paranoid_hevc::Picture),
+    /// Where it was decoded, so that nothing is copied. The run cannot use its memory again until it is let go of.
+    Hevc(Box<[StillPlane; 3]>),
     #[cfg(feature = "vc1")]
     Vc1(paranoid_vc1::Picture),
 }
@@ -552,7 +565,7 @@ impl Picture {
             #[cfg(all(feature = "chip", feature = "hevc"))]
             Self::SharedHevc(own) => of_hevc(own, matrix),
             #[cfg(feature = "hevc")]
-            Self::Hevc(own) => of_hevc(own, matrix),
+            Self::Hevc(own) => of_still(own, matrix),
             #[cfg(feature = "vc1")]
             Self::Vc1(own) => of_vc1(own, matrix),
         }
@@ -676,14 +689,13 @@ fn of_vp9(
     })
 }
 
-/// [`Picture::to_paint`] for a picture of HEVC.
-#[cfg(feature = "hevc")]
+/// [`Picture::to_paint`] for a picture of HEVC that was made with the driver.
+#[cfg(all(feature = "chip", feature = "hevc"))]
 fn of_hevc(
     own: &paranoid_hevc::Picture,
     matrix: impl Fn(u8) -> u8,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
-    let format = own.format;
-    let (light, colours) = parts(&own.planes, |own| Plane {
+    let all = parts(&own.planes, |own| Plane {
         width: own.width,
         height: own.height,
         samples: match &own.samples {
@@ -691,6 +703,56 @@ fn of_hevc(
             paranoid_hevc::Samples::Wide(own) => Samples::Wide(own),
         },
     })?;
+    of_hevc_parts(own.format, all, matrix)
+}
+
+/// A plane of a picture of HEVC that lies where it was decoded.
+#[cfg(feature = "hevc")]
+#[derive(Debug)]
+pub(crate) struct StillPlane {
+    still: paranoid_hevc::Still,
+    plane: usize,
+}
+
+#[cfg(feature = "hevc")]
+impl StillPlane {
+    /// All that a picture can have. (The picture is not copied: they share it.)
+    fn all(still: &paranoid_hevc::Still) -> [Self; 3] {
+        [0, 1, 2].map(|plane| Self { still: still.clone(), plane })
+    }
+}
+
+#[cfg(feature = "hevc")]
+impl Rows for StillPlane {
+    fn row(&self, number: usize) -> Row<'_> {
+        match self.still.row(self.plane, number) {
+            paranoid_hevc::Row::Narrow(own) => Row::Narrow(own),
+            paranoid_hevc::Row::Wide(own) => Row::Wide(own),
+        }
+    }
+}
+
+/// [`Picture::to_paint`] for a picture of HEVC that lies where it was decoded.
+#[cfg(feature = "hevc")]
+fn of_still(
+    own: &[StillPlane; 3],
+    matrix: impl Fn(u8) -> u8,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let [StillPlane { still, .. }, ..] = own;
+    let there = own.get(..still.planes()).ok_or(Reason::Damaged)?;
+    let all = parts(there, |own| {
+        let (width, height) = own.still.size(own.plane);
+        Plane { width, height, samples: Samples::Rows(own) }
+    })?;
+    of_hevc_parts(still.format, all, matrix)
+}
+
+#[cfg(feature = "hevc")]
+fn of_hevc_parts(
+    format: paranoid_hevc::Format,
+    (light, colours): Parts<'_>,
+    matrix: impl Fn(u8) -> u8,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
     // No film is known to have colours of another depth.
     if colours.is_some() && format.depth != format.colour_depth {
         return Err(Reason::Unsupported);

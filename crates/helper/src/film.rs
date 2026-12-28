@@ -61,6 +61,9 @@ const AT_A_TIME: usize = 4;
 /// frames are small, and each costs a little to look through.
 const STRETCHES: usize = 64;
 
+/// While a film plays, so many pictures after the wanted one are begun with it: as many as there are threads besides the one that makes it.
+const BEGUN: usize = 3;
+
 /// How many samples before and after the wanted one are looked through for a held frame: twice the 250 that
 /// encoders commonly put between key pictures. A drag that begins farther from one than this reaches would
 /// stop the work ahead with every wish. Each look takes a little work for every frame before it.
@@ -162,6 +165,8 @@ impl Stretch {
 }
 
 pub(crate) struct Film<'a> {
+    /// So many pictures are begun with the one that is wanted.
+    begun: usize,
     index: Index<'a>,
     track: usize,
     codec: Codec,
@@ -230,6 +235,7 @@ impl<'a> Film<'a> {
             look,
             end: Offset::default(),
             threads,
+            begun: 0,
             stretches: VecDeque::new(),
             order,
             room: ROOM,
@@ -485,6 +491,11 @@ impl<'a> Film<'a> {
             return Ok(Some(Found::Same { from: own, until }));
         }
         self.make_room(&mut stretch);
+        let begun = if wish.which == Which::Exact { self.begun } else { 0 };
+        if begun > 0 {
+            self.read_on_in(&mut stretch, number.saturating_add(begun), stop);
+        }
+        stretch.run.read_ahead(begun);
         let (worth, first) = (self.worth(), stretch.first);
         let made = stretch.picture(
             number.saturating_sub(first),
@@ -560,14 +571,23 @@ impl<'a> Film<'a> {
     /// Reads the stretch in use up to a sample, or to its end.
     fn read_on(&mut self, until: usize, stop: &AtomicBool) {
         let Some(mut own) = self.stretches.pop_back() else { return };
+        self.read_on_in(&mut own, until, stop);
+        self.stretches.push_back(own);
+    }
+
+    fn read_on_in(&mut self, own: &mut Stretch, until: usize, stop: &AtomicBool) {
         for next in own.end()..=until {
             let is_here = self.sample(next).is_some() && self.begin(next, next) != Ok(next);
             // What is wrong is said when it is wanted.
-            if !is_here || self.go_on(&mut own, next, stop).is_err() {
+            if !is_here || self.go_on(own, next, stop).is_err() {
                 break;
             }
         }
-        self.stretches.push_back(own);
+    }
+
+    /// Whether the pictures that follow are likely wanted one by one: then some of them are begun with the one that is wanted.
+    pub(crate) fn plays(&mut self, own: bool) {
+        self.begun = if own { BEGUN } else { 0 };
     }
 
     /// Decodes some of what is likely wanted next, while nobody waits. `between` is called before each
@@ -1063,6 +1083,27 @@ mod tests {
         });
     }
 
+    /// What follows is read with a picture while the film plays, as it may be begun with it: not in a drag, and not where one goes to.
+    #[test]
+    fn the_next_pictures_are_read_while_it_plays() {
+        after(2, aim(2, 0, false), |film| {
+            // (Decoding can begin at each 20th, so nothing was read of these.)
+            for (plays, wanted, which, read) in [
+                (false, 40, Which::Exact, 0),
+                (true, 41, Which::Exact, BEGUN),
+                (false, 45, Which::Exact, 0),
+                (true, 46, Which::Near, 0),
+                (true, 58, Which::Exact, 1),
+            ] {
+                film.plays(plays);
+                seen_at(film, wanted, which);
+                let last = film.stretches.back().unwrap().end() - 1;
+                let wanted = film.known_at(film.units(begins(wanted))).unwrap();
+                assert_eq!(last, wanted + read, "{wanted}");
+            }
+        });
+    }
+
     /// A drag that was answered with a picture near by.
     #[test]
     fn the_picture_that_is_wanted_comes_first() {
@@ -1146,7 +1187,7 @@ mod tests {
                 let Found::Picture { picture, from, until } = found else { panic!("the same") };
                 let light = |own| match own {
                     capstan_paint::Samples::Narrow(own) => own[0],
-                    capstan_paint::Samples::Wide(_) => 0,
+                    capstan_paint::Samples::Wide(_) | capstan_paint::Samples::Rows(_) => 0,
                 };
                 (light(picture.to_paint(|own| own).unwrap().light.samples), from, until)
             });

@@ -306,6 +306,7 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
             let (Found::Picture { from, until, .. } | Found::Same { from, until }) = found;
             let before = last.replace(from).filter(|_| wish.which == Which::Exact);
             let plays = before.is_some_and(|own| slow::on(own, from).is_some());
+            playing.plays(plays);
             // Nobody waits for what is made ahead, so nobody is told if it goes wrong. It will show when it is wanted.
             let ahead = |playing: &mut Film<'_>| {
                 contained(|| {

@@ -9,10 +9,31 @@
 
 use std::num::NonZeroUsize;
 
-use capstan_paint::{Error, Fields, PIXEL, Picture, Place, Plane, Samples, Turn, paint};
+use capstan_paint::{Error, Fields, PIXEL, Picture, Place, Plane, Row, Rows, Samples, Turn, paint};
 use proptest::prelude::*;
 
 const ONE: NonZeroUsize = NonZeroUsize::MIN;
+
+/// Rows as a decoder has them, each by itself.
+#[derive(Debug)]
+enum Held {
+    Narrow(Vec<Vec<u8>>),
+    Wide(Vec<Vec<u16>>),
+    /// The first of bytes, the others of numbers.
+    Mixed(Vec<Vec<u8>>, Vec<Vec<u16>>),
+}
+
+impl Rows for Held {
+    fn row(&self, number: usize) -> Row<'_> {
+        match self {
+            Self::Narrow(own) => Row::Narrow(own.get(number).map_or(&[], |own| own)),
+            Self::Mixed(own, _) if number == 0 => Row::Narrow(&own[0]),
+            Self::Wide(own) | Self::Mixed(_, own) => {
+                Row::Wide(own.get(number).map_or(&[], |own| own))
+            }
+        }
+    }
+}
 
 fn plane(width: usize, height: usize, samples: &[u16]) -> Plane<'_> {
     Plane { width, height, samples: Samples::Wide(samples) }
@@ -319,6 +340,48 @@ fn bytes_are_painted_as_numbers_are() {
         let narrow = [&bytes[..], &bytes[..108], &bytes[200..308]].map(Samples::Narrow);
         let wide = [&numbers[..], &numbers[..108], &numbers[200..308]].map(Samples::Wide);
         assert_eq!(painted(narrow, size), painted(wide, size), "{size:?}");
+        let widths = [24, 12, 12];
+        let by_rows = |own: [Held; 3]| painted(own.each_ref().map(|own| Samples::Rows(own)), size);
+        let parts = [0..432, 0..108, 200..308];
+        let narrow_rows = [0, 1, 2].map(|own: usize| {
+            let rows = bytes[parts[own].clone()].chunks(widths[own]);
+            Held::Narrow(rows.map(<[u8]>::to_vec).collect())
+        });
+        let wide_rows = [0, 1, 2].map(|own: usize| {
+            let rows = numbers[parts[own].clone()].chunks(widths[own]);
+            Held::Wide(rows.map(<[u16]>::to_vec).collect())
+        });
+        assert_eq!(by_rows(narrow_rows), painted(wide, size), "rows of bytes, {size:?}");
+        assert_eq!(by_rows(wide_rows), painted(wide, size), "rows of numbers, {size:?}");
+    }
+}
+
+/// A decoder that gives too few rows, one that is too short, or some of another kind.
+#[test]
+fn rows_that_do_not_fit_are_refused() {
+    let on = |rows: &Held| {
+        let light = Plane { width: 2, height: 2, samples: Samples::Rows(rows) };
+        let picture = Picture {
+            light,
+            colours: None,
+            halved: (false, false),
+            depth: 8,
+            matrix: 1,
+            full: false,
+            place: Place::Left,
+            fields: Fields::One,
+        };
+        paint(&picture, (2, 2), &mut [0; 16], ONE)
+    };
+    assert_eq!(on(&Held::Narrow(vec![vec![1, 2], vec![3, 4]])), Ok(()));
+    for rows in [
+        Held::Narrow(vec![vec![1, 2]]),
+        Held::Narrow(vec![]),
+        Held::Wide(vec![vec![1, 2], vec![3]]),
+        Held::Wide(vec![vec![1], vec![3, 4]]),
+        Held::Mixed(vec![vec![1, 2]], vec![vec![], vec![3, 4]]),
+    ] {
+        assert_eq!(on(&rows), Err(Error::Picture), "{rows:?}");
     }
 }
 

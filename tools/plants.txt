@@ -248,3 +248,5 @@ voice_of_phones_unprepared|tests|a_voice_of_phones_is_where_it_was_said
 newer_helper_unused|tests|the_helper_suits_the_processor
 newer_helper_not_installed|installing|the helper for newer processors is not beside the player
 old_helper_installed|installing|an old helper came with version 2
+rows_of_two_kinds|tests|rows_that_do_not_fit_are_refused
+drag_begins_the_next|tests|the_next_pictures_are_read_while_it_plays
