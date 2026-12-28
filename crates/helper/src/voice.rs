@@ -23,6 +23,27 @@ pub(crate) struct Lead {
     pub(crate) samples: u32,
 }
 
+/// What comes after a packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum After {
+    /// Perhaps the rest of its last frame.
+    Rest,
+    /// Another, and this one ends with a whole frame.
+    Packet,
+    /// Nothing: it was the last.
+    End,
+}
+
+/// Windows Media Audio, versions 1 and 2. A frame that begins in one packet is heard with the next, and so are the times of packets meant.
+#[cfg(feature = "wma")]
+pub(crate) struct Wma {
+    own: paranoid_wma::Decoder,
+    rate: u32,
+    channels: usize,
+    /// Samples of a frame.
+    long: usize,
+}
+
 pub(crate) enum Voice {
     Ac3(Box<paranoid_ac3::Decoder>),
     #[cfg(feature = "dts")]
@@ -39,6 +60,8 @@ pub(crate) enum Voice {
     /// Differences of samples, of so many channels at a rate; and the voice of the first telephones without wires.
     Adpcm(Box<paranoid_adpcm::Decoder>, u32),
     Gsm(Box<paranoid_gsm::Decoder>, u32),
+    #[cfg(feature = "wma")]
+    Wma(Box<Wma>),
     /// What is within the pictures of DV.
     Dv,
     /// Plain samples, with what the film says of how many there are in a second. Those of discs say it themselves.
@@ -94,6 +117,8 @@ impl Voice {
                 let own = paranoid_adpcm::Decoder::new(track.codec, said.channels, setup).ok()?;
                 Some(Self::Adpcm(Box::new(own), said.rate))
             }
+            #[cfg(feature = "wma")]
+            b"ms\x01\x60" | b"ms\x01\x61" => Some(Self::Wma(Box::new(Wma::new(track)?))),
             b"dvc " => Some(Self::Dv),
             b"ms\0\x31" | b"agsm" => {
                 let own = paranoid_gsm::Decoder::new(track.codec).ok()?;
@@ -125,6 +150,8 @@ impl Voice {
             // Each packet has all that it needs.
             Self::Flac(_) | Self::Alac(_) | Self::Plain(..) | Self::Adpcm(..) | Self::Dv => 0,
             Self::Gsm(..) => LEAD_OF_GSM,
+            #[cfg(feature = "wma")]
+            Self::Wma(_) => LEAD_OF_WMA,
             #[cfg(feature = "aac")]
             Self::Aac(_) | Self::AacStream(_) => LEAD,
         };
@@ -144,6 +171,8 @@ impl Voice {
             Self::Plain(own, _) => own.reset(),
             Self::Adpcm(own, _) => own.reset(),
             Self::Gsm(own, _) => own.reset(),
+            #[cfg(feature = "wma")]
+            Self::Wma(own) => own.own.reset(),
             Self::Flac(_) | Self::Alac(_) | Self::Dv => {}
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
@@ -152,9 +181,19 @@ impl Voice {
         }
     }
 
-    /// The frames of a packet. If that `ends` with a whole one, or is the last, all of them come; otherwise the last may come with
-    /// the next packet.
-    pub(crate) fn decode(&mut self, bytes: &[u8], ends: bool) -> Result<Vec<Heard>, Reason> {
+    /// If the times of packets are only near what is meant, how many samples they may be off; and then that of the first is said by the
+    /// second, as Windows has 0 for it whatever it begins with.
+    pub(crate) fn wanders(&self) -> Option<usize> {
+        match self {
+            #[cfg(feature = "wma")]
+            Self::Wma(own) => Some(own.long),
+            _ => None,
+        }
+    }
+
+    /// The frames of a packet. If that ends with a whole one, all of them come; otherwise the last may come with the next packet.
+    pub(crate) fn decode(&mut self, bytes: &[u8], after: After) -> Result<Vec<Heard>, Reason> {
+        let ends = after != After::Rest;
         let mut heard = Vec::new();
         match self {
             Self::Ac3(own) => {
@@ -220,6 +259,8 @@ impl Voice {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 heard.push(small(frame.samples, 1, *rate)?);
             }
+            #[cfg(feature = "wma")]
+            Self::Wma(own) => heard.push(own.decode(bytes, after)?),
             Self::Dv => heard.extend(dv(bytes)?),
             Self::Plain(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
@@ -242,19 +283,55 @@ impl Voice {
                 heard.push(Heard { rate: frame.rate, all, at: None });
             }
             #[cfg(feature = "aac")]
-            Self::AacStream(own) => {
-                own.push(bytes).map_err(|_error| Reason::TooMuch)?;
-                if ends {
-                    own.finish();
-                }
-                while let Some(frame) = own.frame().map_err(|_error| Reason::TooMuch)? {
-                    let places: Vec<_> = frame.places.iter().map(|own| of_aac(*own)).collect();
-                    let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
-                    heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
-                }
-            }
+            Self::AacStream(own) => return aac_stream(own, bytes, ends),
         }
         Ok(heard)
+    }
+}
+
+#[cfg(feature = "aac")]
+fn aac_stream(
+    own: &mut paranoid_aac::Stream,
+    bytes: &[u8],
+    ends: bool,
+) -> Result<Vec<Heard>, Reason> {
+    let mut heard = Vec::new();
+    own.push(bytes).map_err(|_error| Reason::TooMuch)?;
+    if ends {
+        own.finish();
+    }
+    while let Some(frame) = own.frame().map_err(|_error| Reason::TooMuch)? {
+        let places: Vec<_> = frame.places.iter().map(|own| of_aac(*own)).collect();
+        let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
+        heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
+    }
+    Ok(heard)
+}
+
+#[cfg(feature = "wma")]
+impl Wma {
+    fn new(track: &Track) -> Option<Self> {
+        let format = paranoid_wma::Format::read(track.setup(*b"priv")?)?;
+        let own = paranoid_wma::Decoder::new(&format).ok()?;
+        // An encoder begins with two frames of nothing.
+        let long = own.lead().div_euclid(2);
+        Some(Self { own, rate: format.rate, channels: format.channels, long })
+    }
+
+    fn decode(&mut self, bytes: &[u8], after: After) -> Result<Heard, Reason> {
+        let places = match self.channels {
+            1 => &[Place::Center][..],
+            count => ORDER.get(..count).ok_or(Reason::Unsupported)?,
+        };
+        let share = Share::new(places, SIDE, SIDE, false);
+        // (A frame whose beginning is missing, as after a jump, is silent and as long as it was.)
+        let frame = self.own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+        let mut all = share.mix_all(frame.samples)?;
+        if after == After::End {
+            let frame = self.own.finish().map_err(|_error| Reason::TooMuch)?;
+            all.append(&mut share.mix_all(frame.samples)?);
+        }
+        Ok(Heard { rate: self.rate, all, at: None })
     }
 }
 
@@ -375,6 +452,12 @@ const ORDER: [Place; 8] = [
     Place::SideLeft,
     Place::SideRight,
 ];
+
+/// How many packets of Windows Media Audio come before the first that is wanted.
+#[cfg(feature = "wma")]
+const LEAD_OF_WMA: usize = 2;
+#[cfg(feature = "wma")]
+const _: () = assert!(paranoid_wma::LEAD == 2, "it needs so many");
 
 /// How many packets of Vorbis come before the first that is wanted: each is heard together with the one before.
 const LEAD_OF_VORBIS: usize = 1;

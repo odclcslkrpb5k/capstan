@@ -79,6 +79,11 @@ fn loudest(all: &[f32]) -> f32 {
 
 /// The tone is where it belongs, and as loud on each side as it should be.
 fn has_the_tone(name: &str, film: &str, loud: [f32; 2], from: usize) {
+    has_the_tone_and_then(name, film, (loud, from), 0.0);
+}
+
+/// The same, and after it nothing is louder than `rest`.
+fn has_the_tone_and_then(name: &str, film: &str, (loud, from): ([f32; 2], usize), rest: f32) {
     let film = Film::new(name, &bytes(film));
     let mut listener = film.listen();
     assert_eq!(listener.track().map(|own| u64::from(own.rate.get())), Ok(RATE));
@@ -95,7 +100,8 @@ fn has_the_tone(name: &str, film: &str, loud: [f32; 2], from: usize) {
         let most = loudest(tone);
         assert!((most / loud - 1.0).abs() < 0.1, "{name}: {most} for {loud}");
         // The tone ends after one and a half seconds, and at most two frames, the longest of which have 2048 samples.
-        assert_eq!(loudest(&side[from + second / 2 * 3 + 4096..]).to_bits(), 0, "{name}");
+        let after = loudest(&side[from + second / 2 * 3 + 4096..]);
+        assert!(after <= rest, "{name}: {after}");
     }
 }
 
@@ -183,6 +189,24 @@ fn sound_of_old_films_is_where_they_have_it() {
     for (name, film) in [("ima.mov", OLD[0]), ("ima.avi", OLD[1]), ("ms.wav", OLD[2])] {
         is_the_same_from_anywhere(&format!("{name}-from"), film, 1e-3);
     }
+}
+
+/// Windows Media Audio. By ffmpeg's times all is heard a frame late, of 2048 samples: its encoder begins with one that it does not tell. The last has times
+/// as Windows writes them, a frame earlier but for the first packet, and so the tone is where it was recorded, to a thousandth of a second.
+#[cfg(feature = "wma")]
+#[test]
+fn sound_of_windows_is_where_its_times_have_it() {
+    for (name, film, from) in [
+        ("one.wma", include_str!("../films/wma-one.wma.hex"), 50_048),
+        ("two.wma", include_str!("../films/wma.wma.hex"), 50_048),
+        ("windows.wma", include_str!("../films/wma-windows.wma.hex"), 48_048),
+    ] {
+        // Its encoder leaves some of the tone's end, 100 dB below the loudest.
+        has_the_tone_and_then(name, film, ([0.25, 0.125], from), 1e-5);
+    }
+    // Those have some noise that the decoder makes, which is another after a jump. This one has 44,100 samples a second, and none.
+    let film = include_str!("../films/wma-exact.wma.hex");
+    is_the_same_but_for_its_clock("exact.wma", film, &[50_000, 55_555, 61_003, 72_500]);
 }
 
 /// DV has its sound within the pictures: 1000 waves a second, as loud on both sides.

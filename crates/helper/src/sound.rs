@@ -16,7 +16,7 @@ use paranoid_film::{Kind, Track};
 
 use crate::contained;
 use crate::index::{Index, Most};
-use crate::voice::{Heard, Voice};
+use crate::voice::{After, Heard, Voice};
 
 /// Left and right, at one moment.
 pub(crate) type Both = [f32; 2];
@@ -270,6 +270,14 @@ impl<'a> Sound<'a> {
         self.begun.front_mut().and_then(|own| own.1.take())
     }
 
+    /// How many samples the first packet is heard before its time: it ends where the second begins.
+    fn early(&self, shown: i64, heard: &[Heard]) -> i64 {
+        let Some(next) = self.index.film().sample(self.track, 1) else { return 0 };
+        let long = heard.iter().map(|own| own.all.len()).fold(0, usize::saturating_add);
+        let long = i64::try_from(long).unwrap_or(i64::MAX);
+        self.place(shown).saturating_sub(self.place(next.shown).saturating_sub(long)).max(0)
+    }
+
     /// Decodes the next packet. False where there is none.
     fn decode(&mut self) -> Result<bool, Reason> {
         let own = self.next;
@@ -286,12 +294,15 @@ impl<'a> Sound<'a> {
         let Some(Packet { shown, size, heard }) = packet else { return Ok(false) };
         self.begun.push_back((self.given, Some(shown)));
         self.given = self.given.saturating_add(size);
+        let wanders = self.voice.wanders().map(|own| i64::try_from(own).unwrap_or(0));
+        let early = if own == 0 && wanders.is_some() { self.early(shown, &heard) } else { 0 };
         // Where the next frame would be if nothing said so.
-        let mut due = self.end.unwrap_or_else(|| self.place(shown));
+        let mut due = self.end.unwrap_or_else(|| self.place(shown).saturating_sub(early));
         let loose = i64::from(self.rate.get()).saturating_mul(LOOSE).checked_div(1000).unwrap_or(0);
+        let loose = wanders.unwrap_or(loose);
         for Heard { rate, all, at } in heard {
             if let Some(shown) = self.time_of(at) {
-                due = self.place(shown);
+                due = self.place(shown).saturating_sub(early);
             }
             // Sound at another rate would be too high or too low, and has no place here.
             if rate != self.rate.get() {
@@ -331,9 +342,15 @@ fn packet(
     }
     index.load(track, own, &mut bytes)?;
     // Where a film is in packets, frames go on from one into the next.
-    let ends = !film.is_packed() || (film.is_whole() && own.saturating_add(1) >= film.count(track));
+    let after = if film.is_whole() && own.saturating_add(1) >= film.count(track) {
+        After::End
+    } else if film.is_packed() {
+        After::Rest
+    } else {
+        After::Packet
+    };
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    Ok(Some(Packet { shown, size, heard: voice.decode(&bytes, ends)? }))
+    Ok(Some(Packet { shown, size, heard: voice.decode(&bytes, after)? }))
 }
 
 /// Samples a second, by the first frames. None where they do not tell.

@@ -195,7 +195,7 @@ plant_mp3_begins_too_late() { sed -i 's/^            Self::Mpeg(_) => paranoid_m
 plant_slider_does_nothing() { sed -i 's/^                self.volume.set(to);$/                self.volume.set(to.max(100));/' "$player"; }
 plant_always_opened_paused() { sed -i 's/^    pace.set_on(!request.is_paused);$/    pace.set_on(!request.is_paused \&\& request.at > Offset::from_nanos(u64::MAX - 1));/' "$player"; }
 plant_first_sound_missing() { sed -i 's/^            self.begin(line.film, line.seen);$/            self.begin(Offset::from_nanos(line.film.nanos().saturating_add(40_000_000)), line.seen);/' "$pace"; }
-plant_split_frames_lost() { sed -i 's/^    let ends = !film.is_packed() || .*;$/    let ends = !film.is_packed() || own < film.count(track);/' "$sound"; }
+plant_split_frames_lost() { sed -i 's/^    } else if film.is_packed() {$/    } else if film.is_packed() \&\& own >= film.count(track) {/' "$sound"; }
 plant_last_picture_by_file_order() { sed -i 's/^            let before = self.beside(number, true).and_then(|own| self.sample(own));$/            let before = number.checked_sub(1).and_then(|own| self.sample(own));/' "$film"; }
 plant_packets_not_taken_apart() { sed -i 's/^    if !index.is_packed() {$/    if !index.is_packed() || there > 0 {/' "$index"; }
 plant_mpeg1_colours_aside() { sed -i 's/^    let across = across.map(|place| place != Place::Middle);$/    let across = across.map(|place| place != Place::Middle || size.0 > 0);/' crates/paint/src/lib.rs; }
@@ -272,3 +272,4 @@ plant_far_and_by_our_decoder() { sed -i 's/^        needs.is_some_and(|own| own.
 plant_tones_in_octaves_only() { sed -i 's/^        let part = if self.is_even {$/        let part = if self.is_even \&\& tone < 0.0 {/' crates/graph/src/layout.rs; }
 plant_columns_of_other_scales() { sed -i 's/^        if self.size != size || self.scales != scales {$/        if self.size != size {/' crates/helper/src/drawn.rs; }
 plant_scales_not_chosen() { sed -i 's/^            self.scales = scales;$/            self.scales = other(scales);/' "$player"; }
+plant_first_packet_believed() { sed -i 's/^        let early = if own == 0 \&\& wanders.is_some() { self.early(shown, \&heard) } else { 0 };$/        let early = if own == 0 \&\& wanders.is_none() { self.early(shown, \&heard) } else { 0 };/' "$sound"; }

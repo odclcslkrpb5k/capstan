@@ -625,3 +625,12 @@ given, load 3 to 4, 12 starts each, before and after by turns; ms, median / p95:
 
 This is the second of two rounds. In the first, with more load, a median at 1080p was 230 after and 217 before, and all others at an offset were better too. With 12 starts the p95 is
 the slowest one.
+
+## Windows Media Audio after a jump (2026-12-28)
+
+**Question:** is the sound of real files in its place after a jump?
+
+**Answer: yes, as far as such a file says.** Six files of others (versions 1 and 2, 16,000 to 44,100 samples a second), in each nine jumps compared with the same place as it is heard from
+the start. In the three without the format's own noise each was the same to five decimals, and 962 samples off at the most (22 ms); most were less than 50 off. That is the files' doing: the time
+of a packet wanders by up to 28 ms from the samples before it, and after a jump there is nothing else to go by. In the other three the noise is another after a jump, as nothing says where
+it was, so the place could not be told exactly.

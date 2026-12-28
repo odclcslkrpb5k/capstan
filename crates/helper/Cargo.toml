@@ -9,7 +9,7 @@ publish.workspace = true
 
 [features]
 # AAC sound, and H.264 and HEVC films. They are under patents, so they are only built in when that is asked for:
-# docs/plan.md, section 8. So are DTS, TrueHD and VC-1, of whose patents nobody here can say that all are over.
+# docs/plan.md, section 8. So are DTS, TrueHD, VC-1 and WMA, of whose patents nobody here can say that all are over.
 aac = ["dep:paranoid-aac"]
 dts = ["dep:paranoid-dts"]
 truehd = ["dep:paranoid-truehd"]
@@ -19,6 +19,8 @@ chip = ["h264", "dep:capstan-coded"]
 hevc = ["dep:paranoid-hevc", "paranoid-film/hevc"]
 # Windows Media Video 9, and what early Blu-rays have.
 vc1 = ["dep:paranoid-vc1"]
+# Its sound, Windows Media Audio.
+wma = ["dep:paranoid-wma"]
 
 [dependencies]
 capstan-coded = { workspace = true, optional = true }
@@ -43,6 +45,7 @@ paranoid-prores.workspace = true
 paranoid-mpa.workspace = true
 paranoid-truehd = { workspace = true, optional = true }
 paranoid-vorbis.workspace = true
+paranoid-wma = { workspace = true, optional = true }
 paranoid-mpeg2.workspace = true
 paranoid-mpeg4.workspace = true
 paranoid-opus.workspace = true
