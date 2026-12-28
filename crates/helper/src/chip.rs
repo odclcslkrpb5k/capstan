@@ -16,6 +16,7 @@ use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 
 use capstan_coded::{Call, Made, SURFACES, Start};
 
@@ -313,20 +314,18 @@ impl Chip {
     /// The part of the picture that was handed over last that is to be seen: light, and both colours.
     fn planes(&self, part: Part) -> Result<[(Part, Plane); 3], Cannot> {
         let [across, high] = [self.start.width, self.start.height].map(usize::from);
-        // A row has both colours of a pair of pixels, and then of the next.
         let half = part.halved();
-        let both =
-            Part { width: half.width.saturating_mul(2), left: half.left.saturating_mul(2), ..half };
+        let from = (&self.picture, across);
         let place = across.saturating_mul(high);
-        let [light, blue, red] = if self.start.is_deep {
-            let light = part.read_wide(&self.picture, (0, across))?;
-            let [blue, red] = apart(&both.read_wide(&self.picture, (place, across))?)?;
-            [light, blue, red].map(Plane::Wide)
+        // One thread for each half of the bytes or so.
+        let (light, colours) = if self.start.is_deep {
+            let colours = || half.colours(from, place, wide).map(|own| own.map(Plane::Wide));
+            both(|| part.light(from, wide).map(Plane::Wide), colours)?
         } else {
-            let light = part.read(&self.picture, (0, across))?;
-            let [blue, red] = apart(&both.read(&self.picture, (place, across))?)?;
-            [light, blue, red].map(Plane::Narrow)
+            let colours = || half.colours(from, place, narrow).map(|own| own.map(Plane::Narrow));
+            both(|| part.light(from, narrow).map(Plane::Narrow), colours)?
         };
+        let [blue, red] = colours;
         Ok([(part, light), (half, blue), (half, red)])
     }
 
@@ -650,48 +649,102 @@ impl Part {
         }
     }
 
-    /// Reads it from a plane that begins at a place, with so many samples in a line.
-    fn read(self, from: &File, (place, across): (usize, usize)) -> Result<Vec<u8>, Cannot> {
-        let mut to = Vec::new();
-        let length = self.width.saturating_mul(self.height);
-        to.try_reserve_exact(length).map_err(|_error| Cannot)?;
-        to.resize(length, 0);
-        // With nothing to leave out between lines they are read as one.
-        let each = if self.width == across { length } else { self.width };
-        for (lines, to) in to.chunks_mut(each.max(1)).enumerate() {
-            let at = self.top.saturating_add(lines).saturating_mul(across);
-            let at = at.saturating_add(self.left).saturating_add(place);
-            let at = u64::try_from(at).map_err(|_too_far| Cannot)?;
-            from.read_exact_at(to, at).map_err(|_error| Cannot)?;
-        }
+    /// Reads the brightness from a picture that has so many samples in a line. `sample` makes one of its bytes.
+    fn light<T, const BYTES: usize>(
+        self,
+        from: (&File, usize),
+        sample: impl Fn([u8; BYTES]) -> T,
+    ) -> Result<Vec<T>, Cannot> {
+        let mut to = self.room()?;
+        self.pieces(from, 0, BYTES, |bytes| {
+            to.extend(bytes.as_chunks().0.iter().map(|own| sample(*own)));
+        })?;
         Ok(to)
     }
 
-    /// The same of samples with 10 bits, which are the upper ones of two bytes.
-    fn read_wide(self, from: &File, (place, across): (usize, usize)) -> Result<Vec<u16>, Cannot> {
-        /// Bits below those that count.
-        const EMPTY: u32 = 6;
-        let twice = |own: usize| own.saturating_mul(2);
-        let bytes = Self { left: twice(self.left), width: twice(self.width), ..self };
-        let bytes = bytes.read(from, (twice(place), twice(across)))?;
+    /// Reads both colours, that come in turn, from a place on: where the brightness ends, of which a line is as long.
+    fn colours<T, const BYTES: usize>(
+        self,
+        from: (&File, usize),
+        place: usize,
+        sample: impl Fn([u8; BYTES]) -> T,
+    ) -> Result<[Vec<T>; 2], Cannot> {
+        let (mut blue, mut red) = (self.room()?, self.room()?);
+        let pairs =
+            Self { left: self.left.saturating_mul(2), width: self.width.saturating_mul(2), ..self };
+        pairs.pieces(from, place, BYTES, |bytes| {
+            let (own, _) = bytes.as_chunks::<BYTES>().0.as_chunks::<2>();
+            blue.extend(own.iter().map(|own| sample(own[0])));
+            red.extend(own.iter().map(|own| sample(own[1])));
+        })?;
+        Ok([blue, red])
+    }
+
+    /// Room for its samples.
+    fn room<T>(self) -> Result<Vec<T>, Cannot> {
         let mut to = Vec::new();
-        to.try_reserve_exact(bytes.len() / 2).map_err(|_error| Cannot)?;
-        to.extend(bytes.as_chunks().0.iter().map(|own| u16::from_le_bytes(*own) >> EMPTY));
+        to.try_reserve_exact(self.width.saturating_mul(self.height)).map_err(|_error| Cannot)?;
         Ok(to)
+    }
+
+    /// Reads it from a plane that begins at a place, with so many samples in a line and bytes in a sample, and hands on one piece after another.
+    fn pieces(
+        self,
+        (from, across): (&File, usize),
+        place: usize,
+        bytes: usize,
+        mut each: impl FnMut(&[u8]),
+    ) -> Result<(), Cannot> {
+        let mut piece = Vec::new();
+        piece.try_reserve_exact(PIECE).map_err(|_error| Cannot)?;
+        piece.resize(PIECE, 0);
+        // With nothing to leave out between lines they are read as one.
+        let (lines, length) = if self.width == across {
+            (1, self.width.saturating_mul(self.height))
+        } else {
+            (self.height, self.width)
+        };
+        for line in 0..lines {
+            let at = self.top.saturating_add(line).saturating_mul(across);
+            let at = at.saturating_add(self.left).saturating_add(place).saturating_mul(bytes);
+            let end = at.saturating_add(length.saturating_mul(bytes));
+            for at in (at..end).step_by(PIECE) {
+                let to = piece.get_mut(..end.saturating_sub(at).min(PIECE)).ok_or(Cannot)?;
+                let at = u64::try_from(at).map_err(|_too_far| Cannot)?;
+                from.read_exact_at(to, at).map_err(|_error| Cannot)?;
+                each(to);
+            }
+        }
+        Ok(())
     }
 }
 
-/// Both colours, that come in turn.
-fn apart<T: Copy>(both: &[T]) -> Result<[Vec<T>; 2], Cannot> {
-    let mut colours = [Vec::new(), Vec::new()];
-    for own in &mut colours {
-        own.try_reserve_exact(both.len() / 2).map_err(|_error| Cannot)?;
-    }
-    let [blue, red] = &mut colours;
-    let (pairs, _) = both.as_chunks::<2>();
-    blue.extend(pairs.iter().map(|own| own[0]));
-    red.extend(pairs.iter().map(|own| own[1]));
-    Ok(colours)
+/// So many bytes of a picture are read at a time: few enough that they are still in the processor's own memory (256 KiB in those of 2015) as
+/// they are taken apart, and enough that asking the system for them costs next to nothing. Two samples of two bytes fit whole.
+const PIECE: usize = 1 << 16;
+
+/// A sample of 8 bits.
+fn narrow([own]: [u8; 1]) -> u8 {
+    own
+}
+
+/// A sample of 10 bits, which are the upper ones of two bytes.
+fn wide(own: [u8; 2]) -> u16 {
+    /// Bits below those that count.
+    const EMPTY: u32 = 6;
+    u16::from_le_bytes(own) >> EMPTY
+}
+
+/// Does the first on a thread of its own, and the other here meanwhile. Without a thread there is no picture.
+fn both<A: Send, B>(
+    first: impl FnOnce() -> Result<A, Cannot> + Send,
+    other: impl FnOnce() -> Result<B, Cannot>,
+) -> Result<(A, B), Cannot> {
+    thread::scope(|scope| {
+        let there = thread::Builder::new().spawn_scoped(scope, first).map_err(|_error| Cannot)?;
+        let here = other();
+        Ok((there.join().map_err(|_panic| Cannot)??, here?))
+    })
 }
 
 #[cfg(test)]
@@ -701,7 +754,6 @@ mod tests {
     use std::os::fd::{AsFd as _, OwnedFd};
     use std::path::Path;
     use std::process::{Command, Stdio};
-    use std::thread;
     use std::time::Instant;
 
     use capstan_coded::Codec;
@@ -763,6 +815,52 @@ mod tests {
         let own = needed(&BTreeSet::from([9, 11]), uses);
         let own: Vec<_> = own.into_iter().map(|own| (own.0, Vec::from_iter(own.1))).collect();
         assert_eq!(own, [(9, vec![1, 6, 9, 10]), (11, vec![1, 9, 10])]);
+    }
+
+    /// What is to be seen of a picture is read sample by sample, however large it is and whatever is left out at its sides.
+    #[test]
+    fn a_part_of_a_picture_is_read_as_it_lies() {
+        for (across, high) in [(64_usize, 48_usize), (400, 200)] {
+            // Two bytes for each sample, with nothing in the lower 6 bits, and half as many again for the colours.
+            let count = across * high / 2 * 3;
+            let bytes: Vec<u8> = (0..count)
+                .flat_map(|own| (u16::try_from(own * 7919 % 1021).unwrap() << 6).to_le_bytes())
+                .collect();
+            let file = memory("picture");
+            file.write_all_at(&bytes, 0).unwrap();
+            let byte = |at: usize| bytes[at];
+            let number = |at: usize| u16::from_le_bytes([bytes[2 * at], bytes[2 * at + 1]]) >> 6;
+            for (left, top, width, height) in
+                [(0, 0, across, high), (0, 4, across, high - 8), (6, 2, across - 10, high - 2)]
+            {
+                let part = Part { left, top, width, height };
+                let half = part.halved();
+                let place = |x: usize, y: usize| (top + y) * across + left + x;
+                let light: Vec<_> =
+                    (0..height).flat_map(|y| (0..width).map(move |x| place(x, y))).collect();
+                let colour = |second: usize| {
+                    let row = move |y: usize| (high + top / 2 + y) * across + left + second;
+                    (0..half.height)
+                        .flat_map(move |y| (0..half.width).map(move |x| row(y) + 2 * x))
+                        .collect::<Vec<_>>()
+                };
+                let from = (&file, across);
+                let own = part.light(from, narrow).unwrap();
+                assert!(own.iter().copied().eq(light.iter().map(|at| byte(*at))));
+                let own = part.light(from, wide).unwrap();
+                assert!(own.iter().copied().eq(light.iter().map(|at| number(*at))));
+                let own = half.colours(from, across * high, narrow).unwrap();
+                assert_eq!(
+                    own,
+                    [0, 1].map(|own| colour(own).into_iter().map(byte).collect::<Vec<_>>())
+                );
+                let own = half.colours(from, across * high, wide).unwrap();
+                assert_eq!(
+                    own,
+                    [0, 1].map(|own| colour(own).into_iter().map(number).collect::<Vec<_>>())
+                );
+            }
+        }
     }
 
     fn memory(name: &str) -> File {

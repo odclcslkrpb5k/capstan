@@ -686,3 +686,37 @@ window, two runs each by turns. Pictures a second as fast as they come, and in b
 
 Most of it comes from what is begun ahead: in an earlier trial with a decoder that was not finished, one run each, 1080p came from 43 to 47 by the decoder alone, and to 60 with that. The p95 is high
 as pictures are stored in another order than they are shown: one waits for several, and the next few are there. Where the film does not simply play on, nothing is begun ahead.
+
+## Pictures from the graphics processor, read in pieces (2026-12-28)
+
+**Question:** 2160p with 10 bits played no faster by the graphics processor than by our decoder. Is it because such a picture went through memory three times, 25 MB each time: read whole,
+made into numbers, and its colours taken apart?
+
+**Answer: in part.** Now 64 KiB are read at a time and taken apart while they are in the processor's own memory, the brightness on one thread and the colours on another. `measure` with
+`--decode gpu`'s program, films of HEVC with 60 pictures a second, painted at 1920x1080, a laptop with an i7-8650U and its UHD Graphics 620, helper for x86-64-v3, load 0.6 to 2.1, no window, two
+runs each by turns. Pictures a second as fast as they come, and in brackets the ms to the next, median / p95:
+
+| | before | in pieces |
+|---|---|---|
+| 1080p, 10 bits | 79, 79 (12 / 17, 12 / 17) | 82, 86 (11 / 18, 11 / 16) |
+| 2160p, 8 bits | 54, 52 (17 / 28, 17 / 31) | 57, 58 (16 / 26, 16 / 26) |
+| 2160p, 10 bits | 29, 29 (31 / 53, 31 / 53) | 36, 36 (25 / 40, 25 / 39) |
+
+What is left was not taken apart yet. The driver's program makes a picture, copies it, and only then hears of the next one: those could overlap.
+
+## Large pages of memory (2026-12-28)
+
+**Question:** paranoid-codecs decoded 2160p 5 to 9% faster where glibc asks for pages of 2 MB (`glibc.malloc.hugetlb=1`). Does a film play faster by it?
+
+**Answer: no.** The same films, laptop and `measure` as in the trial before, load 0.6 to 2, by turns; one run each, and a second of those with two numbers. Pictures a second:
+
+| | small pages | large pages |
+|---|---|---|
+| 2160p, 8 bits, our decoder | 44, 36 | 45, 35 |
+| 2160p, 10 bits, our decoder | 31, 31 | 30 |
+| 1080p, 10 bits, our decoder | 59 | 59 |
+| 2160p, 8 bits, graphics processor | 57, 59 | 53, 52 |
+| 2160p, 10 bits, graphics processor | 36 | 35 |
+| 1080p, 10 bits, graphics processor | 87 | 90 |
+
+With the graphics processor the p95 of 2160p rose from 22 to 39 ms to 52 to 70. So it stays as it was.

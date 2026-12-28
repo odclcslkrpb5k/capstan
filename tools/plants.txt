@@ -250,3 +250,4 @@ newer_helper_not_installed|installing|the helper for newer processors is not bes
 old_helper_installed|installing|an old helper came with version 2
 rows_of_two_kinds|tests|rows_that_do_not_fit_are_refused
 drag_begins_the_next|tests|the_next_pictures_are_read_while_it_plays
+chip_picture_not_cut|tests|a_part_of_a_picture_is_read_as_it_lies

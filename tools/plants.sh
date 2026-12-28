@@ -288,3 +288,4 @@ plant_newer_helper_not_installed() { sed -i 's/^  more+=(".newer")$/  :/' tools/
 plant_old_helper_installed() { sed -i 's/ -ot \(.*capstan-helper \]\]\)/ -ef \1/' tools/install; }
 plant_rows_of_two_kinds() { sed -i 's/^    (0..height).all(|number| kind(rows.row(number)) == (is_narrow, width))$/    (0..height).all(|number| kind(rows.row(number)).1 == width || !is_narrow)/' crates/paint/src/lib.rs; }
 plant_drag_begins_the_next() { sed -i 's/^        let begun = if wish.which == Which::Exact { self.begun } else { 0 };$/        let begun = if wish.which == Which::Near { self.begun } else { 0 };/' "$film"; }
+plant_chip_picture_not_cut() { sed -i 's/^            let at = at.saturating_add(self.left).saturating_add(place)/            let at = at.saturating_add(place)/' "$chip"; }
