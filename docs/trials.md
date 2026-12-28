@@ -458,3 +458,20 @@ All 150 took 385 ms without the copy, 2.6 ms each. Starting the driver took 5 to
 
 **Not answered:** HEVC; fields that are pictures of their own; drivers of other makers, whose `ioctl`s are others; damaged films; what a second program that
 uses the graphics processor does to these times; 4K.
+
+## Painting a picture that is larger than its window
+
+**Question:** a picture of 2160p took longer to paint into a window of 1080p than one of 1080p. Why?
+
+**Answer: averaging the samples that fall on one pixel was done on one thread, with a division for each.** It is done on all threads now, and by a
+multiplication, whose results are the same for each sum that there can be (`a_quick_average_is_exact`). A desktop with an i7-6700T
+(4 cores, 8 threads), other programs at work, load 5.9 before and 7.0 after; `speed 60`, so n 60 each; ms:
+
+| Window | Threads | Before: least, median, p95 | After: least, median, p95 |
+|---|---|---|---|
+| 1920x1080 | 1 | 46.2, 84.8, 94.8 | 18.6, 18.8, 20.9 |
+| 1920x1080 | 4 | 39.0, 71.0, 86.1 | 9.6, 9.8, 15.7 |
+| 1280x720 | 4 | 24.1, 24.7, 34.5 | 11.8, 18.2, 33.8 |
+| 2560x1440 | 4 | 27.5, 34.5, 61.5 | 21.4, 24.1, 55.0 |
+
+In the last window no two whole samples fall on a pixel, so nothing is averaged there and the difference is the load's.

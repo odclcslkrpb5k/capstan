@@ -146,7 +146,7 @@ plant_late_ones_not_left_out() { sed -i 's/{ until.max(line.at(now)) }$/{ until.
 plant_open_group_entered_late() { sed -i 's/^        let is_led = shown(wanted) < shown(first);$/        let is_led = shown(wanted) < shown(first).min(None);/' "$film"; }
 plant_frames_counted_twice() { sed -i 's/count.set(count.get().saturating_add(1));/count.set(count.get().saturating_add(4));/' "$film"; }
 plant_settings_not_looked_at() { sed -i 's/^        own.new_run()?;$/        drop(own.new_run());/' "$film"; }
-plant_bytes_averaged_otherwise() { sed -i 's/Samples::Narrow(own) => averages(own, (width, height), block),/Samples::Narrow(own) => averages(own, (width, height), (block.1, block.0)),/' "$paint_scale"; }
+plant_bytes_averaged_otherwise() { sed -i 's/Samples::Narrow(own) => averages(own, (width, height), block, threads),/Samples::Narrow(own) => averages(own, (width, height), (block.1, block.0), threads),/' "$paint_scale"; }
 plant_option_always_on() { sed -i 's/^h264 = \["dep:paranoid-h264", .*$/default = ["h264"]\n&/' crates/helper/Cargo.toml; }
 plant_sound_goes_on_from_elsewhere() { sed -i 's/^        if self.at != Some(from) {$/        if self.at.is_none() {/' "$sound"; }
 plant_sound_without_what_leads_to_it() { sed -i 's/^        self.next = own.saturating_sub(.*;$/        self.next = own.max(lead.packets);/' "$sound"; }
@@ -229,3 +229,4 @@ plant_older_text_missed() { sed -i 's/^const BEFORE: u64 = 10 \* SECOND;$/const 
 plant_text_past_its_end() { sed -i 's/ \&\& self.at < own.until);$/ \&\& self.at <= own.until);/' "$subtitles"; }
 plant_subtitles_of_another_film() { sed -i 's/^            \&\& rest.is_some_and(|own| own.first() == Some(\&b.\..))$/            \&\& rest.is_some_and(|own| !own.is_empty())/' "$subtitles"; }
 plant_subtitles_stay_behind() { sed -i 's/^                self.subtitles.see(at);$/                self.subtitles.see(at.min(Offset::default()));/' "$player"; }
+plant_average_rounded_wrong() { sed -i 's/factor: (1_u64 << Self::POINT).div_ceil(count) }$/factor: (1_u64 << Self::POINT).div_euclid(count) }/' "$paint_scale"; }

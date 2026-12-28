@@ -15,7 +15,7 @@ capstan-keeper-proof::bin/capstan-keeper-proof 0
 capstan-keeper-proof::keeper 16
 capstan-keeper-proof::listener 5
 capstan-keeper-proof::speller 2
-capstan-paint 2
+capstan-paint 4
 capstan-paint::paint 17
 capstan-sound 10
 capstan-sound::voice 8

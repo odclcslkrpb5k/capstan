@@ -138,7 +138,7 @@ pub fn paint(
     // Whole blocks of pixels that would fall on one.
     let whole = picture.light;
     let block = (scale::block(whole.width, width), scale::block(whole.height, height));
-    let smaller = |plane| scale::smaller(plane, block, picture.fields);
+    let smaller = |plane| scale::smaller(plane, block, picture.fields, threads);
     let light = smaller(&whole)?;
     let colours = match &picture.colours {
         Some([blue, red]) => Some([smaller(blue)?, smaller(red)?]),
@@ -163,16 +163,22 @@ pub fn paint(
     };
     let each = height.div_ceil(threads.get());
     let bands = out.chunks_mut(row.saturating_mul(each));
-    let mut parts = bands.enumerate().map(|(number, band)| (number.saturating_mul(each), band));
+    let parts = bands.enumerate().map(|(number, band)| (number.saturating_mul(each), band));
+    share(parts, |(from, band)| job.band(from, row, band))
+}
+
+/// Does each part on a thread of its own, the first on this one.
+fn share<P: Send>(
+    mut parts: impl Iterator<Item = P>,
+    work: impl Fn(P) -> Result<(), Error> + Sync,
+) -> Result<(), Error> {
     let Some(first) = parts.next() else { return Ok(()) };
     thread::scope(|scope| {
-        let job = &job;
+        let work = &work;
         let others: Vec<_> = parts
-            .map(|(from, band)| {
-                thread::Builder::new().spawn_scoped(scope, move || job.band(from, row, band))
-            })
+            .map(|part| thread::Builder::new().spawn_scoped(scope, move || work(part)))
             .collect();
-        let mut done = job.band(first.0, row, first.1);
+        let mut done = work(first);
         for other in others {
             // No thread to be had is a lack of memory too, or of what the system allows.
             let one = other

@@ -87,6 +87,7 @@ pub(crate) fn smaller<'a>(
     plane: &Plane<'a>,
     block: (NonZeroUsize, NonZeroUsize),
     fields: Fields,
+    threads: NonZeroUsize,
 ) -> Result<Own<'a>, Error> {
     let (width, height) = (plane.width, plane.height);
     let block = (block.0.get(), block.1.get());
@@ -94,8 +95,8 @@ pub(crate) fn smaller<'a>(
         return Ok(Own { width, height, samples: Kept::Theirs(plane.samples), fields });
     }
     let made = match plane.samples {
-        Samples::Narrow(own) => averages(own, (width, height), block),
-        Samples::Wide(own) => averages(own, (width, height), block),
+        Samples::Narrow(own) => averages(own, (width, height), block, threads),
+        Samples::Wide(own) => averages(own, (width, height), block, threads),
     };
     let (width, height) = (width.div_ceil(block.0), height.div_ceil(block.1));
     // Rows of both times are in each average.
@@ -103,22 +104,128 @@ pub(crate) fn smaller<'a>(
     Ok(Own { width, height, samples: Kept::Made(made?), fields })
 }
 
-fn averages<T: Copy + Into<u64>>(
+/// Averages of blocks with up to so many samples are had without a division: see [`Average`].
+const QUICK: usize = 256;
+
+/// The rounded average of a full block, from the sum of its samples.
+///
+/// A processor divides one number in some twenty steps, and multiplies four in one. A sum of [`QUICK`] samples of 16 bits, and half of
+/// their count for rounding, is below 2^25. With `factor` = 2^40 / count, rounded up, the product is too large by less than sum / 2^40 < 2^-15,
+/// and a quotient that is not whole is at least 1 / count >= 2^-8 below the next whole one: so nothing is rounded up that should not be.
+struct Average {
+    half: u64,
+    factor: u64,
+}
+
+impl Average {
+    /// Bits of `factor` behind the point: enough for the reckoning above, and few enough that a product of up to 2^56 has room in 64 bits.
+    const POINT: u32 = 40;
+
+    fn new(count: usize) -> Self {
+        let count = u64::try_from(count).unwrap_or(1).max(1);
+        Self { half: count / 2, factor: (1_u64 << Self::POINT).div_ceil(count) }
+    }
+
+    fn of(&self, sum: u32) -> u16 {
+        let own = u64::from(sum).wrapping_add(self.half).wrapping_mul(self.factor);
+        u16::try_from(own.wrapping_shr(Self::POINT)).unwrap_or(u16::MAX)
+    }
+}
+
+/// Adds each `N` samples of a row to a sum, and what is left over to the last one.
+fn add<T: Copy + Into<u32>, const N: usize>(row: &[T], sums: &mut [u32]) {
+    let (whole, rest) = row.as_chunks::<N>();
+    for (sum, own) in sums.iter_mut().zip(whole) {
+        *sum = own.iter().fold(*sum, |all, one| all.wrapping_add((*one).into()));
+    }
+    if let (false, Some(last)) = (rest.is_empty(), sums.last_mut()) {
+        *last = rest.iter().fold(*last, |all, one| all.wrapping_add((*one).into()));
+    }
+}
+
+fn averages<T: Copy + Into<u32> + Sync>(
     plane: &[T],
     size: (usize, usize),
     block: (usize, usize),
+    threads: NonZeroUsize,
 ) -> Result<Vec<u16>, Error> {
     let (width, height) = (size.0.div_ceil(block.0), size.1.div_ceil(block.1));
+    let count = width.saturating_mul(height);
     let mut samples = Vec::new();
-    samples.try_reserve_exact(width.saturating_mul(height)).map_err(|_error| Error::Memory)?;
+    samples.try_reserve_exact(count).map_err(|_error| Error::Memory)?;
+    samples.resize(count, 0);
+    // Each thread has some rows of blocks.
+    let each = height.div_ceil(threads.get()).max(1);
+    let from = plane.chunks(size.0.saturating_mul(block.1).saturating_mul(each).max(1));
+    let to = samples.chunks_mut(width.saturating_mul(each).max(1));
+    let band =
+        |(from, to): (&[T], &mut [u16])| averages_of(from, (size.0, width.max(1)), block, to);
+    crate::share(from.zip(to), band)?;
+    Ok(samples)
+}
+
+/// The averages of some rows of blocks, `width` in each of `across` samples.
+fn averages_of<T: Copy + Into<u32>>(
+    plane: &[T],
+    (across, width): (usize, usize),
+    block: (usize, usize),
+    to: &mut [u16],
+) -> Result<(), Error> {
+    if block.0.saturating_mul(block.1) > QUICK {
+        return averages_of_many(plane, (across, width), block, to);
+    }
+    let mut sums = Vec::new();
+    sums.try_reserve_exact(width).map_err(|_error| Error::Memory)?;
+    // The last of a row may have fewer samples.
+    let last = across.checked_rem(block.0).filter(|own| *own > 0).unwrap_or(block.0);
+    let rows = plane.chunks(across.saturating_mul(block.1).max(1));
+    for (rows, to) in rows.zip(to.chunks_mut(width)) {
+        sums.clear();
+        sums.resize(width, 0);
+        let mut count = 0_usize;
+        for row in rows.chunks(across.max(1)) {
+            count = count.saturating_add(1);
+            // What the compiler knows the length of, it does many at once.
+            match block.0 {
+                1 => add::<T, 1>(row, &mut sums),
+                2 => add::<T, 2>(row, &mut sums),
+                3 => add::<T, 3>(row, &mut sums),
+                4 => add::<T, 4>(row, &mut sums),
+                _ => {
+                    for (sum, own) in sums.iter_mut().zip(row.chunks(block.0)) {
+                        *sum = own.iter().fold(*sum, |all, one| all.wrapping_add((*one).into()));
+                    }
+                }
+            }
+        }
+        let average = Average::new(count.saturating_mul(block.0));
+        for (to, sum) in to.iter_mut().zip(&sums) {
+            *to = average.of(*sum);
+        }
+        if let (Some(to), Some(sum)) = (to.last_mut(), sums.last()) {
+            *to = Average::new(count.saturating_mul(last)).of(*sum);
+        }
+    }
+    Ok(())
+}
+
+/// The same for blocks of any size, whose sums can be larger.
+fn averages_of_many<T: Copy + Into<u32>>(
+    plane: &[T],
+    (across, width): (usize, usize),
+    block: (usize, usize),
+    to: &mut [u16],
+) -> Result<(), Error> {
     let mut sums: Vec<(u64, u64)> = Vec::new();
     sums.try_reserve_exact(width).map_err(|_error| Error::Memory)?;
-    for rows in plane.chunks(size.0.saturating_mul(block.1).max(1)) {
+    let rows = plane.chunks(across.saturating_mul(block.1).max(1));
+    for (rows, to) in rows.zip(to.chunks_mut(width)) {
         sums.clear();
         sums.resize(width, (0, 0));
-        for row in rows.chunks(size.0.max(1)) {
+        for row in rows.chunks(across.max(1)) {
             for (sum, own) in sums.iter_mut().zip(row.chunks(block.0)) {
-                let all = own.iter().fold(0_u64, |all, one| all.wrapping_add((*one).into()));
+                let all =
+                    own.iter().fold(0_u64, |all, one| all.wrapping_add(u64::from((*one).into())));
                 sum.0 = sum.0.wrapping_add(all);
                 sum.1 = sum.1.wrapping_add(u64::try_from(own.len()).unwrap_or(1));
             }
@@ -127,9 +234,11 @@ fn averages<T: Copy + Into<u64>>(
             let rounded = sum.wrapping_add(count.wrapping_shr(1));
             u16::try_from(rounded.checked_div(*count).unwrap_or(0)).unwrap_or(u16::MAX)
         };
-        samples.extend(sums.iter().map(average));
+        for (to, own) in to.iter_mut().zip(sums.iter().map(average)) {
+            *to = own;
+        }
     }
-    Ok(samples)
+    Ok(())
 }
 
 /// For each of `to` pixels, where it lies among `count` samples of a plane, whose light has `light` of
@@ -322,6 +431,67 @@ mod tests {
         for to in [7, 9, 15, 17, 32] {
             let own = Columns::new(taps(16, 16, to, None).unwrap());
             assert!(matches!(own, Columns::Any(_)), "{to}: {own:?}");
+        }
+    }
+
+    /// Whatever the block, the size and the threads, each average is the one that a division gives.
+    #[test]
+    fn averages_are_those_of_a_division() {
+        let threads = |own| NonZeroUsize::new(own).unwrap();
+        for (width, height) in [(1_usize, 1_usize), (7, 5), (48, 31), (65, 64)] {
+            // The largest there are among them, as those have the largest sums.
+            let wide: Vec<u16> = (0..width * height)
+                .map(|own| {
+                    if own % 5 == 0 {
+                        u16::MAX
+                    } else {
+                        u16::try_from(own * 7919 % 65_521).unwrap()
+                    }
+                })
+                .collect();
+            let narrow: Vec<u8> = wide.iter().map(|own| own.to_le_bytes()[1]).collect();
+            for block in (1..20).flat_map(|across| (1..20).map(move |down| (across, down))) {
+                let average = |at: usize| {
+                    let (x, y) = (at % width.div_ceil(block.0), at / width.div_ceil(block.0));
+                    let rows = y * block.1..((y + 1) * block.1).min(height);
+                    let columns = x * block.0..((x + 1) * block.0).min(width);
+                    let count = rows.len() * columns.len();
+                    let sum = |of: &dyn Fn(usize) -> usize| -> usize {
+                        rows.clone()
+                            .flat_map(|y| columns.clone().map(move |x| y * width + x))
+                            .map(of)
+                            .sum()
+                    };
+                    let own = [sum(&|at| wide[at].into()), sum(&|at| narrow[at].into())];
+                    own.map(|sum| u16::try_from((sum + count / 2) / count).unwrap())
+                };
+                let count = width.div_ceil(block.0) * height.div_ceil(block.1);
+                let right: Vec<_> = (0..count).map(average).collect();
+                for own in [1, 3] {
+                    let one = averages(&wide, (width, height), block, threads(own)).unwrap();
+                    let other = averages(&narrow, (width, height), block, threads(own)).unwrap();
+                    let made: Vec<_> =
+                        one.into_iter().zip(other).map(|own| [own.0, own.1]).collect();
+                    assert_eq!(made, right, "{width}x{height} by {block:?}");
+                }
+            }
+        }
+    }
+
+    /// Any sum of so few samples: at each step of the quotient, where rounding could go wrong.
+    #[test]
+    fn a_quick_average_is_exact() {
+        for count in 1..=QUICK {
+            let average = Average::new(count);
+            let most = usize::from(u16::MAX) * count;
+            for sum in (0..=usize::from(u16::MAX)).step_by(37).flat_map(|own| {
+                let edge = own * count + count.div_ceil(2);
+                [edge.saturating_sub(1), edge, edge + 1]
+            }) {
+                let sum = sum.min(most);
+                let right = u16::try_from((sum + count / 2) / count).unwrap();
+                assert_eq!(average.of(u32::try_from(sum).unwrap()), right, "{sum} / {count}");
+            }
         }
     }
 }

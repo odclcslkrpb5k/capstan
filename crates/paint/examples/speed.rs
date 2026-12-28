@@ -1,4 +1,4 @@
-//! Times painting: `speed ROUNDS`. A 1080p picture with halved colours, at its own size and at others,
+//! Times painting: `speed ROUNDS`. A 1080p picture with halved colours, at its own size and at others, and one of 2160p in smaller windows,
 //! on one thread and on four, from samples of 16 bits and of 8. Milliseconds: least, median and 95th percentile. Other
 //! programs disturb the first of these least.
 
@@ -17,25 +17,30 @@ fn samples(count: usize) -> Vec<u8> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let rounds: usize = std::env::args().nth(1).ok_or("speed ROUNDS")?.parse()?;
+    let large = [3840 * 2160, 1920 * 1080, 1920 * 1080].map(samples);
+    println!("2160p from 8 bits");
+    let narrow = large.each_ref().map(|own| Samples::Narrow(own));
+    time(narrow, Fields::One, (3840, 2160), rounds)?;
     let (light, blue, red) = (samples(1920 * 1080), samples(960 * 540), samples(960 * 540));
     println!("from 8 bits");
     let narrow = [&light, &blue, &red].map(|own| Samples::Narrow(own));
-    time(narrow, Fields::One, rounds)?;
+    time(narrow, Fields::One, (1920, 1080), rounds)?;
     println!("from 8 bits, in two fields");
-    time(narrow, Fields::UpperFirst, rounds)?;
+    time(narrow, Fields::UpperFirst, (1920, 1080), rounds)?;
     let wide = [light, blue, red].map(|own| own.into_iter().map(u16::from).collect::<Vec<_>>());
     println!("from 16 bits");
-    time(wide.each_ref().map(|own| Samples::Wide(own)), Fields::One, rounds)
+    time(wide.each_ref().map(|own| Samples::Wide(own)), Fields::One, (1920, 1080), rounds)
 }
 
 fn time(
     [light, blue, red]: [Samples<'_>; 3],
     fields: Fields,
+    (across, down): (usize, usize),
     rounds: usize,
 ) -> Result<(), Box<dyn Error>> {
-    let small = |samples| Plane { width: 960, height: 540, samples };
+    let small = |samples| Plane { width: across / 2, height: down / 2, samples };
     let picture = Picture {
-        light: Plane { width: 1920, height: 1080, samples: light },
+        light: Plane { width: across, height: down, samples: light },
         colours: Some([small(blue), small(red)]),
         halved: (true, true),
         depth: 8,
