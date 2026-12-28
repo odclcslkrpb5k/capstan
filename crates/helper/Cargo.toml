@@ -9,8 +9,10 @@ publish.workspace = true
 
 [features]
 # AAC sound, and H.264 and HEVC films. They are under patents, so they are only built in when that is asked for:
-# docs/plan.md, section 8.
+# docs/plan.md, section 8. So are DTS and TrueHD, of whose patents nobody here can say that all are over.
 aac = ["dep:paranoid-aac"]
+dts = ["dep:paranoid-dts"]
+truehd = ["dep:paranoid-truehd"]
 h264 = ["dep:paranoid-h264", "paranoid-film/h264"]
 # H.264 by the graphics processor, where there is one that can: another program has its driver.
 chip = ["h264", "dep:capstan-coded"]
@@ -26,11 +28,13 @@ paranoid-aac = { workspace = true, optional = true }
 paranoid-ac3.workspace = true
 paranoid-alac.workspace = true
 paranoid-av1.workspace = true
+paranoid-dts = { workspace = true, optional = true }
 paranoid-film.workspace = true
 paranoid-h264 = { workspace = true, optional = true }
 paranoid-hevc = { workspace = true, optional = true }
 paranoid-flac.workspace = true
 paranoid-mpa.workspace = true
+paranoid-truehd = { workspace = true, optional = true }
 paranoid-vorbis.workspace = true
 paranoid-mpeg2.workspace = true
 paranoid-opus.workspace = true

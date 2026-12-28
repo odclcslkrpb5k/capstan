@@ -17,7 +17,7 @@ In priority order, it aims for:
 
 **Status: begun.** It plays films in MP4, Matroska (`.mkv`, `.webm`) and MPEG's own files (`.mpg`, `.vob`, `.ts`): AV1, VP9, VP8, MPEG-1 and
 MPEG-2, and H.264 and HEVC if built for it, with sound in AC-3, E-AC-3 (Dolby
-Digital), MP2, MP3, Opus, Vorbis, FLAC, ALAC or not compressed at all, and AAC if built for it, and subtitles that are text (SRT, WebVTT, ASS and SSA): `capstan [--at TIME] [--paused] FILE`. A film plays as
+Digital), MP2, MP3, Opus, Vorbis, FLAC, ALAC or not compressed at all, and AAC, DTS (with DTS-HD) and Dolby TrueHD if built for it, and subtitles that are text (SRT, WebVTT, ASS and SSA): `capstan [--at TIME] [--paused] FILE`. A film plays as
 it is opened, unless `--paused` is given. The space bar plays and stops. Drag the shuttle, or use the keys: left and right for five seconds, `,` and
 `.` for one picture, a wheel or two fingers over the picture (an inch is some 15 seconds, or a tenth of that with Shift; down or to the right is on), Home and End, up and down for louder and softer (or the slider; above 100% soft films get louder, and what is loud is not cut off), `m` to mute, `a` for another sound track, `v` for subtitles (off at first; the next ones, or none after the last: first those in files beside the film that are called like it, as `film.srt` or `film.en.vtt`, then those that the film has; the list in the controls has all of them by name), `f` for the whole screen, `r` and `R` to turn the film clockwise and back, `i` for all that is known of the film (its format, colours and bit rates, and what it says about itself, such as when, where and with what it was made: what is selected there can be copied, or all of it), and `q` to quit. To go to a time, type it, as in
 `1:23:45.678`, and press Enter. [The plan](docs/plan.md) has the design, the milestones, and what is
@@ -32,11 +32,11 @@ built on [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs) and
 `cargo build --release` makes `capstan` and `capstan-helper`, which belong side by side. With `--features capstan-chip/va,capstan-helper/chip` it also makes `capstan-chip`, by which
 `--decode gpu` has the graphics processor decode H.264; that needs libva and libclang to build, and has been tried with Intel's driver only.
 
-H.264, HEVC and AAC are build options, off by default, as they are covered by patents in many countries. Whether you
+H.264, HEVC and AAC are build options, off by default, as they are covered by patents in many countries. So are DTS and TrueHD, which may be. Whether you
 need a licence depends on where you are and what you do with it:
 
 ```sh
-cargo build --release --features capstan-helper/h264,capstan-helper/hevc,capstan-helper/aac
+cargo build --release --features capstan-helper/h264,capstan-helper/hevc,capstan-helper/aac,capstan-helper/dts,capstan-helper/truehd
 ```
 
 Then `tools/install` puts it into `~/.local`, with an entry in the desktop's menu; `--prefix DIR` puts it elsewhere, and `--uninstall` removes it.

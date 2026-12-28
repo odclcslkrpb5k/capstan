@@ -107,6 +107,12 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::TransportStream => "MPEG transport stream, as it is broadcast",
         Container::Bare => "pictures alone, in no container",
         Container::Ogg => "Ogg",
+        Container::Wav => "WAV",
+        Container::Aiff => "AIFF",
+        Container::Caf => "Core Audio (CAF)",
+        Container::Au => "AU",
+        Container::Flac => "FLAC, sound alone",
+        Container::Frames => "sound alone, in no container",
         _ => "another",
     });
     page.row("Type", kind);

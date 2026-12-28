@@ -239,3 +239,4 @@ plant_chip_believed() { sed -i 's/^            if ours.planes != made.planes {$/
 plant_chip_asked_again() { sed -i 's/^                    \*self.lent.borrow_mut() = Lent::None;$/                    drop(self.lent.borrow_mut());/' "$chip"; }
 plant_chip_lent_again() { sed -i 's/^                self.no_chip = true;$/                self.no_chip = false;/' "$keeper"; }
 plant_chip_gone_unsaid() { sed -i 's/^            if !is_told \&\& playing.is_alone() {$/            if !is_told \&\& !playing.is_alone() {/' "$helper_main"; }
+plant_truehd_begins_too_late() { sed -i 's/^            Self::TrueHd(_) => paranoid_truehd::LEAD,$/            Self::TrueHd(_) => 1,/' "$codecs_of_sound"; }

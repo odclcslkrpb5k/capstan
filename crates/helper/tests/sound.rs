@@ -234,24 +234,70 @@ fn flac_and_vorbis_are_where_the_film_has_them() {
 }
 
 /// But for the thousandths of a second that Matroska counts in: the tone goes on as it does in the whole film, and nothing is missing.
-#[test]
-fn vorbis_is_the_same_from_wherever_it_begins() {
-    let film = Film::new("vorbis-from", &bytes(VORBIS[0]));
+fn is_the_same_but_for_its_clock(name: &str, film: &str, places: &[u64]) {
+    let film = Film::new(name, &bytes(film));
     let mut listener = film.listen();
     let all = all(&mut listener);
-    for from in [50_000_u64, 61_003, 72_500, 80_000, 99_999] {
+    for &from in places {
         let own = listener.block(from).unwrap();
         let at = usize::try_from(from).unwrap();
         // Half a thousandth of a second, for the place of the packet and for that in the whole film.
         let is_there = |at: usize| own[..1500] == all[at * 2..at * 2 + 1500];
-        assert!((at - 48..=at + 48).any(is_there), "from {from}");
+        assert!((at - 48..=at + 48).any(is_there), "{name} from {from}");
     }
+}
+
+#[test]
+fn vorbis_is_the_same_from_wherever_it_begins() {
+    is_the_same_but_for_its_clock(
+        "vorbis-from",
+        VORBIS[0],
+        &[50_000, 61_003, 72_500, 80_000, 99_999],
+    );
 }
 
 const FLAC: [&str; 2] =
     [include_str!("../films/flac.mkv.hex"), include_str!("../films/flac-six.mkv.hex")];
 const VORBIS: [&str; 2] =
     [include_str!("../films/vorbis.webm.hex"), include_str!("../films/vorbis-six.webm.hex")];
+
+/// ffmpeg, whose encoder begins later than it says, hears the tone of DTS at 48,513.
+#[cfg(feature = "dts")]
+#[test]
+fn dts_is_where_the_film_has_it() {
+    has_the_tone("dts", DTS[0], [0.25, 0.125], 48_513);
+    has_the_tone("dts-six", DTS[1], [0.25 * SHARE; 2], 48_513);
+}
+
+#[cfg(feature = "dts")]
+#[test]
+fn dts_is_the_same_from_wherever_it_begins() {
+    // The third is a little before a packet of which the film says that it begins there already, as thousandths of a second are too
+    // coarse for it: there, no packet is decoded to spare.
+    is_the_same_but_for_its_clock("dts-from", DTS[0], &[50_000, 61_003, 101 * 512 - 8]);
+}
+
+#[cfg(feature = "dts")]
+const DTS: [&str; 2] =
+    [include_str!("../films/dts.mkv.hex"), include_str!("../films/dts-six.mkv.hex")];
+
+#[cfg(feature = "truehd")]
+#[test]
+fn truehd_is_where_the_film_has_it() {
+    has_the_tone("truehd", TRUEHD[0], [0.25, 0.125], 48_000);
+    has_the_tone("truehd-six", TRUEHD[1], [0.25 * SHARE; 2], 48_000);
+}
+
+/// It can only be begun at some of its packets, and each has less than a thousandth of a second.
+#[cfg(feature = "truehd")]
+#[test]
+fn truehd_is_the_same_from_wherever_it_begins() {
+    is_the_same_but_for_its_clock("truehd-from", TRUEHD[0], &[50_000, 61_003, 72_500]);
+}
+
+#[cfg(feature = "truehd")]
+const TRUEHD: [&str; 2] =
+    [include_str!("../films/truehd.mkv.hex"), include_str!("../films/truehd-six.mkv.hex")];
 
 /// It says itself what it is there, and no other box does.
 #[cfg(feature = "aac")]

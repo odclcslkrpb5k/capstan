@@ -25,6 +25,11 @@ pub(crate) struct Lead {
 
 pub(crate) enum Voice {
     Ac3(Box<paranoid_ac3::Decoder>),
+    #[cfg(feature = "dts")]
+    Dts(Box<paranoid_dts::Decoder>),
+    /// And MLP, which it is made of.
+    #[cfg(feature = "truehd")]
+    TrueHd(Box<paranoid_truehd::Decoder>),
     /// MP2 and MP3.
     Mpeg(Box<paranoid_mpa::Decoder>),
     Opus(Box<paranoid_opus::Decoder>),
@@ -45,6 +50,15 @@ impl Voice {
     pub(crate) fn new(track: &Track) -> Option<Self> {
         match &track.codec {
             b"ac-3" | b"ec-3" => Some(Self::Ac3(Box::new(paranoid_ac3::Decoder::new()))),
+            // Those whose packets are no core or lossless sound (`dtse`) are not read yet.
+            #[cfg(feature = "dts")]
+            b"dtsc" | b"dtsh" | b"dtsl" => {
+                Some(Self::Dts(Box::new(paranoid_dts::Decoder::new().ok()?)))
+            }
+            #[cfg(feature = "truehd")]
+            b"mlpa" | b"mlp " => {
+                Some(Self::TrueHd(Box::new(paranoid_truehd::Decoder::new().ok()?)))
+            }
             b"mpga" => Some(Self::Mpeg(Box::new(paranoid_mpa::Decoder::new()))),
             b"Opus" => {
                 let own = paranoid_opus::Decoder::new(track.setup(*b"dOps")?).ok()?;
@@ -83,6 +97,11 @@ impl Voice {
     pub(crate) fn lead(&self) -> Lead {
         let packets = match self {
             Self::Ac3(_) => paranoid_ac3::Decoder::LEAD,
+            #[cfg(feature = "dts")]
+            Self::Dts(_) => LEAD_OF_DTS,
+            // Until its next start it is silent, which is at least at each 128th.
+            #[cfg(feature = "truehd")]
+            Self::TrueHd(_) => paranoid_truehd::LEAD,
             // Which of both it is, is told by its frames. MP2 would do with less.
             Self::Mpeg(_) => paranoid_mpa::Decoder::LEAD_THREE,
             Self::Opus(_) => return Lead { packets: 0, samples: LEAD_OF_OPUS },
@@ -98,6 +117,10 @@ impl Voice {
     pub(crate) fn reset(&mut self) {
         match self {
             Self::Ac3(own) => own.reset(),
+            #[cfg(feature = "dts")]
+            Self::Dts(own) => own.reset(),
+            #[cfg(feature = "truehd")]
+            Self::TrueHd(own) => own.reset(),
             Self::Mpeg(own) => own.reset(),
             Self::Opus(own) => own.reset(),
             Self::Vorbis(own) => own.reset(),
@@ -127,20 +150,11 @@ impl Voice {
                     heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
                 }
             }
-            Self::Mpeg(own) => {
-                own.push(bytes).map_err(|_error| Reason::TooMuch)?;
-                if ends {
-                    own.finish();
-                }
-                while let Some(frame) = own.frame() {
-                    let places: &[_] = match frame.channels {
-                        1 => &[Place::Center],
-                        _ => &[Place::Left, Place::Right],
-                    };
-                    let all = Share::new(places, SIDE, SIDE, false).mix_all(frame.samples)?;
-                    heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
-                }
-            }
+            #[cfg(feature = "dts")]
+            Self::Dts(own) => return dts(own, bytes, ends),
+            #[cfg(feature = "truehd")]
+            Self::TrueHd(own) => return truehd(own, bytes, ends),
+            Self::Mpeg(own) => return mpeg(own, bytes, ends),
             Self::Opus(own) => {
                 let frame = own.frame(bytes);
                 let places: Vec<_> = frame.places.iter().map(|own| of_opus(*own)).collect();
@@ -216,6 +230,59 @@ impl Voice {
     }
 }
 
+#[cfg(feature = "dts")]
+fn dts(own: &mut paranoid_dts::Decoder, bytes: &[u8], ends: bool) -> Result<Vec<Heard>, Reason> {
+    let mut heard = Vec::new();
+    own.push(bytes).map_err(|_error| Reason::TooMuch)?;
+    if ends {
+        own.finish();
+    }
+    while let Some(frame) = own.frame().map_err(|_error| Reason::TooMuch)? {
+        let places: Vec<_> = frame.places.iter().map(|own| of_dts(*own)).collect();
+        let samples = parts(frame.samples, frame.depth)?;
+        let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
+        heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
+    }
+    Ok(heard)
+}
+
+#[cfg(feature = "truehd")]
+fn truehd(
+    own: &mut paranoid_truehd::Decoder,
+    bytes: &[u8],
+    ends: bool,
+) -> Result<Vec<Heard>, Reason> {
+    let mut heard = Vec::new();
+    own.push(bytes).map_err(|_error| Reason::TooMuch)?;
+    if ends {
+        own.finish();
+    }
+    while let Some(frame) = own.frame() {
+        let places: Vec<_> = frame.places.iter().map(|own| of_truehd(*own)).collect();
+        let samples = parts(frame.samples, frame.depth)?;
+        let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
+        heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
+    }
+    Ok(heard)
+}
+
+fn mpeg(own: &mut paranoid_mpa::Decoder, bytes: &[u8], ends: bool) -> Result<Vec<Heard>, Reason> {
+    let mut heard = Vec::new();
+    own.push(bytes).map_err(|_error| Reason::TooMuch)?;
+    if ends {
+        own.finish();
+    }
+    while let Some(frame) = own.frame() {
+        let places: &[_] = match frame.channels {
+            1 => &[Place::Center],
+            _ => &[Place::Left, Place::Right],
+        };
+        let all = Share::new(places, SIDE, SIDE, false).mix_all(frame.samples)?;
+        heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
+    }
+    Ok(heard)
+}
+
 /// How many samples of Opus come before the first that is wanted: half a second. Its standard has 80 ms (RFC 7845, 4.6),
 /// after which the test's films are off by a tenth of their tone, and after this by nothing that counts.
 const LEAD_OF_OPUS: u32 = 24_000;
@@ -236,6 +303,10 @@ const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 /// How many packets of Vorbis come before the first that is wanted: each is heard together with the one before.
 const LEAD_OF_VORBIS: usize = 1;
 const _: () = assert!(paranoid_vorbis::LEAD == 1, "it needs so many");
+
+/// How many packets of DTS come before the first that is wanted: its core is heard together with the one before.
+#[cfg(feature = "dts")]
+const LEAD_OF_DTS: usize = paranoid_dts::Decoder::LEAD;
 
 /// Whole numbers of so many bits as parts of the loudest there is, which is 1.
 fn parts(own: &[i32], depth: u32) -> Result<Vec<f32>, Reason> {
@@ -291,6 +362,30 @@ places!(
     of_aac, paranoid_aac,
     [SideLeft, SideRight, LeftOfCenter, RightOfCenter, TopFrontLeft, TopFrontRight, SecondLow],
     From::Further(own) => further(own)
+);
+
+#[cfg(feature = "dts")]
+places!(
+    of_dts, paranoid_dts, [SideLeft, SideRight, Top],
+    From::NearLeft => Place::LeftOfCenter,
+    From::NearRight => Place::RightOfCenter,
+    From::TopLeft => Place::TopFrontLeft,
+    From::TopCenter => Place::TopFrontCenter,
+    From::TopRight => Place::TopFrontRight,
+    From::TopBackLeft => Place::TopSideLeft,
+    From::TopBackCenter => Place::Top,
+    From::TopBackRight => Place::TopSideRight,
+    From::Other(own) => further(own)
+);
+#[cfg(feature = "truehd")]
+places!(
+    of_truehd, paranoid_truehd, [SideLeft, SideRight, Top, WideLeft, WideRight, DirectLeft, DirectRight],
+    From::NearLeft => Place::LeftOfCenter,
+    From::NearRight => Place::RightOfCenter,
+    From::TopLeft => Place::TopFrontLeft,
+    From::TopCenter => Place::TopFrontCenter,
+    From::TopRight => Place::TopFrontRight,
+    From::OtherLow => Place::SecondLow
 );
 
 #[cfg(test)]
