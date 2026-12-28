@@ -9,4 +9,5 @@ capstan-keeper
 capstan-sound
 # not listed: capstan-keeper-proof which only the tests run
 capstan-paint
-capstan-helper bin=capstan-helper features=aac,h264,hevc
+capstan-helper bin=capstan-helper features=aac,chip,h264,hevc
+capstan-chip bin=capstan-chip features=va

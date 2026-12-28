@@ -1,0 +1,26 @@
+[package]
+name = "capstan-chip"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# The driver of the graphics processor. Its binding needs libva and libclang where it is built: docs/plan.md, section 7.
+va = ["dep:cros-libva"]
+
+[[bin]]
+name = "capstan-chip"
+path = "src/main.rs"
+required-features = ["va"]
+
+[dependencies]
+capstan-coded.workspace = true
+capstan-confine.workspace = true
+capstan-talk.workspace = true
+cros-libva = { workspace = true, optional = true }
+
+[lints]
+workspace = true

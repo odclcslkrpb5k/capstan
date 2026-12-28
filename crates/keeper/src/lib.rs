@@ -5,6 +5,7 @@
 //! which never waits for the helper, the file or a full socket.
 
 mod about;
+mod chip;
 mod helper;
 mod listener;
 mod served;
@@ -19,11 +20,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use capstan_talk::{Answer, Buffer, Glimpse, Reason, Size, Wish};
+use capstan_talk::{Answer, Buffer, CHIP, Glimpse, Reason, Size, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
 pub use about::about;
+use chip::Chip;
 use helper::{End, Helper};
 pub use listener::Listener;
 pub use speller::{Speller, Texts};
@@ -42,6 +44,8 @@ pub struct Setup {
     pub program: PathBuf,
     /// The film. Only the helper opens it.
     pub film: PathBuf,
+    /// The program that has the driver of the graphics processor, if that is to decode what it can.
+    pub chip: Option<PathBuf>,
     /// The frame buffers, in the order of their numbers.
     pub buffers: [OwnedFd; 4],
     /// How long a helper that has something to do may be silent.
@@ -71,6 +75,8 @@ pub enum Event {
         /// When the next one follows.
         until: Offset,
     },
+    /// The graphics processor was to decode, and has no part in it from now on. The film goes on without. It may be said twice.
+    Alone,
     /// The picture of the last wish is the one that it says is shown.
     Same {
         /// The number of the wish.
@@ -157,6 +163,8 @@ impl Keeper {
             film: None,
             glimpses,
             no_glimpses: false,
+            no_chip: false,
+            is_lent: false,
             hear,
         };
         thread::Builder::new().name("keeper".into()).spawn(move || own.run())?;
@@ -200,14 +208,28 @@ struct Keeping<H> {
     glimpses: File,
     /// A helper broke over one. They are not worth another: the film matters more.
     no_glimpses: bool,
+    /// A helper broke that had the graphics processor. Later ones do without: it may be what the driver does, or does not do.
+    no_chip: bool,
+    /// The helper that runs has the graphics processor, and has not said that it does without.
+    is_lent: bool,
     hear: H,
 }
 
 impl<H: FnMut(Event)> Keeping<H> {
-    fn start(&self) -> io::Result<Helper> {
+    /// Starts a helper, and prepares the program with the driver for it, if it is to have that.
+    fn start(&self) -> io::Result<(Helper, Option<Chip>)> {
         let [first, second, third, fourth] = self.setup.buffers.each_ref().map(|own| own.as_fd());
         let shared = [first, second, third, fourth, self.glimpses.as_fd()];
-        Helper::start(&self.setup.program, &[self.setup.film.as_os_str()], &shared)
+        let film = self.setup.film.as_os_str();
+        let program = self.setup.chip.as_ref().filter(|_| !self.no_chip);
+        // It goes on without, if there is no memory or socket for it.
+        if let Some((chip, lent)) = program.and_then(|own| Chip::new(own.clone()).ok()) {
+            let [talk, work, picture] = lent.each_ref().map(|own| own.as_fd());
+            let shared = [first, second, third, fourth, self.glimpses.as_fd(), talk, work, picture];
+            let helper = Helper::start(&self.setup.program, &[film, CHIP.as_ref()], &shared)?;
+            return Ok((helper, Some(chip)));
+        }
+        Ok((Helper::start(&self.setup.program, &[film], &shared)?, None))
     }
 
     fn run(mut self) {
@@ -216,16 +238,21 @@ impl<H: FnMut(Event)> Keeping<H> {
         let mut tried: Option<(Wish, u32)> = None;
         loop {
             let again = tried.map(|(wish, _)| wish);
-            let Ok(helper) = self.start() else {
+            let Ok((helper, mut chip)) = self.start() else {
                 return (self.hear)(Event::Over(Why::NotStarted));
             };
-            let (how, over, showed) = match self.serve(&helper, again) {
+            let (how, over, showed) = match self.serve(&helper, chip.as_mut(), again) {
                 End::Asked => return,
                 End::Said(reason) => return (self.hear)(Event::Over(Why::Said(reason))),
                 End::Broke { how, over, showed } => (how, over, showed),
             };
             // Before anybody hears of it.
             drop(helper);
+            if chip.is_some() {
+                self.no_chip = true;
+                (self.hear)(Event::Alone);
+            }
+            drop(chip);
             broken = if showed { 1 } else { broken.saturating_add(1) };
             if broken >= MOST_BROKEN {
                 return (self.hear)(Event::Over(Why::Broke(how)));

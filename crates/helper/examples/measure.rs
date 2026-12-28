@@ -1,12 +1,14 @@
-//! Times the helper as the player would use it: `measure HELPER FILM WIDTH HEIGHT ROUNDS`. For each
+//! Times the helper as the player would use it: `measure HELPER FILM WIDTH HEIGHT ROUNDS [CHIP]`, where the
+//! last is the program with the driver of the graphics processor, if that is to decode. For each
 //! round, how long from starting a helper to its first picture, at the beginning and at an offset;
-//! then exact and near seeks to places spread over the film. Then drags back and forth, over the whole
+//! then the first five seconds, each picture asked for as the one before comes; then exact and near seeks to places spread over the film. Then drags back and forth, over the whole
 //! film and over ten seconds in its middle, by a pointer that moves a thousand times a second: how long
 //! each new picture takes, and how far what is shown is from the pointer, for each millisecond.
 //! Milliseconds: median, 95th percentile, most.
 
 #![expect(clippy::print_stdout, reason = "an example that prints")]
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::os::fd::OwnedFd;
@@ -25,14 +27,19 @@ const PERIOD: Duration = Duration::from_secs(4);
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
+/// The helper, and the program with the driver.
+type Programs = (PathBuf, Option<PathBuf>);
+
 struct Player {
     keeper: Keeper,
     heard: Receiver<Event>,
     size: Size,
+    /// When the last picture ends.
+    until: Cell<u64>,
 }
 
 impl Player {
-    fn start(program: &Path, film: &Path, size: Size) -> Outcome<Self> {
+    fn start((program, chip): &Programs, film: &Path, size: Size) -> Outcome<Self> {
         let mut buffers = Vec::new();
         for _ in 0..4 {
             buffers.push(rustix::fs::memfd_create("measure", MemfdFlags::CLOEXEC)?);
@@ -40,9 +47,15 @@ impl Player {
         let buffers: [OwnedFd; 4] = buffers.try_into().map_err(|_all| "not four")?;
         let (say, heard) = channel();
         let patience = Duration::from_secs(20);
-        let setup = Setup { program: program.into(), film: film.into(), buffers, patience };
+        let setup = Setup {
+            program: program.into(),
+            film: film.into(),
+            chip: chip.clone(),
+            buffers,
+            patience,
+        };
         let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or(()))?;
-        Ok(Self { keeper, heard, size })
+        Ok(Self { keeper, heard, size, until: Cell::new(0) })
     }
 
     /// Waits for a picture: when it begins, and how long the film is, if that is said first.
@@ -72,7 +85,12 @@ impl Player {
         loop {
             match self.heard.recv_timeout(Duration::from_secs(60))? {
                 Event::Film { length: own, .. } => length = Some(own.nanos()),
-                Event::Shown { from, .. } => return Ok((from.nanos(), length)),
+                Event::Shown { from, until, .. } => {
+                    self.until.set(until.nanos());
+                    return Ok((from.nanos(), length));
+                }
+                // What comes after this is not what was to be measured.
+                Event::Alone => println!("WITHOUT THE CHIP from here on"),
                 Event::Same { .. } => return Ok((shown.ok_or("the same as none")?, length)),
                 other @ (Event::None { .. } | Event::Glimpse { .. } | Event::Over(_)) => {
                     return Err(format!("{other:?}").into());
@@ -125,15 +143,36 @@ fn drag(what: &str, player: &Player, (low, high): (u64, u64)) -> Outcome<()> {
     Ok(())
 }
 
+/// Goes through the beginning of a film as fast as it can.
+fn play(player: &Player, length: u64) -> Outcome<()> {
+    /// How much of it.
+    const PART: Duration = Duration::from_secs(5);
+    let end = u64::try_from(PART.as_nanos())?.min(length);
+    let (mut times, mut number) = (Vec::new(), 1_u64);
+    player.picture(number, 0, Which::Exact)?;
+    let start = Instant::now();
+    while player.until.get() < end {
+        let began = Instant::now();
+        number = number.saturating_add(1);
+        player.picture(number, player.until.get(), Which::Exact)?;
+        times.push(began.elapsed());
+    }
+    let rate = f64::from(u32::try_from(times.len())?) / start.elapsed().as_secs_f64();
+    report("the next picture", times);
+    println!("the next picture: {rate:.1} a second");
+    Ok(())
+}
+
 fn main() -> Outcome<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [program, film, width, height, rounds] = args.as_slice() else {
-        return Err("measure HELPER FILM WIDTH HEIGHT ROUNDS".into());
+    let [program, film, width, height, rounds, chip @ ..] = args.as_slice() else {
+        return Err("measure HELPER FILM WIDTH HEIGHT ROUNDS [CHIP]".into());
     };
-    let (program, film) = (PathBuf::from(program), PathBuf::from(film));
+    let programs = (PathBuf::from(program), chip.first().map(PathBuf::from));
+    let film = PathBuf::from(film);
     let size = Size::new(width.parse()?, height.parse()?).ok_or("no such size")?;
     let rounds: u64 = rounds.parse()?;
-    let length = Player::start(&program, &film, size)?.picture(1, 0, Which::Exact)?.1.unwrap_or(0);
+    let length = Player::start(&programs, &film, size)?.picture(1, 0, Which::Exact)?.1.unwrap_or(0);
     // Spread evenly, but not in order: steps of 0.618 of the film.
     let place = |round: u64| {
         let step = u128::from(round).wrapping_mul(618).wrapping_rem(1000);
@@ -143,14 +182,15 @@ fn main() -> Outcome<()> {
         let mut times = Vec::new();
         for round in 1..=rounds {
             let began = Instant::now();
-            let player = Player::start(&program, &film, size)?;
+            let player = Player::start(&programs, &film, size)?;
             player.picture(1, if is_at_offset { place(round) } else { 0 }, Which::Exact)?;
             times.push(began.elapsed());
         }
         report(what, times);
     }
+    play(&Player::start(&programs, &film, size)?, length)?;
     for (what, which) in [("exact seek", Which::Exact), ("near seek", Which::Near)] {
-        let player = Player::start(&program, &film, size)?;
+        let player = Player::start(&programs, &film, size)?;
         player.picture(1, 0, Which::Exact)?;
         let mut times = Vec::new();
         for round in 1..=rounds {
@@ -170,7 +210,7 @@ fn main() -> Outcome<()> {
         ),
     ];
     for (what, way) in ways {
-        drag(what, &Player::start(&program, &film, size)?, way)?;
+        drag(what, &Player::start(&programs, &film, size)?, way)?;
     }
     Ok(())
 }

@@ -93,12 +93,19 @@ fn allowed(reach: &Reach<'_>) -> Result<BTreeMap<i64, Vec<Rule>>, BackendError> 
     let mut list: BTreeMap<i64, Vec<Rule>> = FREE.map(|call| (call, Vec::new())).into();
     // How the standard library reads and writes a socket. An address would send it elsewhere.
     let nowhere = Condition::new(4, Length::Qword, Is::Eq, 0)?;
-    let talk = Rule::new(vec![is(0, Is::Eq, bits(reach.talk.as_raw_fd()))?, nowhere])?;
-    list.insert(libc::SYS_recvfrom, vec![talk.clone()]);
-    list.insert(libc::SYS_sendto, vec![talk]);
-    list.insert(libc::SYS_pread64, on(&[reach.film])?);
-    if !reach.buffers.is_empty() {
-        list.insert(libc::SYS_pwrite64, on(reach.buffers)?);
+    let chip = reach.chip.as_ref();
+    let one = |own: BorrowedFd<'_>| {
+        Rule::new(vec![is(0, Is::Eq, bits(own.as_raw_fd()))?, nowhere.clone()])
+    };
+    let talk = [Some(reach.talk), chip.map(|own| own.talk)].into_iter().flatten();
+    let talk: Vec<_> = talk.map(one).collect::<Result<_, _>>()?;
+    list.insert(libc::SYS_recvfrom, talk.clone());
+    list.insert(libc::SYS_sendto, talk);
+    let read = [Some(reach.film), chip.map(|own| own.picture)];
+    list.insert(libc::SYS_pread64, on(&read.into_iter().flatten().collect::<Vec<_>>())?);
+    let written: Vec<_> = reach.buffers.iter().copied().chain(chip.map(|own| own.work)).collect();
+    if !written.is_empty() {
+        list.insert(libc::SYS_pwrite64, on(&written)?);
     }
     // A debug build asks whether a descriptor is still open before it closes it.
     list.insert(libc::SYS_fcntl, vec![Rule::new(vec![is(1, Is::Eq, bits(libc::F_GETFD))?])?]);
@@ -191,7 +198,7 @@ mod tests {
         let files = [(); 4].map(|()| File::open("/dev/null").unwrap());
         let [talk, film, buffer, device] = files.each_ref().map(|own| own.as_fd());
         let buffers = [buffer];
-        let without = Reach { talk, film, buffers: &buffers, device: None };
+        let without = Reach { talk, film, buffers: &buffers, chip: None, device: None };
         let with = Reach { device: Some(device.as_raw_fd()), ..without };
         let numbers = [device, film].map(|own| bits(own.as_raw_fd()));
         look(numbers, &only_listed(&with).unwrap(), &only_listed(&without).unwrap());
@@ -212,6 +219,29 @@ mod tests {
             }
             assert_eq!(allowed, DRIVER.map(|own| 0x6400 | own));
         });
+    }
+
+    #[test]
+    fn what_is_shared_with_a_driver_goes_one_way() {
+        let files = [(); 6].map(|()| File::open("/dev/null").unwrap());
+        let [talk, film, buffer, other, work, picture] = files.each_ref().map(|own| own.as_fd());
+        let buffers = [buffer];
+        let chip = Some(crate::Chip { talk: other, work, picture });
+        let own = Reach { talk, film, buffers: &buffers, chip, device: None };
+        let all = [talk, film, buffer, other, work, picture];
+        let of = |own: Reach<'_>, call| {
+            let own = only_listed(&own).unwrap();
+            all.map(|file| is_allowed(&own, call, [bits(file.as_raw_fd()), 0, 0, 0, 0, 0]))
+        };
+        for call in [libc::SYS_recvfrom, libc::SYS_sendto] {
+            assert_eq!(of(own, call), [true, false, false, true, false, false]);
+            assert_eq!(
+                of(Reach { chip: None, ..own }, call),
+                [true, false, false, false, false, false]
+            );
+        }
+        assert_eq!(of(own, libc::SYS_pread64), [false, true, false, false, false, true]);
+        assert_eq!(of(own, libc::SYS_pwrite64), [false, false, true, false, true, false]);
     }
 
     #[test]

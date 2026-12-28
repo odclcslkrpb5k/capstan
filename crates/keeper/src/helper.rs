@@ -14,6 +14,7 @@ use capstan_confine::{ENVIRONMENT, is_locked_in};
 use capstan_talk::{Answer, Glimpse, LENGTH, Message, Reason, Wish, hand_over};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
+use crate::chip::Chip;
 use crate::{Broken, Event, Keeping, open};
 
 /// Bytes of a pixel.
@@ -155,7 +156,13 @@ struct Course {
 
 impl<H: FnMut(Event)> Keeping<H> {
     /// Passes on wishes and answers. A wish that is given is one that another helper broke over.
-    pub(crate) fn serve(&mut self, helper: &Helper, again: Option<Wish>) -> End {
+    pub(crate) fn serve(
+        &mut self,
+        helper: &Helper,
+        mut chip: Option<&mut Chip>,
+        again: Option<Wish>,
+    ) -> End {
+        self.is_lent = chip.is_some();
         let mut course = Course {
             wish: again,
             unsent: again.is_some(),
@@ -167,7 +174,12 @@ impl<H: FnMut(Event)> Keeping<H> {
         };
         let how = loop {
             match self.step(helper, &mut course) {
-                Ok(None) => {}
+                Ok(None) => {
+                    // Not before the film is known, so that this waits for nothing of it.
+                    if let Some(own) = chip.take_if(|_| course.film) {
+                        own.start();
+                    }
+                }
                 Ok(Some(end)) => return end,
                 Err(how) => break how,
             }
@@ -246,8 +258,6 @@ impl<H: FnMut(Event)> Keeping<H> {
             return self.first(helper, course, answer);
         }
         let number = match answer {
-            // It says so once.
-            Answer::Film { .. } => return Err(Broken::Nonsense),
             Answer::Shown { number, .. }
             | Answer::Same { number }
             | Answer::Failed { number, .. }
@@ -255,6 +265,12 @@ impl<H: FnMut(Event)> Keeping<H> {
             Answer::Glimpse { number, is_there } => {
                 return self.glimpsed(course, number, is_there);
             }
+            // Only one that has something can lose it, and once. What the film is it says once as well.
+            Answer::Alone if std::mem::take(&mut self.is_lent) => {
+                (self.hear)(Event::Alone);
+                return Ok(None);
+            }
+            Answer::Film { .. } | Answer::Alone => return Err(Broken::Nonsense),
         };
         let Some(wish) = course.wish.filter(|_| !course.unsent) else {
             // Late, for a wish that was replaced or has its answer, and of no use to anybody.
@@ -268,7 +284,9 @@ impl<H: FnMut(Event)> Keeping<H> {
         }
         course.since = Instant::now();
         let event = match answer {
-            Answer::Film { .. } | Answer::Busy { .. } | Answer::Glimpse { .. } => return Ok(None),
+            Answer::Film { .. } | Answer::Busy { .. } | Answer::Glimpse { .. } | Answer::Alone => {
+                return Ok(None);
+            }
             // The same as what, if nothing is shown?
             Answer::Same { .. } if wish.shown.is_none() => return Err(Broken::Nonsense),
             Answer::Same { .. } => Event::Same { number },
@@ -327,6 +345,7 @@ impl<H: FnMut(Event)> Keeping<H> {
             | Answer::Shown { .. }
             | Answer::Same { .. }
             | Answer::Glimpse { .. }
+            | Answer::Alone
             | Answer::Busy { .. } => {
                 return Err(Broken::Nonsense);
             }

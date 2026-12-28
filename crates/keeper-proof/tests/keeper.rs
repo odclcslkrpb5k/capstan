@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -30,7 +31,15 @@ struct Player {
 
 impl Player {
     fn new(case: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("capstan-{}-{case}", std::process::id()));
+        Self::lent(case, None)
+    }
+
+    fn lent(case: &str, chip: Option<PathBuf>) -> Self {
+        /// Two players of one case would share a folder without it.
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let number = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("capstan-{}-{number}-{case}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
         fs::create_dir(&folder).unwrap();
         let film = folder.join(case);
         fs::write(&film, "film").unwrap();
@@ -39,7 +48,7 @@ impl Player {
             [0; 4].map(|_| File::from(rustix::fs::memfd_create("b", MemfdFlags::CLOEXEC).unwrap()));
         let theirs = buffers.each_ref().map(|own| OwnedFd::from(own.try_clone().unwrap()));
         let (say, heard) = channel();
-        let setup = Setup { program, film, buffers: theirs, patience: PATIENCE };
+        let setup = Setup { program, film, chip, buffers: theirs, patience: PATIENCE };
         let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or(())).unwrap();
         Self { keeper: Some(keeper), heard, buffers, folder, case: case.to_owned() }
     }
@@ -131,6 +140,40 @@ fn a_helper_that_breaks_once_is_replaced_unseen() {
         assert_eq!(player.hear(), shown(1), "{case}");
         assert_eq!(player.helpers(), 2, "{case}");
     }
+}
+
+/// It may be the driver that hangs, or what it made that was wrong. The film goes on without it, and nobody notices.
+#[test]
+fn a_helper_that_breaks_with_the_graphics_processor_is_replaced_by_one_without() {
+    // One that ends at once, as it is told nothing, and one that is not there.
+    for program in [env!("CARGO_BIN_EXE_capstan-keeper-proof"), "/none"] {
+        for (case, helpers) in [("good", 1), ("hangs_lent", 2), ("aborts_lent", 2)] {
+            let player = Player::lent(case, Some(program.into()));
+            assert_eq!(player.hear(), film(), "{case}");
+            for number in 1..=8 {
+                player.want(number);
+                if number == 1 && helpers == 2 {
+                    assert_eq!(player.hear(), Event::Alone, "{case}");
+                }
+                assert_eq!(player.hear(), shown(number), "{case}");
+            }
+            assert_eq!(player.helpers(), helpers, "{case}");
+        }
+    }
+}
+
+/// The helper says so where it has the graphics processor. Where it has none that is nonsense.
+#[test]
+fn that_the_graphics_processor_does_nothing_is_heard() {
+    let player = Player::lent("alone", Some("/none".into()));
+    assert_eq!(player.hear(), film());
+    player.want(1);
+    assert_eq!((player.hear(), player.hear()), (Event::Alone, shown(1)));
+    assert_eq!(player.helpers(), 1);
+    let player = Player::with_film("alone");
+    player.want(1);
+    let why = Why::Broke(Broken::Nonsense);
+    assert_eq!(player.hear(), Event::None { number: 1, why });
 }
 
 #[test]
@@ -282,8 +325,13 @@ fn many_wishes_wait_for_nobody_and_the_last_is_answered() {
 fn no_program_is_the_end() {
     let buffers = [0; 4].map(|_| rustix::fs::memfd_create("b", MemfdFlags::CLOEXEC).unwrap());
     let (say, heard) = channel();
-    let setup =
-        Setup { program: "/none".into(), film: "/none".into(), buffers, patience: PATIENCE };
+    let setup = Setup {
+        program: "/none".into(),
+        film: "/none".into(),
+        chip: None,
+        buffers,
+        patience: PATIENCE,
+    };
     let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or(())).unwrap();
     assert_eq!(heard.recv_timeout(LONG).unwrap(), Event::Over(Why::NotStarted));
     // It does nothing, and does not fail.

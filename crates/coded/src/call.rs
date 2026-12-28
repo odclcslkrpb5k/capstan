@@ -20,9 +20,12 @@ pub struct Call {
     /// Bytes of the job, and of the blocks.
     pub job: u32,
     pub coded: u32,
+    /// Whether the picture is to be handed over too, and not only to be there for others that are made of it: that takes longer than to
+    /// make it.
+    pub is_wanted: bool,
 }
 
-/// The picture with this number lies in the memory for pictures: brightness, and then both colours in turn, with nothing between lines.
+/// The picture with this number is made, and if it was wanted it lies in the memory for pictures: brightness, and then both colours in turn, with nothing between lines.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Made {
     pub number: u32,
@@ -54,7 +57,7 @@ macro_rules! said {
 }
 
 said!(Start, 2);
-said!(Call, 3);
+said!(Call, 4);
 said!(Made, 1);
 
 impl Start {
@@ -68,7 +71,8 @@ impl Call {
     fn pass(&mut self, to: &mut impl Pass) -> Result<(), Malformed> {
         to.within(&mut self.number, 0..=i32::MAX)?;
         to.within(&mut self.job, 1..=MOST_JOB)?;
-        to.within(&mut self.coded, 1..=i32::try_from(MOST_BYTES).unwrap_or(i32::MAX))
+        to.within(&mut self.coded, 1..=i32::try_from(MOST_BYTES).unwrap_or(i32::MAX))?;
+        to.flag(&mut self.is_wanted)
     }
 }
 
@@ -89,7 +93,7 @@ mod tests {
         assert_eq!(Start::read(&bytes), Ok(start));
         assert_eq!(Start::read(&[0; Start::LENGTH]), Err(Malformed));
         assert_eq!(Start { across: MOST_ACROSS + 1, down: 1 }.write(), Err(Malformed));
-        let call = Call { number: 7, job: 1000, coded: MOST_BYTES };
+        let call = Call { number: 7, job: 1000, coded: MOST_BYTES, is_wanted: true };
         let bytes: [u8; Call::LENGTH] = call.write().unwrap().try_into().unwrap();
         assert_eq!(Call::read(&bytes), Ok(call));
         assert_eq!(Call::read(&[0xFF; Call::LENGTH]), Err(Malformed));

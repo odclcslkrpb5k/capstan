@@ -29,7 +29,8 @@ built on [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs) and
 
 ## Building
 
-`cargo build --release` makes `capstan` and `capstan-helper`, which belong side by side.
+`cargo build --release` makes `capstan` and `capstan-helper`, which belong side by side. With `--features capstan-chip/va,capstan-helper/chip` it also makes `capstan-chip`, by which
+`--decode gpu` has the graphics processor decode H.264; that needs libva and libclang to build, and has been tried with Intel's driver only.
 
 H.264, HEVC and AAC are build options, off by default, as they are covered by patents in many countries. Whether you
 need a licence depends on where you are and what you do with it:

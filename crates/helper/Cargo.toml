@@ -12,9 +12,12 @@ publish.workspace = true
 # docs/plan.md, section 8.
 aac = ["dep:paranoid-aac"]
 h264 = ["dep:paranoid-h264", "paranoid-film/h264"]
+# H.264 by the graphics processor, where there is one that can: another program has its driver.
+chip = ["h264", "dep:capstan-coded"]
 hevc = ["dep:paranoid-hevc", "paranoid-film/hevc"]
 
 [dependencies]
+capstan-coded = { workspace = true, optional = true }
 capstan-confine.workspace = true
 capstan-paint.workspace = true
 capstan-talk.workspace = true

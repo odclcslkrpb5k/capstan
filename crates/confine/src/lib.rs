@@ -42,10 +42,23 @@ pub struct Reach<'a> {
     pub film: BorrowedFd<'a>,
     /// The frame buffers: written, at a place that is named each time.
     pub buffers: &'a [BorrowedFd<'a>],
+    /// The program that has the driver of the graphics processor, for the one process that asks it for pictures.
+    pub chip: Option<Chip<'a>>,
     /// The graphics processor, for the one process that has its driver: mapped, and told what a driver that has
     /// started still tells it. That is far more than the rest, and why no other process has it.
     /// By its number, as the driver opened it.
     pub device: Option<RawFd>,
+}
+
+/// What a process shares with the program that has a driver.
+#[derive(Debug, Clone, Copy)]
+pub struct Chip<'a> {
+    /// The socket to it: read and written.
+    pub talk: BorrowedFd<'a>,
+    /// What it is to do: written, at a place that is named each time.
+    pub work: BorrowedFd<'a>,
+    /// What it made: read, at a place that is named each time.
+    pub picture: BorrowedFd<'a>,
 }
 
 /// What a locked process can take of the machine, in bytes.

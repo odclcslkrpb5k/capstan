@@ -13,7 +13,7 @@ use std::{env, process, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_talk::{
-    ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, Cue, Cued, Glimpse, LENGTH, LONGEST_ABOUT,
+    ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, CHIP, Cue, Cued, Glimpse, LENGTH, LONGEST_ABOUT,
     LONGEST_CUES, Listen, Look, Place, Rate, Reason, SOUND, Size, TEXT, Told, Track, Wish,
     take_over, write_cues,
 };
@@ -55,11 +55,29 @@ fn main() -> Done {
     if env::args_os().nth(2).is_some_and(|own| own == TEXT) {
         return texts(&case, &path, &mut talk);
     }
-    let buffers = take_over(&talk)?.map(File::from);
+    let is_lent = env::args_os().nth(2).is_some_and(|own| own == CHIP);
+    let (buffers, _lent) = if is_lent {
+        let [one, two, three, four, five, lent @ ..] = take_over::<8>(&talk)?.map(File::from);
+        ([one, two, three, four, five], Some(lent))
+    } else {
+        (take_over(&talk)?.map(File::from), None)
+    };
+    // `NAME_lent` misbehaves in helpers alone that have the graphics processor.
+    let case = match case.strip_suffix("_lent") {
+        Some(own) if is_lent => own.to_owned(),
+        Some(_) => "good".to_owned(),
+        None => case,
+    };
     let film = open_film(&path)?;
     if case != "not_locked_in" {
         let each = buffers.each_ref().map(|buffer| buffer.as_fd());
-        let reach = Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &each, device: None };
+        let reach = Reach {
+            talk: talk.as_fd(),
+            film: film.as_fd(),
+            buffers: &each,
+            chip: None,
+            device: None,
+        };
         lock_in(&reach, LIMITS)?;
     }
     let width = if case == "another_film_later" && !first { 99 } else { 100 };
@@ -100,6 +118,7 @@ fn sound(case: &str, path: &Path, talk: &mut UnixStream, first: bool) -> Done {
                 talk: talk.as_fd(),
                 film: film.as_fd(),
                 buffers: &[shared.as_fd()],
+                chip: None,
                 device: None,
             },
             LIMITS,
@@ -144,7 +163,8 @@ fn texts(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
     let [shared] = take_over(talk)?.map(File::from);
     let film = open_film(path)?;
     let own = [shared.as_fd()];
-    let reach = Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &own, device: None };
+    let reach =
+        Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &own, chip: None, device: None };
     lock_in(&reach, LIMITS)?;
     talk.write_all(&Cued::Texts { number: 1, count: 3, language: None }.write())?;
     loop {
@@ -184,7 +204,13 @@ fn about(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
     let film = open_film(path)?;
     if case != "not_locked_in" {
         let own = [shared.as_fd()];
-        let reach = Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &own, device: None };
+        let reach = Reach {
+            talk: talk.as_fd(),
+            film: film.as_fd(),
+            buffers: &own,
+            chip: None,
+            device: None,
+        };
         lock_in(&reach, LIMITS)?;
     }
     let text: &[u8] = if case == "no_text" { &[b'a', 0xff, b'b'] } else { b"Head\nName\tValue\n" };
@@ -263,6 +289,10 @@ fn answer(case: &str, talk: &mut UnixStream, buffers: &[File; 5], wish: &Wish) -
         }
         "another_size" => say(talk, shown(wish.number, wish.buffer.number(), small)?)?,
         "same" => say(talk, Answer::Same { number: wish.number })?,
+        "alone" => {
+            say(talk, Answer::Alone)?;
+            say(talk, own)?;
+        }
         "damaged" => {
             say(talk, Answer::Failed { number: wish.number, reason: Reason::Damaged })?;
         }

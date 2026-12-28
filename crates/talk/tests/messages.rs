@@ -92,6 +92,7 @@ fn answers() -> impl Strategy<Value = Answer> {
         (any::<u64>(), reasons()).prop_map(|(number, reason)| Answer::Failed { number, reason }),
         any::<(u64, u32)>().prop_map(|(number, left)| Answer::Busy { number, left }),
         any::<u64>().prop_map(|number| Answer::Same { number }),
+        Just(Answer::Alone),
         any::<(u64, bool)>().prop_map(|(number, is_there)| Answer::Glimpse { number, is_there }),
     ]
 }

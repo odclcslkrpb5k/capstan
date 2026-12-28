@@ -386,8 +386,12 @@ Each ends with its hostile cases, planted bugs and measurements in place.
 - **M6, hardware.** Section 7, beginning with a trial: does the driver work under a filter at all,
   and which calls does it need? It can begin as soon as H.264 exists, before M5 is done. **The trial is done
   (2026-12-27, `docs/trials.md`), and the answer is yes:** all 225 pictures of H.264 are ours to the bit, the driver needs 10 kinds of `ioctl` once it has started,
-  and 1080p takes 2.6 ms a picture. Pictures are copied back, 2 ms at 1080p, so that no memory of the graphics processor is shared. Next: the helper itself, first for
-  H.264 on Intel's driver.
+  and 1080p takes 2.6 ms a picture. Pictures are copied back, 2 ms at 1080p, so that no memory of the graphics processor is shared. **The program is there
+  (`capstan-chip`, 2026-12-27) for H.264 on Intel's driver, with `--decode gpu`.** The player starts it once the film is known, as a helper starts nothing. The first
+  helper reads the film, sends numbers and coded blocks, and gets pictures back over memory that both see. The first picture is always our decoder's,
+  so the start waits for no driver. The first of the driver's is compared with ours to the bit, and at any difference, error or end of the program the film goes on without it
+  (Engineer); a helper that breaks while it has it is replaced by one without. Tests with a stand-in for the program show that no picture is lost or wrong by
+  it. That it does nothing is said beside the controls. How much it gains is in `docs/trials.md`. Next: `auto`, HEVC, and decoding the next picture while this one is painted.
 
 M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at all.
 

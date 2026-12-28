@@ -43,13 +43,17 @@ struct Player {
 
 impl Player {
     fn new(film: &Path) -> Self {
+        Self::lent(film, None)
+    }
+
+    fn lent(film: &Path, chip: Option<PathBuf>) -> Self {
         let program = env!("CARGO_BIN_EXE_capstan-helper").into();
         let buffers =
             [0; 4].map(|_| File::from(rustix::fs::memfd_create("b", MemfdFlags::CLOEXEC).unwrap()));
         let theirs = buffers.each_ref().map(|own| OwnedFd::from(own.try_clone().unwrap()));
         let (say, heard) = channel();
         let patience = Duration::from_secs(5);
-        let setup = Setup { program, film: film.into(), buffers: theirs, patience };
+        let setup = Setup { program, film: film.into(), chip, buffers: theirs, patience };
         let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or(())).unwrap();
         Self { keeper, heard, buffers }
     }
@@ -539,6 +543,45 @@ fn an_mp4_that_is_cut_off_plays_as_far_as_it_goes() {
     assert!(matches!(player.hear(), Event::None { number: 2, why: Why::Said(_) }));
     player.want(3, begins(4), Which::Exact, (64, 48));
     assert_eq!(number_of(&player.picture(3, (64, 48)).0), 4);
+}
+
+/// Where there is no graphics processor, or it has no use for a film, the pictures are the same, and it is said once.
+#[test]
+fn without_a_graphics_processor_a_film_is_shown_as_well_and_that_is_said() {
+    let folder = Folder::new("lent");
+    let films = [
+        ("greys", GREYS),
+        #[cfg(feature = "h264")]
+        ("h264", include_str!("../films/h264.mp4.hex")),
+    ];
+    for (name, film) in films {
+        let film = folder.film(name, &bytes(film));
+        let [with, without] = [Some("/none".into()), None].map(|chip| {
+            let player = Player::lent(&film, chip);
+            assert!(matches!(player.hear(), Event::Film { .. }), "{name}");
+            let mut said = 0;
+            let all: Vec<_> = (0..8)
+                .map(|number| {
+                    player.want(number, begins(number), Which::Exact, (64, 48));
+                    let mut own = player.hear();
+                    if own == Event::Alone {
+                        said += 1;
+                        own = player.hear();
+                    }
+                    let is_shown =
+                        matches!(own, Event::Shown { number: shown, .. } if shown == number);
+                    assert!(is_shown, "{name}: {own:?}");
+                    let mut pixels = vec![0; 64 * 48 * 4];
+                    let buffer = &player.buffers[usize::try_from(number % 4).unwrap()];
+                    buffer.read_exact_at(&mut pixels, 0).unwrap();
+                    pixels
+                })
+                .collect();
+            (all, said)
+        });
+        assert!(with.0 == without.0, "{name}");
+        assert_eq!((with.1, without.1), (1, 0), "{name}");
+    }
 }
 
 /// A film of a codec that was not built in is no broken film, and the player says so.

@@ -22,7 +22,7 @@ pub(crate) struct Request {
 /// What decodes the film.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Decode {
-    /// Whatever does better. So far that is always the processor.
+    /// Whatever does better. So far those are always our own decoders.
     #[default]
     Auto,
     Cpu,

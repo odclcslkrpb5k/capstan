@@ -11,6 +11,10 @@ pub const SOUND: &str = "sound";
 /// What the helper is told after the name of the film, to say what is known of it, in words: [`Told::About`]. It is another that does only this.
 pub const ABOUT: &str = "about";
 
+/// What a helper for pictures is told that gets, after the buffers, a socket to the program that has the driver of the graphics processor, and
+/// what it shares with that: what is to be done, and the picture that was made.
+pub const CHIP: &str = "chip";
+
 /// The most bytes of those words: some thousands of rows, of which nobody reads more.
 pub const LONGEST_ABOUT: usize = 256 << 10;
 

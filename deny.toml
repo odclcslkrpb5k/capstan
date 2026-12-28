@@ -13,7 +13,9 @@ ignore = []
 
 [licenses]
 # A licence not listed here fails until someone has read it.
-allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0", "Zlib"]
+# `libloading` finds libclang while `capstan-chip` is built, and is in nothing that is handed on. It asks for its notice to be kept, as MIT does.
+exceptions = [{ allow = ["ISC"], crate = "libloading" }]
 confidence-threshold = 0.93
 unused-allowed-license = "allow"
 

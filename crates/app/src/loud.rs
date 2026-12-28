@@ -85,12 +85,18 @@ pub(crate) struct Said {
     pub(crate) value: String,
     /// Which sound is heard, if there are others.
     pub(crate) track: Option<String>,
-    /// Why nothing is heard, if there is something to say.
+    /// Why nothing is heard, or that the graphics processor does nothing, if there is something to say.
     pub(crate) note: Option<String>,
 }
 
 impl Said {
-    pub(crate) fn new(is_on: bool, volume: Volume, hearing: Hearing, track: Option<Track>) -> Self {
+    pub(crate) fn new(
+        is_on: bool,
+        volume: Volume,
+        hearing: Hearing,
+        track: Option<Track>,
+        is_alone: bool,
+    ) -> Self {
         let sound = match hearing {
             Hearing::None(_) => "No sound",
             Hearing::Unknown | Hearing::Sound | Hearing::Unheard if volume.is_muted => "Muted",
@@ -105,6 +111,9 @@ impl Said {
             Hearing::Unheard => Some("No sound server plays it".to_owned()),
             Hearing::None(why) => Some(format!("Sound: {}", words::why(why))),
         };
+        let alone = is_alone.then(|| "Decoded without the graphics processor".to_owned());
+        let notes: Vec<_> = note.into_iter().chain(alone).collect();
+        let note = (!notes.is_empty()).then(|| notes.join(". "));
         let track = track.filter(|own| own.count > 1).map(words::track);
         let is_silent = level.is_none() || volume.is_muted || volume.hundredths == 0;
         Self {
@@ -165,10 +174,14 @@ mod tests {
         own.mute();
         own.set(50);
         assert!((own.share() - 0.125).abs() < 1e-6);
-        assert_eq!(Said::new(false, own, Hearing::Sound, None).level, Some(50));
+        assert_eq!(Said::new(false, own, Hearing::Sound, None, false).level, Some(50));
         for (to, wanted) in [(-1, 0), (0, 0), (100, 100), (150, 150), (151, 150), (i64::MAX, 150)] {
             own.set(to);
-            assert_eq!(Said::new(false, own, Hearing::Sound, None).level, Some(wanted), "{to}");
+            assert_eq!(
+                Said::new(false, own, Hearing::Sound, None, false).level,
+                Some(wanted),
+                "{to}"
+            );
         }
     }
 
@@ -177,16 +190,16 @@ mod tests {
         let value = |to| {
             let mut own = Volume::default();
             own.set(to);
-            Said::new(false, own, Hearing::Sound, None).value
+            Said::new(false, own, Hearing::Sound, None, false).value
         };
         assert_eq!([value(5), value(150)], ["\u{2007}\u{2007}5%", "150%"]);
         let none = Hearing::None(Why::Said(Reason::NoFilm));
-        assert_eq!(Said::new(false, Volume::default(), none, None).value, "");
+        assert_eq!(Said::new(false, Volume::default(), none, None, false).value, "");
     }
 
     #[test]
     fn why_nothing_is_heard_is_said() {
-        let said = |hearing| Said::new(false, Volume::default(), hearing, None);
+        let said = |hearing| Said::new(false, Volume::default(), hearing, None, false);
         for hearing in [Hearing::Unknown, Hearing::Sound] {
             let own = said(hearing);
             assert_eq!((own.sound, own.level, own.note), ("Sound", Some(100), None));
@@ -203,10 +216,20 @@ mod tests {
     #[test]
     fn the_button_says_what_it_does() {
         let said = |is_on| {
-            let own = Said::new(is_on, Volume::default(), Hearing::Sound, None);
+            let own = Said::new(is_on, Volume::default(), Hearing::Sound, None, false);
             (own.play, own.is_on)
         };
         assert_eq!((said(false), said(true)), (("Play", false), ("Pause", true)));
+    }
+
+    #[test]
+    fn that_the_graphics_processor_does_nothing_is_said() {
+        let said = |hearing, own| Said::new(true, Volume::default(), hearing, None, own).note;
+        assert_eq!(said(Hearing::Sound, false), None);
+        let alone = "Decoded without the graphics processor";
+        assert_eq!(said(Hearing::Sound, true).as_deref(), Some(alone));
+        let both = format!("No sound server plays it. {alone}");
+        assert_eq!(said(Hearing::Unheard, true), Some(both));
     }
 
     #[test]
@@ -214,14 +237,14 @@ mod tests {
         let rate = capstan_talk::Rate::new(48_000).unwrap();
         let said = |count| {
             let track = Track { rate, number: 0, count, language: None };
-            Said::new(true, Volume::default(), Hearing::Sound, Some(track)).track
+            Said::new(true, Volume::default(), Hearing::Sound, Some(track), false).track
         };
         assert_eq!([said(1), said(2)], [None, Some("1/2".to_owned())]);
     }
 
     #[test]
     fn the_loudspeaker_is_crossed_out_where_nothing_is_heard() {
-        let is_silent = |volume, hearing| Said::new(true, volume, hearing, None).is_silent;
+        let is_silent = |volume, hearing| Said::new(true, volume, hearing, None, false).is_silent;
         let mut own = Volume::default();
         assert!(!is_silent(own, Hearing::Sound));
         assert!(is_silent(own, Hearing::None(Why::Said(Reason::NoFilm))));

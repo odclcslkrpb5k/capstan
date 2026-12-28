@@ -37,6 +37,11 @@ RUN cargo install --locked --root /usr/local \
       --git https://github.com/odclcslkrpb5k/paranoid-typescript --rev "$PARANOID_TOOLS_REV" \
       panic-sites prove-checks rust-checks
 
+# What the binding to the graphics processor's driver is built with (docs/dependencies.md): the headers of libva, and libclang to read them. Last,
+# so that the tools above are not built again for it.
+RUN apt-get update --error-on=any \
+ && apt-get install -y --no-install-recommends libva-dev libclang-dev clang pkg-config
+
 # The container runs as the workstation's user, who owns none of the image. What cargo downloads
 # goes in the tree, under .cache.
 ENV HOME=/tmp CARGO_HOME=/work/.cache/cargo

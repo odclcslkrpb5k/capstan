@@ -39,6 +39,8 @@ about_keeper=crates/keeper/src/about.rs
 talk_sound=crates/talk/src/sound.rs
 paint_colour=crates/paint/src/colour.rs
 paint_scale=crates/paint/src/scale.rs
+chip=crates/helper/src/chip.rs
+keeper=crates/keeper/src/lib.rs
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
 plant_inexact_pin() { sed -i 's/^proptest = { version = "=/proptest = { version = "/' Cargo.toml; }
 plant_uninherited_dependency() { sed -i 's/^proptest.workspace = true/proptest = "=1.12.0"/' crates/time/Cargo.toml; }
@@ -69,7 +71,7 @@ plant_second_time_wins() { sed -i 's/if at.replace(time).is_some() {/if at.repla
 plant_endless_loop() { sed -i 's/^        let mut seconds = 0_u64;/        while std::hint::black_box(!text.is_empty()) {\n            std::hint::spin_loop();\n        }\n&/' "$time"; }
 plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; }
 plant_lost_test() { sed -i 'N;/^#\[test\]\nfn every_error_says_what_is_wrong/,/^}/d;P;D' crates/time/tests/offset.rs; }
-plant_reads_any_file() { sed -i 's/list.insert(libc::SYS_pread64, on(&\[reach.film\])?);/list.insert(libc::SYS_pread64, Vec::new());/' "$filter"; }
+plant_reads_any_file() { sed -i 's/^    let read = \[Some(reach.film), /    let read = [None, /' "$filter"; }
 plant_calls_allowed() { sed -i 's/program(list, Action::KillProcess, Action::Allow)/program(list, Action::Allow, Action::Allow)/' "$filter"; }
 plant_a_call_too_many() { sed -i 's/^    libc::SYS_restart_syscall,$/    libc::SYS_openat,/' "$filter"; }
 plant_runs_new_processes() { sed -i 's/has(0, THREAD)/has(0, THREAD.min(0))/' "$filter"; }
@@ -103,7 +105,7 @@ plant_window_of_any_size() { sed -i 's/^                self.film = Some(turned(
 plant_room_ignored() { sed -i 's/^        let size = self.room.map_or(film, |room| fitted(film, room));/        let size = self.room.map_or(film, |_| film);/' "$player"; }
 plant_failure_unsaid() { sed -i 's/^        drop(writeln!(io::stderr(), "capstan: {what}"));$/        drop(writeln!(io::sink(), "capstan: {what}"));/' "$player"; }
 plant_name_in_disguise() { sed -i 's/shown.extend(sign.escape_debug());/shown.extend(sign.to_lowercase());/' "$words"; }
-plant_gpu_ignored() { sed -i 's/Ok(args::Request { decode: args::Decode::Gpu, .. }) => {/Ok(args::Request { decode: args::Decode::Gpu, at, .. }) if at.nanos() > 0 => {/' "$main"; }
+plant_gpu_unasked() { sed -i -e 's/^        Decode::Gpu => Some(/        Decode::Auto | Decode::Gpu => Some(/' -e 's/^        Decode::Auto | Decode::Cpu => None,$/        Decode::Cpu => None,/' "$player"; }
 plant_hidden_picture_shown() { sed -i 's/(self.shown.0..=latest).contains(shown)/(i64::MIN..=latest).contains(shown)/' "$film"; }
 plant_turned_the_other_way() { sed -i 's/match self.quarters \& 3 {/match 4_u8.wrapping_sub(self.quarters) \& 3 {/' "$paint_turn"; }
 plant_pixels_taken_for_square() { sed -i 's/saturating_mul(u64::from(pixel.0));/saturating_mul(u64::from(pixel.1));/' "$film"; }
@@ -233,3 +235,7 @@ plant_average_rounded_wrong() { sed -i 's/factor: (1_u64 << Self::POINT).div_cei
 plant_subtitles_one_off() { sed -i 's/^        own.map_or(0, |own| own.saturating_add(1))$/        own.unwrap_or(0)/' "$subtitles"; }
 plant_subtitles_named_alike() { sed -i 's/^            Some(own) if count(all.len()) == 1 => own.clone(),$/            Some(own) if count(all.len()) >= 1 => own.clone(),/' "$words"; }
 plant_languages_of_none() { sed -i 's/^    shared.write_all_at(&texts.languages(), 0)?;$/    texts.languages();/' "$helper_main"; }
+plant_chip_believed() { sed -i 's/^            if ours.planes != made.planes {$/            if ours.planes.len() != made.planes.len() {/' "$chip"; }
+plant_chip_asked_again() { sed -i 's/^                    \*self.lent.borrow_mut() = Lent::None;$/                    drop(self.lent.borrow_mut());/' "$chip"; }
+plant_chip_lent_again() { sed -i 's/^                self.no_chip = true;$/                self.no_chip = false;/' "$keeper"; }
+plant_chip_gone_unsaid() { sed -i 's/^            if !is_told \&\& playing.is_alone() {$/            if !is_told \&\& !playing.is_alone() {/' "$helper_main"; }

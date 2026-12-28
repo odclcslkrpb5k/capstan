@@ -33,6 +33,7 @@ fn main() -> Done {
         talk: talk.as_fd(),
         film: film.as_fd(),
         buffers: &[buffer.as_fd()],
+        chip: None,
         device: None,
     };
     if case == "another_thread" {
@@ -136,6 +137,7 @@ fn act(case: &str, film: &File, buffer: &File, other: &File) -> Done {
                 talk: film.as_fd(),
                 film: other.as_fd(),
                 buffers: &[],
+                chip: None,
                 device: None,
             };
             capstan_confine::lock_in(&reach, LIMITS)?;

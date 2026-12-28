@@ -13,6 +13,8 @@ use capstan_talk::{Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use paranoid_film::{Kind, Sample, Shown, Track};
 
+#[cfg(feature = "chip")]
+use crate::chip::{Lent, Shared};
 use crate::codec::{Codec, Picture, Run};
 use crate::index::{Index, Most};
 use crate::wishes::{Aim, Still};
@@ -174,6 +176,9 @@ pub(crate) struct Film<'a> {
     pub(crate) room: Room,
     /// The time that was wanted last, by which it is decided what to keep.
     at: Offset,
+    /// The graphics processor, and how many runs were told of it.
+    #[cfg(feature = "chip")]
+    chip: (Shared, Cell<u64>),
 }
 
 impl<'a> Film<'a> {
@@ -219,11 +224,34 @@ impl<'a> Film<'a> {
             stretches: VecDeque::new(),
             room: ROOM,
             at: Offset::default(),
+            #[cfg(feature = "chip")]
+            chip: Default::default(),
         };
         own.end = own.find_end().map_err(|reason| reason.unwrap_or(Reason::Damaged))?;
         // What is wrong with the film as a whole is said at once, and not of each picture.
         own.new_run()?;
         Ok(own)
+    }
+
+    /// Has the graphics processor decode what it can from now on.
+    #[cfg(feature = "chip")]
+    pub(crate) fn lend(&mut self, chip: Lent) {
+        self.chip.0.replace(chip);
+        // Those that are there know nothing of it.
+        self.stretches.clear();
+    }
+
+    /// Whether the graphics processor has no part in it, or none any more.
+    #[cfg(feature = "chip")]
+    pub(crate) fn is_alone(&self) -> bool {
+        matches!(*self.chip.0.borrow(), Lent::None)
+    }
+
+    /// Whether the graphics processor has no part in it: here it never has.
+    #[cfg(not(feature = "chip"))]
+    #[expect(clippy::unused_self, reason = "as it is where that can be")]
+    pub(crate) const fn is_alone(&self) -> bool {
+        true
     }
 
     pub(crate) fn size(&self) -> Size {
@@ -705,7 +733,18 @@ impl<'a> Film<'a> {
 
     fn new_run(&self) -> Result<Run, Reason> {
         let track = self.index.film().tracks().get(self.track).ok_or(Reason::Damaged)?;
-        self.codec.run(track, ROOM.all, self.threads)
+        let own = self.codec.run(track, ROOM.all, self.threads)?;
+        #[cfg(feature = "chip")]
+        if !matches!(*self.chip.0.borrow(), Lent::None) {
+            self.chip.1.set(self.chip.1.get().saturating_add(1));
+            let own = own.lent(&self.chip.0, self.chip.1.get(), ROOM.all);
+            if !own.is_lent() {
+                // A film that it has no use for. The program with the driver ends by this.
+                self.chip.0.replace(Lent::None);
+            }
+            return Ok(own);
+        }
+        Ok(own)
     }
 
     /// The last sample up to one where decoding can begin. One below `least` is not looked for: then

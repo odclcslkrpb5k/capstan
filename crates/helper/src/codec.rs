@@ -1,11 +1,16 @@
 //! The decoders that there are, as one: what the rest of the helper knows of a codec.
 
 use std::num::NonZeroUsize;
+#[cfg(feature = "chip")]
+use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 
 use capstan_paint::{Fields, Place, Plane, Samples};
 use capstan_talk::{LONGEST_SIDE, Reason};
 use paranoid_film::Track;
+
+#[cfg(feature = "chip")]
+use crate::chip::{ChipRun, Shared};
 
 /// The most work for one picture, in about a nanosecond each: ten minutes on one thread. A wish that
 /// replaces this one ends it sooner.
@@ -176,6 +181,8 @@ pub(crate) enum Run {
     Vp9(Box<paranoid_vp9::Run>),
     #[cfg(feature = "h264")]
     H264(Box<paranoid_h264::Run>),
+    #[cfg(feature = "chip")]
+    Chip(Box<ChipRun>),
     #[cfg(feature = "hevc")]
     Hevc(Box<paranoid_hevc::Run>),
 }
@@ -190,6 +197,8 @@ macro_rules! each {
             Self::Vp9($run) => $does,
             #[cfg(feature = "h264")]
             Self::H264($run) => $does,
+            #[cfg(feature = "chip")]
+            Self::Chip($run) => $does,
             #[cfg(feature = "hevc")]
             Self::Hevc($run) => $does,
         }
@@ -197,6 +206,21 @@ macro_rules! each {
 }
 
 impl Run {
+    /// The same, but with what the graphics processor can make of it. `number` is another for each.
+    #[cfg(feature = "chip")]
+    pub(crate) fn lent(self, chip: &Shared, number: u64, max_pixels: u64) -> Self {
+        if let Self::H264(run) = self {
+            Self::Chip(Box::new(ChipRun::new(run, Rc::clone(chip), number, max_pixels)))
+        } else {
+            self
+        }
+    }
+
+    #[cfg(feature = "chip")]
+    pub(crate) const fn is_lent(&self) -> bool {
+        matches!(self, Self::Chip(_))
+    }
+
     /// Reads the headers of the next sample: whether decoding can begin there. None if they are wrong.
     pub(crate) fn push(&mut self, data: &[u8]) -> Option<bool> {
         each!(self, run => run.push(data).ok().map(|said| said.begins))
@@ -248,6 +272,11 @@ impl Run {
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::H264))
                 .map_err(Why::why),
+            #[cfg(feature = "chip")]
+            Self::Chip(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Shared))
+                .map_err(Why::why),
             #[cfg(feature = "hevc")]
             Self::Hevc(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -281,6 +310,9 @@ pub(crate) enum Picture {
     Vp9(paranoid_vp9::Picture),
     #[cfg(feature = "h264")]
     H264(paranoid_h264::Picture),
+    /// One that is kept too.
+    #[cfg(feature = "chip")]
+    Shared(Rc<paranoid_h264::Picture>),
     #[cfg(feature = "hevc")]
     Hevc(paranoid_hevc::Picture),
 }
@@ -341,43 +373,51 @@ impl Picture {
             Self::Vp8(own) => of_vp8(own, matrix),
             Self::Vp9(own) => of_vp9(own, matrix),
             #[cfg(feature = "h264")]
-            Self::H264(own) => {
-                let info = own.info;
-                let (light, colours) = parts(&own.planes, |own| Plane {
-                    width: own.width,
-                    height: own.height,
-                    samples: match &own.samples {
-                        paranoid_h264::Samples::Narrow(own) => Samples::Narrow(own),
-                        paranoid_h264::Samples::Wide(own) => Samples::Wide(own),
-                    },
-                })?;
-                let [depth, other] = info.depths;
-                // No film is known to have either: more bits than a master has, or colours of another depth.
-                if depth > MOST_BITS || (colours.is_some() && depth != other) {
-                    return Err(Reason::Unsupported);
-                }
-                Ok(capstan_paint::Picture {
-                    light,
-                    colours,
-                    halved: (matches!(info.chroma, 1 | 2), info.chroma == 1),
-                    depth,
-                    // 2 is that it does not say.
-                    matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
-                    full: info.is_full_range,
-                    // The other places that there are lie nearer to the left one, and are hardly used.
-                    place: if info.chroma_place == 2 { Place::Corner } else { Place::Left },
-                    // It says which lines are the earlier ones.
-                    fields: match own.fields {
-                        None | Some(paranoid_h264::Lines::All) => Fields::One,
-                        Some(paranoid_h264::Lines::Upper) => Fields::UpperFirst,
-                        Some(paranoid_h264::Lines::Lower) => Fields::LowerFirst,
-                    },
-                })
-            }
+            Self::H264(own) => of_h264(own, matrix),
+            #[cfg(feature = "chip")]
+            Self::Shared(own) => of_h264(own, matrix),
             #[cfg(feature = "hevc")]
             Self::Hevc(own) => of_hevc(own, matrix),
         }
     }
+}
+
+#[cfg(feature = "h264")]
+fn of_h264(
+    own: &paranoid_h264::Picture,
+    matrix: impl Fn(u8) -> u8,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let info = own.info;
+    let (light, colours) = parts(&own.planes, |own| Plane {
+        width: own.width,
+        height: own.height,
+        samples: match &own.samples {
+            paranoid_h264::Samples::Narrow(own) => Samples::Narrow(own),
+            paranoid_h264::Samples::Wide(own) => Samples::Wide(own),
+        },
+    })?;
+    let [depth, other] = info.depths;
+    // No film is known to have either: more bits than a master has, or colours of another depth.
+    if depth > MOST_BITS || (colours.is_some() && depth != other) {
+        return Err(Reason::Unsupported);
+    }
+    Ok(capstan_paint::Picture {
+        light,
+        colours,
+        halved: (matches!(info.chroma, 1 | 2), info.chroma == 1),
+        depth,
+        // 2 is that it does not say.
+        matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
+        full: info.is_full_range,
+        // The other places that there are lie nearer to the left one, and are hardly used.
+        place: if info.chroma_place == 2 { Place::Corner } else { Place::Left },
+        // It says which lines are the earlier ones.
+        fields: match own.fields {
+            None | Some(paranoid_h264::Lines::All) => Fields::One,
+            Some(paranoid_h264::Lines::Upper) => Fields::UpperFirst,
+            Some(paranoid_h264::Lines::Lower) => Fields::LowerFirst,
+        },
+    })
 }
 
 /// [`Picture::to_paint`] for a picture of VP8.

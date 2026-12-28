@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, Write as _};
 use std::os::fd::OwnedFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, channel};
@@ -23,7 +23,7 @@ use paranoid_ui::{
 };
 
 use crate::about::{self, Facts};
-use crate::args::Request;
+use crate::args::{Decode, Request};
 use crate::loud::{Hearing, MOST, Said, Volume};
 use crate::pace::Pace;
 use crate::seek::{Asked, Came, Seeker, View, Way};
@@ -32,6 +32,8 @@ use crate::words;
 
 /// The program that reads films, beside this one.
 const HELPER: &str = "capstan-helper";
+/// The program that has the driver of the graphics processor. It lies beside the helper where the player was built with it.
+const CHIP: &str = "capstan-chip";
 
 /// How long the helper may be silent while it has something to do.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -188,6 +190,8 @@ struct Player {
     voices: u64,
     /// The one that is heard, or looked for.
     track: Option<Track>,
+    /// The graphics processor was to decode, and does not.
+    is_alone: bool,
     /// So many tracks further was asked for before that was known.
     early: u8,
     volume: Volume,
@@ -229,6 +233,14 @@ struct Player {
 /// which was said by then.
 ///
 /// # Errors
+/// The program that has the driver of the graphics processor, beside the helper. No driver runs that was not asked for.
+fn chip(decode: Decode, helper: &Path) -> Option<PathBuf> {
+    match decode {
+        Decode::Gpu => Some(helper.with_file_name(CHIP)),
+        Decode::Auto | Decode::Cpu => None,
+    }
+}
+
 /// What to tell the user, where there was no window to say it in.
 pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
     let buffers = Buffers::new().map_err(|error| format!("no memory for pictures: {error}"))?;
@@ -236,7 +248,13 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
     let program = helper().map_err(|error| format!("where is {HELPER}? {error}"))?;
     let files = files(&buffers).map_err(|error| format!("no more files can be open: {error}"))?;
     let source = (program.clone(), request.file.clone());
-    let setup = Setup { program, film: request.file.clone(), buffers: files, patience: PATIENCE };
+    let setup = Setup {
+        chip: chip(request.decode, &program),
+        program,
+        film: request.file.clone(),
+        buffers: files,
+        patience: PATIENCE,
+    };
     // Before anything else: the film is read while the window system is asked for.
     let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or_default())
         .map_err(|error| format!("the film cannot be read: {error}"))?;
@@ -252,6 +270,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             voice: None,
             voices: 0,
             track: None,
+            is_alone: false,
             early: 0,
             volume: Volume::default(),
             hearing: Hearing::default(),
@@ -514,7 +533,8 @@ impl Player {
 
     /// Lets the controls say what is so, if they do not yet.
     fn set_said(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
-        let said = Said::new(self.pace.is_on(), self.volume, self.hearing, self.track);
+        let said =
+            Said::new(self.pace.is_on(), self.volume, self.hearing, self.track, self.is_alone);
         let Some((window, own)) = self.shown else { return Ok(()) };
         let Some(ui) = program.window(window) else { return Ok(()) };
         if self.said.as_ref() == Some(&said) {
@@ -841,6 +861,10 @@ impl Player {
                 // If something else is on its way, that may do better.
                 if self.asked.is_some() { Ok(()) } else { self.fail(program, words::why(why)) }
             }
+            Event::Alone => {
+                self.is_alone = true;
+                self.set_said(program)
+            }
             Event::Over(why) => self.fail(program, words::why(why)),
         }
     }
@@ -1134,6 +1158,13 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_driver_runs_only_where_it_is_asked_for() {
+        let of = |decode| chip(decode, Path::new("/a/capstan-helper"));
+        assert_eq!([of(Decode::Auto), of(Decode::Cpu)], [None, None]);
+        assert_eq!(of(Decode::Gpu), Some("/a/capstan-chip".into()));
+    }
 
     /// A swipe of an inch, in the many small parts that a touchpad sends it in; and a step of a wheel.
     #[test]

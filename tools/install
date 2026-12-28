@@ -37,7 +37,7 @@ remove_pairs_but() {
   for pair in "$pairs"/*/; do
     pair=$(basename "$pair")
     if [[ $pair =~ ^[0-9a-f]{16}$ && " $* " != *" $pair "* ]]; then
-      rm -f "$pairs/$pair/capstan" "$pairs/$pair/capstan-helper"
+      rm -f "$pairs/$pair/capstan" "$pairs/$pair/capstan-helper" "$pairs/$pair/capstan-chip"
       rmdir "$pairs/$pair"
     fi
   done
@@ -68,7 +68,10 @@ for file in capstan capstan-helper; do
   [[ -x $from/$file ]] || die "no release build in $from: run the gate first, or cargo build --release"
 done
 # So many letters of the hash are plenty to tell a few pairs apart.
-pair=$(cat "$from/capstan" "$from/capstan-helper" | sha256sum | cut -c1-16)
+# The program with the driver of the graphics processor is there if it was built. Without it our own decoders do everything.
+chip=()
+if [[ -x $from/capstan-chip ]]; then chip=("$from/capstan-chip"); fi
+pair=$(cat "$from/capstan" "$from/capstan-helper" "${chip[@]}" | sha256sum | cut -c1-16)
 before=$(readlink "$link" || true)
 before=$(basename "$(dirname "$before")")
 
@@ -79,6 +82,7 @@ place() {
   mv -f "$3.new" "$3"
 }
 place 755 "$from/capstan-helper" "$pairs/$pair/capstan-helper"
+for file in "${chip[@]}"; do place 755 "$file" "$pairs/$pair/capstan-chip"; done
 place 755 "$from/capstan" "$pairs/$pair/capstan"
 place 644 data/capstan.svg "$icon"
 sed "s|@BIN@|$link|g" data/capstan.desktop.in >"$entry.new"

@@ -6,10 +6,14 @@
 //! a byte, and then answers until the player goes away: `docs/plan.md`, section 3.
 
 mod about;
+#[cfg(feature = "chip")]
+mod chip;
 mod codec;
 #[cfg(test)]
 mod drag;
 mod film;
+#[cfg(feature = "chip")]
+mod forward;
 mod index;
 mod sound;
 mod texts;
@@ -29,11 +33,11 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::{env, panic, thread};
 
-use capstan_confine::{Limits, Reach, lock_in, open_film};
+use capstan_confine::{Chip, Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Turn, paint};
 use capstan_talk::{
-    ABOUT, Answer, BLOCK_BYTES, Cued, LONGEST_ABOUT, LONGEST_CUES, LONGEST_SIDE, Reason, SOUND,
-    Size, TEXT, Told, Wish, take_over,
+    ABOUT, Answer, BLOCK_BYTES, CHIP, Cued, LONGEST_ABOUT, LONGEST_CUES, LONGEST_SIDE, Reason,
+    SOUND, Size, TEXT, Told, Wish, take_over,
 };
 use capstan_time::Offset;
 
@@ -58,7 +62,8 @@ const MOST_THREADS: usize = 4;
 fn main() -> ExitCode {
     let mut told = env::args_os().skip(1);
     let done = match (told.next(), told.next(), told.next()) {
-        (Some(path), None, _) => run(&path),
+        (Some(path), None, _) => run(&path, false),
+        (Some(path), Some(what), None) if what == CHIP => run(&path, true),
         (Some(path), Some(what), wanted) if what == SOUND => {
             // What is no number is as none: the player hears which it is.
             listen(&path, wanted.and_then(|own| own.to_str()?.parse().ok()))
@@ -82,6 +87,7 @@ fn lock<const COUNT: usize>(
     path: &OsStr,
     talk: &UnixStream,
     shared: &[File; COUNT],
+    chip: Option<&(UnixStream, File, File)>,
     limits: Limits,
 ) -> Result<Option<(File, u64)>, Box<dyn Error>> {
     let opened = open_film(Path::new(path)).and_then(|file| {
@@ -92,7 +98,12 @@ fn lock<const COUNT: usize>(
     let each = shared.each_ref().map(|own| own.as_fd());
     // With no film there is nothing to read, and the socket's number in its place allows nothing new.
     let film = opened.as_ref().map_or(talk.as_fd(), |(file, _)| file.as_fd());
-    lock_in(&Reach { talk: talk.as_fd(), film, buffers: &each, device: None }, limits)?;
+    let chip = chip.map(|(talk, work, picture)| Chip {
+        talk: talk.as_fd(),
+        work: work.as_fd(),
+        picture: picture.as_fd(),
+    });
+    lock_in(&Reach { talk: talk.as_fd(), film, buffers: &each, chip, device: None }, limits)?;
     Ok(opened)
 }
 
@@ -101,7 +112,7 @@ fn listen(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
     let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let shared = take_over(&talk)?.map(File::from);
     let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(BLOCK_BYTES)? };
-    let film = lock(path, &talk, &shared, limits)?;
+    let film = lock(path, &talk, &shared, None, limits)?;
     let opened = film
         .as_ref()
         .ok_or(Reason::Unreadable)
@@ -120,7 +131,7 @@ fn spell(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
     let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let shared = take_over(&talk)?.map(File::from);
     let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(LONGEST_CUES)? };
-    let film = lock(path, &talk, &shared, limits)?;
+    let film = lock(path, &talk, &shared, None, limits)?;
     let opened = film
         .as_ref()
         .ok_or(Reason::Unreadable)
@@ -141,7 +152,7 @@ fn tell(path: &OsStr) -> Result<(), Box<dyn Error>> {
     let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let shared = take_over(&talk)?.map(File::from);
     let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(LONGEST_ABOUT)? };
-    let film = lock(path, &talk, &shared, limits)?;
+    let film = lock(path, &talk, &shared, None, limits)?;
     let [shared] = shared;
     let own = film.as_ref().ok_or(Reason::Unreadable);
     let told = match own.and_then(|(file, length)| contained(|| about::text(file, *length))) {
@@ -157,16 +168,23 @@ fn tell(path: &OsStr) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The helper for pictures. Ends well when the player closes the socket.
-fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
+/// The helper for pictures, which may get a way to the graphics processor. Ends well when the player closes the socket.
+fn run(path: &OsStr, is_lent: bool) -> Result<(), Box<dyn Error>> {
     // It looks into files, so it is asked before the lock.
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get).min(MOST_THREADS);
     let threads = NonZeroUsize::new(threads).unwrap_or(NonZeroUsize::MIN);
     let talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
-    let buffers = take_over(&talk)?.map(File::from);
+    let (buffers, chip) = if is_lent {
+        let [one, two, three, four, five, chip, work, picture] = take_over(&talk)?;
+        let chip = (UnixStream::from(chip), File::from(work), File::from(picture));
+        ([one, two, three, four, five], Some(chip))
+    } else {
+        (take_over(&talk)?, None)
+    };
+    let buffers = buffers.map(File::from);
     let side = u64::from(LONGEST_SIDE);
     let buffer = side.saturating_mul(side).saturating_mul(u64::try_from(PIXEL)?);
-    let opened = lock(path, &talk, &buffers, Limits { memory: MEMORY, buffer })?;
+    let opened = lock(path, &talk, &buffers, chip.as_ref(), Limits { memory: MEMORY, buffer })?;
 
     let mut out = &talk;
     let none = |reason| Answer::Failed { number: 0, reason }.write();
@@ -175,6 +193,13 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
         Ok(own) => own,
         Err(reason) => return Ok(out.write_all(&none(reason))?),
     };
+    // Without the graphics processor the socket is closed here, and that ends the program with the driver.
+    #[cfg(not(feature = "chip"))]
+    drop(chip);
+    #[cfg(feature = "chip")]
+    if let Some((talk, work, picture)) = chip {
+        playing.lend(chip::Lent::Offered { talk, work, picture, is_first: true });
+    }
     out.write_all(&Answer::Film { size: playing.size(), length: playing.length() }.write())?;
 
     let wishes = Wishes::default();
@@ -187,6 +212,7 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
                 .spawn_scoped(scope, || strip(&file, length, &wishes, &buffers, &talk)),
         );
         let mut canvas = [Vec::new(), Vec::new()];
+        let mut is_told = !is_lent;
         while let Some(wish) = wishes.next() {
             let busy = |left| {
                 let answer = Answer::Busy { number: wish.number, left };
@@ -208,6 +234,10 @@ fn run(path: &OsStr) -> Result<(), Box<dyn Error>> {
                 Err(reason) => (Answer::Failed { number: wish.number, reason }, None),
             };
             out.write_all(&answer.write())?;
+            if !is_told && playing.is_alone() {
+                out.write_all(&Answer::Alone.write())?;
+                is_told = true;
+            }
             if let Some(shown) = shown {
                 // Nobody waits for this, so nobody is told if it goes wrong. It will show when it is wanted.
                 contained(|| {

@@ -475,3 +475,20 @@ multiplication, whose results are the same for each sum that there can be (`a_qu
 | 2560x1440 | 4 | 27.5, 34.5, 61.5 | 21.4, 24.1, 55.0 |
 
 In the last window no two whole samples fall on a pixel, so nothing is averaged there and the difference is the load's.
+
+## Films by the graphics processor (2026-12-27)
+
+**Question:** what does `capstan-chip` gain in the whole way from a wish to a painted picture?
+
+**Answer: twice the pictures a second, and near seeks in a third to four fifths of the time.** The same desktop with an i7-6700T, its Intel graphics, 4 of its 8
+threads, load 2 to 4; H.264 of 60 pictures a second, painted at 1920x1080; `measure`, median and p95 in ms:
+
+| | 1080p, ours | 1080p, processor | 2160p, ours | 2160p, processor |
+|---|---|---|---|---|
+| Pictures a second, on | 30.2 | 65.5 | 14.0 | 30.0 |
+| The next picture (n 149 and 299) | 27.5, 84.8 | 12.4, 24.4 | 68.7, 145.7 | 30.1, 59.1 |
+| Near seek (n 40 and 8) | 11.4, 56.1 | 9.0, 28.3 | 104.2, 112.9 | 39.4, 152.6 |
+| Exact seek (n 40 and 8) | 229, 510 | 233, 456 | 937, 1471 | 911, 1009 |
+
+An exact seek here is the first picture of a new helper, which is our decoder's in both. A film of 2160p with 60 pictures a second is still not played whole: decoding (4 ms), reading
+back (9 ms) and painting (10 ms) come one after another, and could overlap.

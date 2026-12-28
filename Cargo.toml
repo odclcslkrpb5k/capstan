@@ -32,6 +32,7 @@ paranoid-h264 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev 
 paranoid-hevc = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06", features = ["threads"] }
 paranoid-mpa = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06" }
 paranoid-mpeg2 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06", features = ["threads"] }
+cros-libva = "=0.0.13"
 paranoid-opus = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06" }
 paranoid-alac = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06" }
 paranoid-flac = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06" }

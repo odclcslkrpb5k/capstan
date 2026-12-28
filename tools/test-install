@@ -27,6 +27,8 @@ entry=$root/share/applications/capstan.desktop
 desktop-file-validate "$entry" || fail "the desktop entry is not valid"
 grep -qxF "Exec=$root/bin/capstan -- %f" "$entry" || fail "the desktop entry does not name the program"
 [[ -f $root/share/icons/hicolor/scalable/apps/capstan.svg ]] || fail "no icon"
+beside=$(dirname "$(readlink -f "$root/bin/capstan")")
+cmp -s "$built/capstan-chip" "$beside/capstan-chip" || fail "the program for the graphics processor is not beside the player"
 [[ ! -e $prefix/home ]] || fail "something was written outside the folder"
 
 # The player finds its helper through the link.
