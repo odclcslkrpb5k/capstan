@@ -113,7 +113,7 @@ plant_hidden_picture_shown() { sed -i 's/(self.shown.0..=latest).contains(shown)
 plant_turned_the_other_way() { sed -i 's/match self.quarters \& 3 {/match 4_u8.wrapping_sub(self.quarters) \& 3 {/' "$paint_turn"; }
 plant_pixels_taken_for_square() { sed -i 's/saturating_mul(u64::from(pixel.0));/saturating_mul(u64::from(pixel.1));/' "$film"; }
 plant_drag_starved() { sed -i 's/Some(Asked { which: Which::Near, .. }) => return None,/Some(Asked { at, which: Which::Near, .. }) if at == self.at => return None,/' "$seek"; }
-plant_exact_never_comes() { sed -i 's/self.is_done = which == Which::Exact || self.is_shown();/self.is_done = which != Which::Exact || self.is_shown();/' "$seek"; }
+plant_exact_never_comes() { sed -i 's/self.is_done = which != Which::Near || self.is_shown();/self.is_done = which == Which::Near || self.is_shown();/' "$seek"; }
 plant_step_flickers() { sed -i 's/self.go(if is_forward { shown.until } else { before }, Way::Step);/self.go(if is_forward { shown.until } else { before }, Way::Jump);/' "$seek"; }
 plant_past_the_end() { sed -i 's/own.nanos().saturating_sub(1));/own.nanos().saturating_add(1));/' "$seek"; }
 plant_keys_swapped() { sed -i "s/Key::Char(',') => Message::Step(false),/Key::Char(',') => Message::Step(true),/; s/Key::Char('[.]') => Message::Step(true),/Key::Char('.') => Message::Step(false),/" "$player"; }
@@ -151,7 +151,7 @@ plant_still_colours_swapped() { sed -i 's/\[own\[2\], own\[1\], own\[0\], u8::MA
 plant_work_ahead_starved() { sed -i 's/^const LOOK: usize = 512;/const LOOK: usize = 128;/' "$film"; }
 plant_near_frames_go_first() { sed -i 's/u64::MAX.saturating_sub(sample.shown.abs_diff(self.at))/sample.shown.abs_diff(self.at)/' "$film"; }
 plant_plays_too_fast() { sed -i 's/not_before: Some(Time::from_nanos(due))/not_before: Some(Time::from_nanos(due.min(1)))/' "$player"; }
-plant_late_ones_not_left_out() { sed -i 's/{ until.max(line.at(now)) }$/{ until.min(line.at(now)).max(until) }/' "$pace"; }
+plant_late_ones_not_left_out() { sed -i 's/^        (until.max(at), if is_behind/        (until.max(at.min(until)), if is_behind/' "$pace"; }
 plant_open_group_entered_late() { sed -i 's/^        let is_led = shown(wanted) < shown(first);$/        let is_led = shown(wanted) < shown(first).min(None);/' "$film"; }
 plant_frames_counted_twice() { sed -i 's/count.set(count.get().saturating_add(1));/count.set(count.get().saturating_add(4));/' "$film"; }
 plant_settings_not_looked_at() { sed -i 's/^        own.new_run()?;$/        drop(own.new_run());/' "$film"; }
@@ -288,10 +288,15 @@ plant_newer_helper_unused() { sed -i 's/^    if is_newer \&\& newer.is_file() { 
 plant_newer_helper_not_installed() { sed -i 's/^  more+=(".newer")$/  :/' tools/install; }
 plant_old_helper_installed() { sed -i 's/ -ot \(.*capstan-helper \]\]\)/ -ef \1/' tools/install; }
 plant_rows_of_two_kinds() { sed -i 's/^    (0..height).all(|number| kind(rows.row(number)) == (is_narrow, width))$/    (0..height).all(|number| kind(rows.row(number)).1 == width || !is_narrow)/' crates/paint/src/lib.rs; }
-plant_drag_begins_the_next() { sed -i 's/^        let begun = if wish.which == Which::Exact { self.begun } else { 0 };$/        let begun = if wish.which == Which::Near { self.begun } else { 0 };/' "$film"; }
+plant_drag_begins_the_next() { sed -i 's/^        let begun = if wish.which == Which::Near { 0 } else { self.begun };$/        let begun = if wish.which == Which::Near { self.begun } else { 0 };/' "$film"; }
 plant_chip_picture_not_cut() { sed -i 's/^            let at = at.saturating_add(self.left).saturating_add(place)/            let at = at.saturating_add(place)/' "$chip"; }
 plant_hlg_without_its_power() { sed -i 's/own.powf(0.2)/own.powf(0.0)/' "$paint_light"; }
 plant_highlights_cut_off() { sed -i 's/^    if e < knee {/    if e < 1.0 {/' "$paint_light"; }
 plant_colours_no_screen_has() { sed -i 's/^        place(light).max(from).min(until)/        place(light).wrapping_abs().min(until)/' "$paint_light"; }
 plant_brightest_not_looked_at() { sed -i 's/^            brightest: self.colour.brightest,/            brightest: own.brightest,/' "$film"; }
 plant_range_only_the_file_says() { sed -i 's/^            transfer: either(own.transfer, self.colour.transfer),/            transfer: either(own.transfer, own.transfer),/' "$film"; }
+plant_least_late_not_looked_for() { sed -i 's/^        late.min_by_key(|own| own.0).map_or/        late.min_by_key(|own| own.1).map_or/' "$film"; }
+plant_left_out_counts_as_quick() { sed -i 's/ last.is_some_and(|own| own.1 < times.0);/ last.is_some_and(|own| own.1 > times.0);/' crates/helper/src/slow.rs; }
+plant_same_while_it_plays() { sed -i 's/^        if wish.which == Which::Soon {$/        if wish.which == Which::Soon \&\& wish.shown.is_none() {/' "$wishes"; }
+plant_wanted_where_it_was() { sed -i 's/^                self.at = from;$/                self.at = at;/' "$seek"; }
+plant_never_behind() { sed -i 's/^        if at > until {$/        if at > until \&\& self.behind.is_some() {/' "$pace"; }

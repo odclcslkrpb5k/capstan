@@ -320,7 +320,7 @@ impl<'a> Drawn<'a> {
         let seen = grid.place(grid.first);
         self.forget(seen.saturating_sub(beside), right.saturating_add(beside));
         // All of it in one go where it is wanted anyway: each way back costs a decoder some time.
-        if which == Which::Exact && !missing.is_empty() {
+        if which != Which::Near && !missing.is_empty() {
             let most = right.min(self.end).saturating_add(more);
             if !self.hold(seen.saturating_sub(more), most, stop)? {
                 return Ok(Drew::Nothing);

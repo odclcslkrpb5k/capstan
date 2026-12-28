@@ -80,6 +80,10 @@ impl Still {
     pub(crate) fn means(&self, wish: &Wish) -> Means {
         let (from, until) = self.shown;
         let is_quick = || self.quick.iter().any(|own| (own.0..own.1).contains(&wish.at));
+        // It is for one after the picture that is shown, even while that is still due.
+        if wish.which == Which::Soon {
+            return if wish.shown == Some(from) { Means::Soon } else { Means::Now };
+        }
         if wish.shown == Some(from) && (from..until).contains(&wish.at) {
             Means::Same
         } else if !(self.since..self.open).contains(&wish.at) {
@@ -280,6 +284,7 @@ mod tests {
         ] {
             assert_eq!(still.means(&wish(at, Which::Near, Some(20))), near, "near {at}");
             assert_eq!(still.means(&wish(at, Which::Exact, Some(20))), exact, "exact {at}");
+            assert_eq!(still.means(&wish(at, Which::Soon, Some(20))), Means::Soon, "soon {at}");
             // The player shows something else, or nothing in that size.
             for shown in [None, Some(10)] {
                 assert_ne!(still.means(&wish(at, Which::Near, shown)), Means::Same, "{at}");

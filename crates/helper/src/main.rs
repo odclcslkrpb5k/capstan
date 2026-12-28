@@ -304,7 +304,7 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
             };
             let look = playing.look().turned(wish.turn);
             let (Found::Picture { from, until, .. } | Found::Same { from, until }) = found;
-            let before = last.replace(from).filter(|_| wish.which == Which::Exact);
+            let before = last.replace(from).filter(|_| wish.which != Which::Near);
             let plays = before.is_some_and(|own| slow::on(own, from).is_some());
             playing.plays(plays);
             // Nobody waits for what is made ahead, so nobody is told if it goes wrong. It will show when it is wanted.
@@ -330,7 +330,7 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
             }
             // The graphics processor makes what follows the next key picture. No driver runs before this.
             if held.is_some()
-                && slow.see(wish.which, from, waited)
+                && slow.see(wish.which, (from, until), waited)
                 && let Some(own) = held.take()
             {
                 out.write_all(&Answer::Slow.write())?;

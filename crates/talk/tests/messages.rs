@@ -36,7 +36,7 @@ fn scales() -> impl Strategy<Value = Scales> {
 }
 
 fn wishes() -> impl Strategy<Value = Wish> {
-    let which = prop_oneof![Just(Which::Exact), Just(Which::Near)];
+    let which = prop_oneof![Just(Which::Exact), Just(Which::Near), Just(Which::Soon)];
     let shown = prop::option::of(times());
     (any::<u64>(), times(), which, buffers(), sizes(), turns(), scales(), shown).prop_map(
         |(number, at, which, buffer, size, turn, scales, shown)| Wish {

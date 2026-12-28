@@ -21,6 +21,8 @@ pub(crate) enum Way {
     Jump,
     /// By a step to a picture beside this one, or not at all: anything else would only flicker.
     Step,
+    /// By playing on, in a film that is behind, which is at this time by now: whichever picture after this one will be there when it is due.
+    Behind(Offset),
 }
 
 /// What to do with a picture that came.
@@ -149,17 +151,26 @@ impl Seeker {
 
     /// What to ask for now, in place of anything asked before. It counts as asked.
     pub(crate) fn ask(&mut self, view: View) -> Option<Asked> {
+        let shown = self.shown.filter(|own| own.view == view).map(|own| own.from);
         let which = match self.asked.filter(|own| own.view == view) {
             Some(Asked { which: Which::Near, .. }) => return None,
             Some(Asked { at, .. }) if at == self.at => return None,
             _ if self.is_done && self.view == Some(view) => return None,
             _ if self.way == Way::Jump => Which::Near,
+            _ if matches!(self.way, Way::Behind(_)) && shown.is_some() => Which::Soon,
             _ => Which::Exact,
         };
         self.number = self.number.saturating_add(1);
-        let shown = self.shown.filter(|own| own.view == view).map(|own| own.from);
         self.asked = Some(Asked { number: self.number, at: self.at, which, view, shown });
         self.asked
+    }
+
+    /// The time that the helper is told with a wish.
+    pub(crate) fn told(&self, own: Asked) -> Offset {
+        match self.way {
+            Way::Behind(now) if own.which == Which::Soon => now,
+            Way::Jump | Way::Step | Way::Behind(_) => own.at,
+        }
     }
 
     /// Takes the last wish, if this is its number.
@@ -173,14 +184,18 @@ impl Seeker {
     pub(crate) fn came(&mut self, number: u64, from: Offset, until: Offset) -> Came {
         let Some(Asked { at, which, view, .. }) = self.answered(number) else { return Came::Late };
         let is_against = |own: Span| if self.is_back { from > own.from } else { from < own.from };
-        let is_wanted = which == Which::Exact || !self.shown.is_some_and(is_against);
+        let is_wanted = which != Which::Near || !self.shown.is_some_and(is_against);
         if is_wanted {
             self.shown = Some(Span { from, until, view });
         }
         if at == self.at {
             // Before the first picture or past the last, the exact one may not be of that time.
-            self.is_done = which == Which::Exact || self.is_shown();
+            self.is_done = which != Which::Near || self.is_shown();
             self.way = Way::Step;
+            // The helper chose it, and a step goes on from there.
+            if which == Which::Soon && !self.is_shown() {
+                self.at = from;
+            }
         } else {
             self.is_done = self.is_shown();
         }
@@ -202,7 +217,7 @@ impl Seeker {
     pub(crate) fn failed(&mut self, number: u64) -> bool {
         let Some(Asked { at, which, .. }) = self.answered(number) else { return false };
         if at == self.at {
-            self.is_done = which == Which::Exact;
+            self.is_done = which != Which::Near;
             self.way = Way::Step;
         }
         true
@@ -253,6 +268,35 @@ mod tests {
         came(&mut own, time(0), time(10));
         assert_eq!(ask(&mut own), None);
         own
+    }
+
+    #[test]
+    fn a_film_that_is_behind_goes_on_from_what_the_helper_chose() {
+        let mut own = begun();
+        own.go(time(30), Way::Behind(time(27)));
+        let asked = own.ask(size(100)).unwrap();
+        assert_eq!((asked.which, asked.shown), (Which::Soon, Some(time(0))));
+        assert_eq!(own.told(asked), time(27));
+        // A later one than was thought, or an earlier one.
+        for from in [50, 80] {
+            assert_eq!(came(&mut own, time(from), time(from + 10)), Came::Wanted);
+            assert_eq!(own.settled(), Some((time(from), time(from + 10))));
+            assert_eq!((own.at(), ask(&mut own)), (time(from), None));
+            own.go(time(100), Way::Behind(time(100)));
+            ask(&mut own);
+        }
+        came(&mut own, time(90), time(100));
+        // It is stopped, and steps on.
+        own.step(true);
+        assert_eq!(ask(&mut own), Some(exact(100)));
+    }
+
+    #[test]
+    fn a_film_that_is_behind_makes_the_picture_of_a_new_view_as_ever() {
+        let mut own = begun();
+        own.go(time(30), Way::Behind(time(27)));
+        let asked = own.ask(size(200)).unwrap();
+        assert_eq!((asked.which, own.told(asked)), (Which::Exact, time(30)));
     }
 
     #[test]

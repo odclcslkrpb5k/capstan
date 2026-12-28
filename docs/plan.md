@@ -221,10 +221,13 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
 - **Pace** (`crates/app/src/pace.rs`). Each frame is given to the window with the time at which it is
   due, and the X Present extension says when it reached the screen. One is on the screen, one waits in the
   window, one waits for that, and one is being made. A late frame is shown at once, and
-  those that it made late are left out. More than 100 ms late, the film waits: where decoding is slower
-  than the film, leaving out frames saves nothing, as others are made of them. With sound, this happens
-  only half a second late, as the sound then begins anew too, and that is heard. **Open:** a film that
-  this machine cannot decode in time has such gaps again and again.
+  those that it made late are left out.
+- **A film that this machine cannot decode in time** is seen as evenly as it can be. For two seconds after a late picture the player does not name the next
+  one, but says what time it is, and the helper takes the first that will be there when it is due: it knows how many frames each still needs, and
+  how long one took lately. What is left out so is what costs most, and pictures that others are made of are seen, as they are there anyway. On a
+  laptop, 2160p with 10 bits then shows 1.2 to 1.8 times as many pictures, hardly late instead of 70 ms ([trials](trials.md)). A film that keeps up is never judged by that guess.
+  Where even this is more than 100 ms late, the film waits. With sound that happens only half a second late, as the sound then begins anew too,
+  and that is heard. Films in which each picture is made of the one before still have such gaps, as leaving out saves nothing there.
 - **The clock** is the sound that has been heard: a line through the sound server's last readings,
   never a single one, as those move in steps of up to 43 ms. Without sound it is the monotonic
   clock.

@@ -8,6 +8,7 @@ mod window {
     use std::io::{BufRead as _, BufReader, Read as _};
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::mpsc::{Receiver, channel};
     use std::thread::{self, sleep};
     use std::time::{Duration, Instant};
@@ -99,8 +100,11 @@ mod window {
             more: &[&str],
             beside: impl FnOnce(&Path) -> Option<Child>,
         ) -> Self {
+            // Tests run beside each other, and some play the same film.
+            static NUMBER: AtomicU32 = AtomicU32::new(0);
+            let own = NUMBER.fetch_add(1, Ordering::Relaxed);
             let folder =
-                std::env::temp_dir().join(format!("capstan-{}-{name}", std::process::id()));
+                std::env::temp_dir().join(format!("capstan-{}-{own}-{name}", std::process::id()));
             fs::create_dir(&folder).unwrap();
             let beside = beside(&folder);
             fs::write(folder.join(name), film).unwrap();

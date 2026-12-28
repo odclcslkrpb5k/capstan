@@ -683,7 +683,8 @@ impl Player {
         let (Some(buffer), Some(size)) = (buffer_of(own), theirs(size)) else { return };
         let (turn, scales) = (self.turn, self.scales);
         let view = View { size, turn, scales };
-        let Some(Asked { number, at, which, shown, .. }) = self.seeker.ask(view) else { return };
+        let Some(asked) = self.seeker.ask(view) else { return };
+        let (Asked { number, which, shown, .. }, at) = (asked, self.seeker.told(asked));
         self.free.retain(|free| *free != own);
         self.asked = Some(own);
         self.keeper.want(Wish { number, at, which, buffer, size, turn, scales, shown });
@@ -818,7 +819,9 @@ impl Player {
             }
             return;
         }
-        self.seeker.go(self.pace.next(own, Time::now().nanos()), Way::Step);
+        let (at, way) = self.pace.next(own, Time::now().nanos());
+        // Pictures of sound cost as much one by one as with others between them.
+        self.seeker.go(at, if self.drawn_of.is_some() { Way::Step } else { way });
         self.want();
     }
 

@@ -7,12 +7,15 @@
 //!   is sound, the film waits with its first picture: else its first sound would be missing, and it would stop for that.
 //! - **A picture that comes late is shown at once, and those that it made late are left out.** So the film
 //!   catches up.
-//! - **What is too late to catch up begins another line.** Where decoding is slower than the film, leaving out
-//!   pictures saves nothing, as others are made of them, and each would come later than the one before: the
-//!   film goes slower instead. Its sound begins anew with it, which is heard, and so happens later.
+//! - **A film that is behind lets the helper choose** the next picture: the first that will be there when it is due. Only the helper knows
+//!   which others that one needs. For the rest of the time the player names it, as then none is left out.
+//! - **What is too late to catch up begins another line.** Where even that is slower than the film, each would come later than the one
+//!   before: the film goes slower instead. Its sound begins anew with it, which is heard, and so happens later.
 
 use capstan_sound::{Line, Run};
 use capstan_time::Offset;
+
+use crate::seek::Way;
 
 /// How late a picture may be, in nanoseconds, before the film waits for it: more than a hitch of the system
 /// takes, and little enough to be made up unnoticed.
@@ -21,6 +24,10 @@ const TOO_LATE: u64 = 100_000_000;
 /// The same where there is sound. Half a second between what is seen and what is heard is a nuisance; a gap in
 /// the sound is a worse one, so it should come seldom.
 const TOO_LATE_WITH_SOUND: u64 = 500_000_000;
+
+/// So many nanoseconds after a picture came late the film passes for behind: two seconds, in which any film has its heaviest pictures, as those
+/// that decoding begins with are mostly closer together. A film that keeps up is never judged by a guess of the helper's.
+const BEHIND: u64 = 2_000_000_000;
 
 /// What is heard may move the line by less than this and does not, or pictures would come early and late by turns.
 const CLOSE: u64 = 4_000_000;
@@ -49,6 +56,8 @@ pub(crate) struct Pace {
     /// None until there is a picture to begin with.
     line: Option<Line>,
     sound: Sound,
+    /// When it was last behind.
+    behind: Option<u64>,
     /// The sound that goes with the line. Its number stays when it is over, for the next.
     run: Run,
 }
@@ -74,7 +83,7 @@ impl Pace {
 
     /// The user goes elsewhere: it goes on from the picture that is found there.
     pub(crate) fn begin_anew(&mut self) {
-        self.line = None;
+        (self.line, self.behind) = (None, None);
     }
 
     /// The film has sound. If its first picture is there already, the sound begins with that.
@@ -167,11 +176,19 @@ impl Pace {
         Some(if now.saturating_sub(due) <= most { due } else { self.begin(from, now).seen })
     }
 
-    /// The time of the picture to have after one that is seen from `from` to `until`: the one beside it, or
-    /// a later one if that is past already.
-    pub(crate) fn next(&mut self, (from, until): (Offset, Offset), now: u64) -> Offset {
+    /// The time of the picture to have after one that is seen from `from` to `until`, and how to ask for it: the one beside it, or a later
+    /// one if that is past already.
+    pub(crate) fn next(&mut self, (from, until): (Offset, Offset), now: u64) -> (Offset, Way) {
         let line = self.line(from, now);
-        if self.sound == Sound::Awaited { until } else { until.max(line.at(now)) }
+        if self.sound == Sound::Awaited {
+            return (until, Way::Step);
+        }
+        let at = line.at(now);
+        if at > until {
+            self.behind = Some(now);
+        }
+        let is_behind = self.behind.is_some_and(|own| now.saturating_sub(own) < BEHIND);
+        (until.max(at), if is_behind { Way::Behind(at) } else { Way::Step })
     }
 
     /// Whether the film is over, whose last picture is there. What is heard is heard to its end.
@@ -228,7 +245,7 @@ mod tests {
     fn pictures_are_seen_as_far_apart_as_they_are_in_the_film() {
         let mut own = playing();
         assert_eq!(due(&mut own, 5000, 70), 70);
-        assert_eq!(own.next((film(5000), film(5040)), 75 * MS), film(5040));
+        assert_eq!(own.next((film(5000), film(5040)), 75 * MS), (film(5040), Way::Step));
         // It is there early, late, and early again.
         assert_eq!(due(&mut own, 5040, 80), 110);
         assert_eq!(due(&mut own, 5080, 170), 150);
@@ -239,7 +256,23 @@ mod tests {
     fn those_that_are_past_are_left_out() {
         let mut own = playing();
         own.due(film(0), 0);
-        assert_eq!(own.next((film(0), film(40)), 95 * MS), film(95));
+        assert_eq!(own.next((film(0), film(40)), 95 * MS), (film(95), Way::Behind(film(95))));
+    }
+
+    #[test]
+    fn a_film_is_behind_for_a_while_after_a_late_picture() {
+        let mut own = playing();
+        own.due(film(0), 0);
+        let next =
+            |own: &mut Pace, at: u64, now: u64| own.next((film(at), film(at + 40)), now * MS).1;
+        assert_eq!(next(&mut own, 0, 40), Way::Step);
+        assert_eq!(next(&mut own, 0, 41), Way::Behind(film(41)));
+        // The time is that of the film, though the next picture is only due later.
+        assert_eq!(next(&mut own, 2000, 2000), Way::Behind(film(2000)));
+        assert_eq!(next(&mut own, 2040, 2041), Way::Step);
+        next(&mut own, 2040, 2200);
+        own.begin_anew();
+        assert_eq!(next(&mut own, 9000, 2210), Way::Step);
     }
 
     /// Each takes 50 ms to make, and lasts 40.
@@ -250,7 +283,7 @@ mod tests {
         for _ in 0..200 {
             let due = own.due(from, now).unwrap();
             assert!(now.saturating_sub(due) <= TOO_LATE, "{now} {due}");
-            let next = own.next((from, film(from.nanos() / MS + 40)), now).nanos() / MS;
+            let next = own.next((from, film(from.nanos() / MS + 40)), now).0.nanos() / MS;
             // All those that are left out are decoded too.
             let steps = next / 40 - from.nanos() / MS / 40;
             assert!((1..=3).contains(&steps), "{steps}");
@@ -285,11 +318,11 @@ mod tests {
         assert_eq!(due(&mut own, 5000, 70), 70);
         assert_eq!(own.sound().unwrap().from, film(5000));
         // The next is had, and waits. None is left out for that.
-        assert_eq!(own.next((film(5000), film(5040)), 900 * MS), film(5040));
+        assert_eq!(own.next((film(5000), film(5040)), 900 * MS), (film(5040), Way::Step));
         assert_eq!(own.due(film(5040), 950 * MS), None);
         heard(&mut own, 5000, 1070);
         assert_eq!(due(&mut own, 5040, 1080), 1110);
-        assert_eq!(own.next((film(5040), film(5080)), 1200 * MS), film(5130));
+        assert_eq!(own.next((film(5040), film(5080)), 1200 * MS).0, film(5130));
     }
 
     #[test]

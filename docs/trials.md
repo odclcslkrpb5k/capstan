@@ -760,3 +760,28 @@ milliseconds, in the first run:
 | ProRes 422 HQ 2160p, 59 | 14, 13 | 26, 24 | 63.4 / 104.9 | 38.0 / 60.0 |
 
 The helper for any processor, now: 71, 49; 22, 19; 63, 54; 20, 18. The second run was slower in most cases, before and now alike: the machine gets warm.
+
+## A film that is too heavy (2026-12-28)
+
+**Question:** which picture should come next where decoding is slower than the film?
+
+**Answer: the first that will be there when it is due, chosen by the helper.** Two rounds in turn on an i7-8650U with 4 threads, load 1.3 at the start and 2.1
+at the end, painted 1920x1080, with no window, by the player's rules (`crates/helper/examples/pace.rs`). Before is what the player did until now: it asked for
+the picture that was due as it asked. All films have 60 pictures a second but the last. Times in milliseconds:
+
+| Film | pictures seen, before | now | late, median / p95, before | now | most between two, before | now |
+|---|---|---|---|---|---|---|
+| HEVC 2160p, 10 bits, 6 s | 113, 90 | 139, 106 | 71 / 109, 74 / 157 | 0 / 18, 24 / 71 | 124, 171 | 73, 109 |
+| the same by the graphics processor | 86, 83 | 152, 148 | 83 / 142, 81 / 151 | 15 / 39, 18 / 43 | 169, 158 | 64, 80 |
+| HEVC 2160p, 8 bits, 6 s | 119, 103 | 117, 118 | 64 / 113, 69 / 128 | 0 / 65, 9 / 67 | 124, 140 | 106, 101 |
+| H.264 2160p, each made of the one before, 4 s | 34, 40 | 106, 224 | 123 / 338, 81 / 381 | 225 / 382, 249 / 471 | 518, 758 | 410, 282 |
+| HEVC 1080p, 10 bits, 30 a second, which keeps up | 300, 300 | 300, 300 | 0 / 0 | 0 / 0 | 33, 33 | 33, 33 |
+
+- The film whose pictures are each made of the one before is still half a second late again and again: one stop and four before, one and seven now.
+  All that is decoded is seen now, though. The last film was measured with the helper that is described in the third point below.
+- H.264 2160p by the graphics processor nearly keeps up. There it shows fewer pictures, 325 to 348 of 480 in five runs that never named one, against 304 to 428,
+  and those less late: a p95 of 28 to 30 instead of 33 to 67. The time for one frame is taken for longer than it is, as several are made at once.
+- What was tried and gave nothing: asking for the picture that is due once it will be there (on time, but fewer were seen: 77 and 80 instead of
+  98 and 84 by the graphics processor), counting less than a refresh as not late, and taking the first that is hardly later than the best where none is in time.
+- Choosing all the time, not only after a late picture, made a film that keeps up miss its time now and then: 57 ms between two instead of 33.
+- Not tried: people's opinion, and whether a screen shows it as evenly as it is measured here.

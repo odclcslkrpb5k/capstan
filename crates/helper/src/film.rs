@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 use std::os::unix::fs::FileExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use capstan_paint::{Colour, Turn};
 use capstan_talk::{Quarters, Reason, Size, Which, Wish};
@@ -87,6 +88,16 @@ pub(crate) enum Found {
     Same { from: Offset, until: Offset },
 }
 
+/// So many of the pictures that are not due yet may be the next one in a film that is too heavy: at 60 a second, those of a fifteenth of a second.
+const FEW: usize = 4;
+
+/// A film that plays asks for its next picture sooner than this after the last. If it did not, it stands, and its time does not go on: half a second,
+/// which is as late as the player lets a picture be.
+const LIVELY: Duration = Duration::from_millis(500);
+
+/// Among so many samples before and after one in the file are those that are shown soon after it: twice the longest order that H.264 and HEVC allow.
+const STORED: usize = 32;
+
 /// Files say what a screen can do in so many parts of a candela per square metre.
 const SCREEN_UNITS: u32 = 10_000;
 
@@ -122,6 +133,11 @@ impl Look {
 fn brightest(own: paranoid_film::Light) -> u16 {
     let screen = own.screen.map_or(0, |own| own.most / SCREEN_UNITS);
     u16::try_from(own.most.filter(|own| *own > 0).unwrap_or(screen)).unwrap_or(u16::MAX)
+}
+
+/// In nanoseconds.
+fn nanos(own: Duration) -> u64 {
+    u64::try_from(own.as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// By which it is decided what frames to keep: those that the pointer is nearest to. Whether a drag has passed
@@ -184,6 +200,10 @@ impl Stretch {
 pub(crate) struct Film<'a> {
     /// So many pictures are begun with the one that is wanted.
     begun: usize,
+    /// How long a frame took to decode lately.
+    takes: Duration,
+    /// Where a film that plays was, and when, and the picture that was given then.
+    clock: Option<(Offset, Instant, Offset)>,
     index: Index<'a>,
     track: usize,
     codec: Codec,
@@ -260,6 +280,8 @@ impl<'a> Film<'a> {
             end: Offset::default(),
             threads,
             begun: 0,
+            takes: Duration::ZERO,
+            clock: None,
             stretches: VecDeque::new(),
             order,
             room: ROOM,
@@ -483,11 +505,23 @@ impl<'a> Film<'a> {
         busy: &dyn Fn(u32),
     ) -> Result<Option<Found>, Reason> {
         self.at = wish.at;
+        // A film that plays may be at a time before the picture that it goes on from.
+        let at = wish.at.max(wish.shown.filter(|_| wish.which == Which::Soon).unwrap_or_default());
         // How far it is with looking for the place cannot be said, only that it goes on.
-        let wanted = match self.find(self.units(wish.at), stop, &|| busy(u32::MAX)) {
+        let wanted = match self.find(self.units(at), stop, &|| busy(u32::MAX)) {
             Ok(own) => own,
             Err(None) => return Ok(None),
             Err(Some(reason)) => return Err(reason),
+        };
+        self.clock = None;
+        let wanted = match wish.shown.filter(|_| wish.which == Which::Soon) {
+            Some(shown) => {
+                self.clock = Some((wish.at, Instant::now(), shown));
+                // At the worst the one beside it, and never one before.
+                let next = self.known_at(self.units(shown)).and_then(|own| self.beside(own, false));
+                self.after(shown, wish.at, stop).or(next).unwrap_or(wanted)
+            }
+            None => wanted,
         };
         let mut stretch = match self.stretch(wanted, stop) {
             Ok(stretch) => stretch,
@@ -499,10 +533,13 @@ impl<'a> Film<'a> {
             .is_some_and(|sample| wish.shown == Some(self.times(wanted, &sample).0));
         let number = match wish.which {
             Which::Near if !is_shown => self.near(&stretch, wanted),
-            Which::Near | Which::Exact => wanted,
+            Which::Near | Which::Exact | Which::Soon => wanted,
         };
         let sample = self.sample(number).ok_or(Reason::Damaged)?;
         let (from, until) = self.times(number, &sample);
+        if let Some(clock) = &mut self.clock {
+            clock.2 = from;
+        }
         // In a drag back, what is shown may be nearer than the last one before the pointer.
         let nearer = wish
             .shown
@@ -515,12 +552,13 @@ impl<'a> Film<'a> {
             return Ok(Some(Found::Same { from: own, until }));
         }
         self.make_room(&mut stretch);
-        let begun = if wish.which == Which::Exact { self.begun } else { 0 };
+        let begun = if wish.which == Which::Near { 0 } else { self.begun };
         if begun > 0 {
             self.read_on_in(&mut stretch, number.saturating_add(begun), stop);
         }
         stretch.run.read_ahead(begun);
         let (worth, first) = (self.worth(), stretch.first);
+        let (frames, since) = (stretch.left(number).unwrap_or(0), Instant::now());
         let made = stretch.picture(
             number.saturating_sub(first),
             stop,
@@ -528,6 +566,10 @@ impl<'a> Film<'a> {
             // Once for each frame, so this is progress, and not only a sign of life.
             |left| busy(u32::try_from(left).unwrap_or(u32::MAX)),
         );
+        // One that was given up says nothing of how long it takes.
+        if made.is_ok() {
+            self.took(since.elapsed(), frames);
+        }
         self.keep(stretch);
         match made {
             Ok(picture) => Ok(Some(Found::Picture { picture, from, until })),
@@ -619,7 +661,18 @@ impl<'a> Film<'a> {
     pub(crate) fn ahead(&mut self, aim: Aim, stop: &AtomicBool, between: &dyn Fn(bool)) -> bool {
         self.at = aim.at;
         let Some(in_use) = self.stretches.back().map(|own| own.first) else { return false };
-        for among in self.likely(aim) {
+        // In a film that plays, what it will go on with. If that is not the next one, there is no time for anything else.
+        let mut first = None;
+        if let Some((at, since, given)) = self.clock.filter(|own| own.1.elapsed() < LIVELY) {
+            let now = Offset::from_nanos(at.nanos().saturating_add(nanos(since.elapsed())));
+            let next = self.known_at(self.units(given)).and_then(|own| self.beside(own, false));
+            first = self.after(given, now, stop);
+            if first.is_some() && first != next {
+                let own = first.unwrap_or(0);
+                return self.work_ahead(own..=own, in_use, stop, between).unwrap_or(false);
+            }
+        }
+        for among in first.map(|own| own..=own).into_iter().chain(self.likely(aim)) {
             // What is wrong with one picture may not matter to the next.
             let made = self.work_ahead(among, in_use, stop, between).unwrap_or(false);
             // The one in use stays the last to go.
@@ -661,6 +714,7 @@ impl<'a> Film<'a> {
         }
         let count = Cell::new(0_usize);
         let (worth, first) = (self.worth(), stretch.first);
+        let began = Instant::now();
         let made = stretch.picture(
             own,
             stop,
@@ -670,6 +724,9 @@ impl<'a> Film<'a> {
                 count.set(count.get().saturating_add(1));
             },
         );
+        if made.is_ok() {
+            self.took(began.elapsed(), needs.frames);
+        }
         self.keep(stretch);
         match made {
             Ok(_) | Err(None) => Ok(true),
@@ -850,6 +907,16 @@ impl<'a> Film<'a> {
         in_use.run.let_go_by(most, |number| worth.of(in_use.first, number));
     }
 
+    /// So many frames took so long.
+    fn took(&mut self, own: Duration, frames: usize) {
+        let Some(one) = u32::try_from(frames).ok().and_then(|frames| own.checked_div(frames))
+        else {
+            return;
+        };
+        // An eighth of it: a few heavy ones in a row are heard, and one is not.
+        self.takes = self.takes.saturating_mul(7).saturating_add(one).checked_div(8).unwrap_or(one);
+    }
+
     fn worth(&self) -> Worth<'_> {
         Worth { film: self.index.film(), track: self.track, at: self.units(self.at) }
     }
@@ -955,6 +1022,41 @@ impl<'a> Film<'a> {
         let timed = all.filter_map(|own| Some((self.sample(own)?.shown, own)));
         let seen = timed.filter(|(shown, _)| (self.shown.0..=latest).contains(shown));
         seen.max().map_or(wanted, |(_, own)| own)
+    }
+
+    /// While a film plays, which is at a time by now: the first of the samples shown after one that will be there when it is due, by how many
+    /// frames it still needs and how long one took lately. If there is none, the one that will be least late.
+    ///
+    /// So a film that is too heavy leaves out what costs most. Pictures that others are made of are mostly seen: they are there already.
+    fn in_time(&self, stretch: &Stretch, (shown, at): (i64, i64), wanted: usize) -> usize {
+        let from = wanted.saturating_sub(STORED).max(stretch.first);
+        let until = wanted.saturating_add(STORED).min(stretch.end());
+        let timed = (from..until).filter_map(|own| Some((self.sample(own)?.shown, own)));
+        let mut after: Vec<_> = timed.filter(|own| own.0 > shown).collect();
+        after.sort_unstable();
+        let past = after.iter().take_while(|own| own.0 <= at).count();
+        let some = after.into_iter().take(past.saturating_add(FEW));
+        let now = self.offset(at).nanos();
+        let late = some.filter_map(|(due, own)| {
+            let frames = u32::try_from(stretch.left(own)?).unwrap_or(u32::MAX);
+            let there = now.saturating_add(nanos(self.takes.saturating_mul(frames)));
+            Some((there.saturating_sub(self.offset(due).nanos()), own))
+        });
+        // The first of those that are as late, so mostly the first that is not late at all.
+        late.min_by_key(|own| own.0).map_or(wanted, |own| own.1)
+    }
+
+    /// The sample that a film which plays goes on with.
+    fn after(&mut self, shown: Offset, at: Offset, stop: &AtomicBool) -> Option<usize> {
+        let own = self.known_at(self.units(shown))?;
+        let next = self.beside(own, false)?;
+        let (shown, at) = (self.sample(own)?.shown, self.units(at));
+        let wanted = if self.sample(next)?.shown >= at { next } else { self.known_at(at)? };
+        let mut stretch = self.stretch(wanted, stop).ok()?;
+        self.read_on_in(&mut stretch, wanted.saturating_add(STORED), stop);
+        let found = self.in_time(&stretch, (shown, at), wanted);
+        self.keep(stretch);
+        Some(found)
     }
 
     fn load(&self, number: usize, bytes: &mut Vec<u8>) -> Result<(), Reason> {
@@ -1080,6 +1182,32 @@ mod tests {
         let number = film.known_at(film.units(begins(wanted)))?;
         let own = film.stretches.iter().find(|own| own.has(number))?;
         own.left(number)
+    }
+
+    /// The pictures are 41.7 ms apart.
+    #[test]
+    fn a_film_that_is_behind_goes_on_with_what_will_be_there() {
+        after(5, aim(5, 0, false), |film| {
+            let next = |film: &mut Film<'_>, shown: u64, now: u64, takes: u64| {
+                film.takes = Duration::from_millis(takes);
+                let own = Wish { shown: Some(begins(shown)), ..wish(now, Which::Soon) };
+                let found = film.picture(&own, &AtomicBool::new(false), &|_| ()).unwrap().unwrap();
+                let Found::Picture { from, .. } = found else { panic!("the same") };
+                (0..60).find(|own| begins(*own) == from).unwrap()
+            };
+            // The one beside it while there is time, though the one before is still due, or one before that.
+            assert_eq!(next(film, 5, 5, 1), 6);
+            assert_eq!(next(film, 6, 4, 1), 7);
+            // One that is due now and was made ahead is there.
+            assert_eq!(left(film, 10), Some(0));
+            assert_eq!(next(film, 7, 10, 10), 10);
+            // Here the first is 60 ms late, the next 70 - 41.7, and the one after is there after 80, which is before its time in 83.4.
+            assert_eq!(seen_at(film, 44, Which::Exact), 44);
+            assert_eq!(next(film, 44, 50, 10), 52);
+            // None is there in time. Two are to be decoded for 55, which is least late: 2 * 68 - 83.4 = 52.6. 53 is 68 late, and 54 3 * 68 - 41.7.
+            assert_eq!([53, 54, 55].map(|own| left(film, own)), [Some(1), Some(3), Some(2)]);
+            assert_eq!(next(film, 52, 53, 68), 55);
+        });
     }
 
     fn aim(at: u64, pictures: u64, is_back: bool) -> Aim {

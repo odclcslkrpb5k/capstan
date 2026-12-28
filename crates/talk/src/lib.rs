@@ -159,6 +159,9 @@ pub enum Which {
     Exact,
     /// One near it that is there soon, while the shuttle is dragged.
     Near,
+    /// While a film plays, which is at that time by now: the first of those after the one that is `shown` that will be there when it is due. Where the
+    /// film is too heavy for this machine that need not be the next one.
+    Soon,
 }
 
 /// What the player asks for. A new wish replaces the one before.
@@ -438,6 +441,7 @@ impl Wish {
         let which = match self.which {
             Which::Exact => 0,
             Which::Near => 1,
+            Which::Soon => 2,
         };
         let shown = self.shown.map(|own| own.nanos().to_le_bytes());
         message(&[
@@ -457,6 +461,7 @@ impl Wish {
         let which = match rest.byte()? {
             0 => Which::Exact,
             1 => Which::Near,
+            2 => Which::Soon,
             _ => return Err(Malformed),
         };
         let turn = rest.quarters()?;

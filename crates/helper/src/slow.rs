@@ -27,8 +27,8 @@ pub(crate) fn on(last: Offset, from: Offset) -> Option<Duration> {
 /// What was seen of late.
 #[derive(Debug, Default)]
 pub(crate) struct Slow {
-    /// When the last picture began.
-    last: Option<Offset>,
+    /// When the last picture began and ended.
+    last: Option<(Offset, Offset)>,
     count: u32,
     waited: Duration,
     film: Duration,
@@ -36,14 +36,17 @@ pub(crate) struct Slow {
 }
 
 impl Slow {
-    /// Looks at a picture that was waited for so long, and says whether they are too slow by now.
-    pub(crate) fn see(&mut self, which: Which, from: Offset, waited: Duration) -> bool {
+    /// Looks at a picture that is shown from when until when, and was waited for so long, and says whether they are too slow by now.
+    pub(crate) fn see(&mut self, which: Which, times: (Offset, Offset), waited: Duration) -> bool {
         // In a drag any picture will do, and it is in no hurry.
-        let last = self.last.replace(from).filter(|_| which == Which::Exact);
-        let Some(far) = last.and_then(|own| on(own, from)) else {
+        let last = self.last.replace(times).filter(|_| which != Which::Near);
+        let Some(far) = last.and_then(|own| on(own.0, times.0)) else {
             *self = Self { last: self.last, ..Self::default() };
             return false;
         };
+        // Where the helper chose to leave some out, there was no time for them, however quick this one was.
+        let left_out = which == Which::Soon && last.is_some_and(|own| own.1 < times.0);
+        let waited = if left_out { waited.max(far) } else { waited };
         self.count = self.count.saturating_add(1);
         self.waited = self.waited.saturating_add(waited);
         self.film = self.film.saturating_add(far);
@@ -69,8 +72,9 @@ mod tests {
             let own = Duration::from_millis(40).checked_mul(number).unwrap();
             Offset::from_nanos(own.as_nanos().try_into().unwrap())
         };
-        let mut all = all.map(|(number, waited)| (begin(number), Duration::from_millis(waited)));
-        assert_eq!(all.position(|(from, waited)| slow.see(which, from, waited)), after);
+        let times = |number: u32| (begin(number), begin(number.saturating_add(1)));
+        let mut all = all.map(|(number, waited)| (times(number), Duration::from_millis(waited)));
+        assert_eq!(all.position(|(times, waited)| slow.see(which, times, waited)), after);
     }
 
     #[test]
@@ -84,12 +88,18 @@ mod tests {
         too_slow(Which::Exact, uneven(100), None);
         // It leaves out some, and is no quicker for it.
         too_slow(Which::Exact, (0..100).map(|own| (own * 3, 125)), Some(24));
+        // Nor if it is quick because of that.
+        too_slow(Which::Soon, (0..100).map(|own| (own * 3, 60)), Some(24));
+        too_slow(Which::Soon, (0..100).map(|own| (own, 30)), None);
     }
 
     #[test]
     fn a_hitch_a_drag_and_a_jump_are_not_too_slow() {
         too_slow(Which::Exact, (0..100).map(|own| (own, if own == 30 { 900 } else { 5 })), None);
         too_slow(Which::Near, (0..100).map(|own| (own, 100)), None);
+        // One that is left out after a hitch, and small jumps.
+        too_slow(Which::Soon, (0..100).map(|own| (if own > 30 { own + 9 } else { own }, 5)), None);
+        too_slow(Which::Exact, (0..100).map(|own| (own * 25, 60)), None);
         // Forward by five seconds each time, and back.
         too_slow(Which::Exact, (0..100).map(|own| (own * 125, 6000)), None);
         too_slow(Which::Exact, (0..100).rev().map(|own| (own, 100)), None);
