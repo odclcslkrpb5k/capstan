@@ -13,8 +13,9 @@ use std::{env, process, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_talk::{
-    ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, Glimpse, LENGTH, LONGEST_ABOUT, Listen, Rate, Reason,
-    SOUND, Size, Told, Track, Wish, take_over,
+    ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, Cue, Cued, Glimpse, LENGTH, LONGEST_ABOUT,
+    LONGEST_CUES, Listen, Look, Place, Rate, Reason, SOUND, Size, TEXT, Told, Track, Wish,
+    take_over, write_cues,
 };
 use capstan_time::Offset;
 
@@ -50,6 +51,9 @@ fn main() -> Done {
     }
     if env::args_os().nth(2).is_some_and(|own| own == ABOUT) {
         return about(&case, &path, &mut talk);
+    }
+    if env::args_os().nth(2).is_some_and(|own| own == TEXT) {
+        return texts(&case, &path, &mut talk);
     }
     let buffers = take_over(&talk)?.map(File::from);
     let film = open_film(&path)?;
@@ -132,6 +136,45 @@ fn sound(case: &str, path: &Path, talk: &mut UnixStream, first: bool) -> Done {
                 talk.write_all(&Told::Block { number: number.saturating_add(more) }.write())?;
             }
         }
+    }
+}
+
+/// The stand-in for the helper for subtitles.
+fn texts(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
+    let [shared] = take_over(talk)?.map(File::from);
+    let film = open_film(path)?;
+    let own = [shared.as_fd()];
+    let reach = Reach { talk: talk.as_fd(), film: film.as_fd(), buffers: &own, device: None };
+    lock_in(&reach, LIMITS)?;
+    talk.write_all(&Cued::Texts { number: 1, count: 3, language: None }.write())?;
+    loop {
+        let mut message = [0; LENGTH];
+        talk.read_exact(&mut message)?;
+        let Look { number, at } = Look::read(&message)?;
+        let until = Offset::from_nanos(at.nanos().saturating_add(100));
+        let cue = Cue {
+            from: at,
+            until,
+            place: Place::Top,
+            is_italic: true,
+            colour: None,
+            text: "Who?".to_owned(),
+        };
+        let (mut bytes, _) = write_cues(&[cue], until);
+        let (mut told, mut until, mut number) = (u32::try_from(bytes.len())?, until, number);
+        match case {
+            "aborts" => process::abort(),
+            // The last of its letters.
+            "no_letters" => *bytes.last_mut().ok_or("no letters")? = 0xff,
+            "half_a_text" => told = told.saturating_sub(1),
+            "longer_than_it_is" => told = u32::try_from(LONGEST_CUES)?,
+            // It would be asked for the same for ever.
+            "never_later" => until = at,
+            "another_number" => number = number.saturating_add(1),
+            _ => {}
+        }
+        shared.write_all_at(&bytes, 0)?;
+        talk.write_all(&Cued::Cues { number, bytes: told, until }.write())?;
     }
 }
 

@@ -7,6 +7,8 @@
 mod about;
 mod helper;
 mod listener;
+mod served;
+mod speller;
 
 use std::fs::File;
 use std::io::{self, Write as _};
@@ -24,6 +26,7 @@ use rustix::fs::MemfdFlags;
 pub use about::about;
 use helper::{End, Helper};
 pub use listener::Listener;
+pub use speller::{Speller, Texts};
 
 /// Helpers in a row that may break with no picture in between. After that it is the film, or the
 /// system, and one more helper would not do better.

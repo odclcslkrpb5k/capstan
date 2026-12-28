@@ -7,6 +7,7 @@
 
 mod handover;
 mod sound;
+mod texts;
 
 use std::fmt;
 
@@ -15,6 +16,9 @@ use capstan_time::Offset;
 pub use handover::{hand_over, take_over};
 pub use sound::{
     ABOUT, BLOCK, BLOCK_BYTES, CHANNELS, LONGEST_ABOUT, Language, Listen, Rate, SOUND, Told, Track,
+};
+pub use texts::{
+    Cue, Cued, LONGEST_CUE, LONGEST_CUES, Look, MOST_CUES, Place, TEXT, read_cues, write_cues,
 };
 
 /// The length of every message, in bytes: the longest, a [`Answer::Shown`], and some room.
@@ -313,6 +317,14 @@ impl Reader<'_> {
 
     fn byte(&mut self) -> Result<u8, Malformed> {
         self.take::<1>().map(|[own]| own)
+    }
+
+    fn flag(&mut self) -> Result<bool, Malformed> {
+        match self.byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Malformed),
+        }
     }
 
     fn u32(&mut self) -> Result<u32, Malformed> {

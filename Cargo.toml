@@ -38,6 +38,7 @@ paranoid-flac = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev 
 paranoid-pcm = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06" }
 paranoid-vorbis = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06" }
 paranoid-vp8 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06" }
+paranoid-subtitles = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06" }
 paranoid-vp9 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3cccc1a31af542460651d9e8d5db53364d31ca06", features = ["threads"] }
 # Windows.
 paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "1a1ffddab745f2f59b0dc06af499c57cda49fa80" }

@@ -47,7 +47,7 @@ impl Rate {
 
 /// A language by the three letters that ISO 639-2 has for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Language([u8; 3]);
+pub struct Language(pub(crate) [u8; 3]);
 
 impl Language {
     /// None where these are not three small letters, or say that it is not known.

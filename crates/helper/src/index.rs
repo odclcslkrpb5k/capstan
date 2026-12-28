@@ -176,7 +176,19 @@ impl<'a> Index<'a> {
         Ok(Some(near))
     }
 
-    /// Reads a sample of what [`Self::aside`] found.
+    /// Another reader of a long film, that begins around a time of a track. None if there is no way to find that.
+    pub(crate) fn near(&self, track: usize, time: i64) -> Option<Reader> {
+        self.head.near(track, time)
+    }
+
+    /// Reads on with that by one step, and says how many bytes these were.
+    pub(crate) fn go_on(&self, reader: &mut Reader) -> Result<u64, Reason> {
+        let wanted = reader.wants().map_or(0, |own| own.end.saturating_sub(own.start));
+        feed((self.file, self.length), reader)?;
+        Ok(wanted.max(AT_ONCE))
+    }
+
+    /// Reads a sample of what [`Self::aside`] or [`Self::near`] found.
     pub(crate) fn load_aside(
         &self,
         film: &Film,

@@ -77,6 +77,7 @@ dependencies = [
  "paranoid-mpeg2",
  "paranoid-opus",
  "paranoid-pcm",
+ "paranoid-subtitles",
  "paranoid-vorbis",
  "paranoid-vp8",
  "paranoid-vp9",
@@ -493,6 +494,11 @@ dependencies = [
 
 [[package]]
 name = "paranoid-reel"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=3cccc1a31af542460651d9e8d5db53364d31ca06#3cccc1a31af542460651d9e8d5db53364d31ca06"
+
+[[package]]
+name = "paranoid-subtitles"
 version = "0.1.0"
 source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=3cccc1a31af542460651d9e8d5db53364d31ca06#3cccc1a31af542460651d9e8d5db53364d31ca06"
 

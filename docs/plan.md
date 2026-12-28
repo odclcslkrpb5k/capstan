@@ -367,7 +367,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   uncompressed sound, or with the first of these to exist.
 - **M5, daily use.** Fullscreen (done), choosing tracks of sound (done 2026-12-27: a key, or a button where there are several, goes to the
   next one that can be played. The helper for sound is told its number and begins anew, and the film waits as after a jump), subtitles
-  (wanted, not critical), installing (from a checkout done 2026-12-27, `tools/install`: the player and its helper are put in place as a pair, and
+  (those that are text, done 2026-12-27: the key `v` or a button goes through those in files beside the film, those that it has itself, and none, which it begins with.
+  A helper of its own reads them, some ten seconds ahead, and what breaks over them breaks neither picture nor sound (Eliminate). The player sees that what it says
+  is UTF-8, of a limited length, and of a time after the one asked for (Engineer), and shows a text from the first picture in its time to the last. After a jump in a long film a text that
+  began more than ten seconds before is missed if another began after it. Pictures of text, as discs have them, are not read yet), installing (from a checkout done 2026-12-27, `tools/install`: the player and its helper are put in place as a pair, and
   the pair before stays for players that still run), releases. Whether a release has the formats under patents is the owner's to decide.
   What is known of a film (done 2026-12-27: `i`; any of it, or all, can be copied, by keys, buttons or the menu of a row): its format, profile, level, sizes, colours, light, rates and times, and its own notes, with the place where it was made. A third
   helper reads that when it is asked for, and ends with the answer (Eliminate: opening a film takes no longer for it, and whatever it breaks over, the film goes on).

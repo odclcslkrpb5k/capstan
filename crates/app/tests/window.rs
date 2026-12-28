@@ -659,6 +659,67 @@ mod window {
         see_picture(&screen, window, 0);
     }
 
+    /// Whether there are letters of subtitles in the lower half of a window: nothing else has their colour.
+    fn has_letters(screen: &Screen, window: u32) -> bool {
+        /// Blue, green and red of them.
+        const LETTERS: [u8; 3] = [0xF0, 0xF4, 0xF4];
+        let (width, height) = screen.size(window);
+        let (across, down) = (width, height / 2);
+        let at = screen.x.translate_coordinates(window, screen.root, 0, down.cast_signed());
+        let at = at.unwrap().reply().unwrap();
+        let format = ImageFormat::Z_PIXMAP;
+        let image =
+            screen.x.get_image(format, screen.root, at.dst_x, at.dst_y, across, down, !0).unwrap();
+        image.reply().unwrap().data.chunks(4).any(|own| own[..3] == LETTERS)
+    }
+
+    /// The film has texts from 0.5 seconds to 2.2, and the file beside it one from 2.3 on.
+    #[test]
+    fn subtitles_are_seen_with_their_pictures() {
+        let film = bytes(include_str!("../../helper/films/texts.mp4.hex"));
+        let beside = |folder: &Path| {
+            let text = "1\n00:00:02,300 --> 00:00:09,000\nBeside\n";
+            fs::write(folder.join("texts.en.srt"), text).unwrap();
+            None
+        };
+        let screen = Screen::with("800x600", "texts.mp4", &film, &["--at", "0.7"], beside);
+        let (window, _) = screen.window();
+        see_picture(&screen, window, 16);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        let see = |what: &str, wanted| {
+            wait_for(what, || (has_letters(&screen, window) == wanted).then_some(()));
+        };
+        // Its controls have letters too, and go.
+        screen.rest(window);
+        let [v, home, end] = [0x76, 0xff50, 0xff57];
+        see("no subtitles before any are wanted", false);
+        // First those of the file, which has none here, then those of the film, and then none.
+        screen.key(v);
+        screen.key(end);
+        see_picture(&screen, window, 59);
+        see("those of the file", true);
+        screen.key(v);
+        see("none of the film at its end", false);
+        for own in "0.7".chars() {
+            screen.key(u32::from(own));
+        }
+        screen.key(0xff0d);
+        see_picture(&screen, window, 16);
+        see("those of the film", true);
+        screen.key(home);
+        see_picture(&screen, window, 0);
+        see("none at its beginning", false);
+        screen.key(0xff53);
+        screen.key(home);
+        for own in "1.2".chars() {
+            screen.key(u32::from(own));
+        }
+        screen.key(0xff0d);
+        see("those of the film again", true);
+        screen.key(v);
+        see("none after the last", false);
+    }
+
     #[test]
     fn q_quits() {
         let mut screen = Screen::new("quits.ivf", &bytes(GREYS), &[]);

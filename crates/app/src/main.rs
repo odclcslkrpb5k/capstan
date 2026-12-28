@@ -6,6 +6,7 @@ mod loud;
 mod pace;
 mod player;
 mod seek;
+mod subtitles;
 mod words;
 
 use std::env;

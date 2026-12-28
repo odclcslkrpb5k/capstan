@@ -6,6 +6,8 @@ use capstan_keeper::{Broken, Why};
 use capstan_talk::{Language, Reason, Track};
 use capstan_time::Offset;
 
+use crate::subtitles::Which;
+
 /// Characters of a name that are shown.
 const LONGEST: usize = 120;
 
@@ -93,6 +95,16 @@ pub(crate) fn track(own: Track) -> String {
     match own.language {
         Some(own) => format!("{} {which}", language(own)),
         None => which,
+    }
+}
+
+/// Which subtitles these are, of how many.
+pub(crate) fn subtitles(own: &Which) -> String {
+    let which = format!("{}/{}", own.number.saturating_add(1), own.count);
+    match (&own.name, own.language) {
+        (Some(own), _) => format!("{own} {which}"),
+        (None, Some(own)) => format!("{} {which}", language(own)),
+        (None, None) => which,
     }
 }
 

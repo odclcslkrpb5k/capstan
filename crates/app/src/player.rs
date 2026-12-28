@@ -27,6 +27,7 @@ use crate::args::Request;
 use crate::loud::{Hearing, MOST, Said, Volume};
 use crate::pace::Pace;
 use crate::seek::{Asked, Came, Seeker, View, Way};
+use crate::subtitles::{self, Subtitles};
 use crate::words;
 
 /// The program that reads films, beside this one.
@@ -84,6 +85,8 @@ enum Message {
     Sound(u64, News),
     /// To hear another track.
     NextTrack,
+    /// Of subtitles; or to see the next ones.
+    Subtitles(Option<subtitles::News>),
     Late,
     Shuttle(Shuttling),
     /// Play, or stop.
@@ -146,6 +149,8 @@ struct Widgets {
     value: Id<Label>,
     /// Which sound is heard, where there are others, and a way to the next.
     track: Id<Button<Message>>,
+    /// Which subtitles are seen, and a way to the next.
+    texts: Id<Button<Message>>,
     /// Why nothing is heard.
     note: Id<Label>,
 }
@@ -176,6 +181,7 @@ struct Player {
     early: u8,
     volume: Volume,
     hearing: Hearing,
+    subtitles: Subtitles,
     /// What the controls say already.
     said: Option<Said>,
     buffers: Buffers,
@@ -189,8 +195,8 @@ struct Player {
     /// The buffer that the helper may be writing to.
     asked: Option<Buffer>,
     pace: Pace,
-    /// The one that the window has and that is not on the screen yet.
-    coming: Option<Buffer>,
+    /// The one that the window has and that is not on the screen yet, and where it is in the film.
+    coming: Option<(Buffer, Offset)>,
     /// The one after that, while the film plays, and where it is in the film: the window takes only one at a time,
     /// and it may have to wait for the sound.
     next: Option<(Showing, Offset)>,
@@ -198,7 +204,7 @@ struct Player {
     /// Those that neither the helper nor the X server has.
     free: Vec<Buffer>,
     /// The first picture, which waits for the window.
-    waiting: Option<Showing>,
+    waiting: Option<(Showing, Offset)>,
     /// The window and what is in it.
     shown: Option<(WindowId, Widgets)>,
     about: about::Page<Message>,
@@ -238,6 +244,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             early: 0,
             volume: Volume::default(),
             hearing: Hearing::default(),
+            subtitles: Subtitles::default(),
             said: None,
             buffers,
             name: words::name(&request.file),
@@ -326,6 +333,7 @@ fn key(own: Key) -> Option<Message> {
         Key::Down => Message::Volume(false),
         Key::Char('m') => Message::Mute,
         Key::Char('a') => Message::NextTrack,
+        Key::Char('v') => Message::Subtitles(None),
         Key::Left => Message::Leap(false),
         Key::Right => Message::Leap(true),
         Key::Char(',') => Message::Step(false),
@@ -393,6 +401,9 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     let track = ui.add(row, Button::new("", Message::NextTrack))?;
     ui.set_tip(track, "Next sound track")?;
     ui.set_visible(track, false)?;
+    let texts = ui.add(row, Button::new("", Message::Subtitles(None)))?;
+    ui.set_tip(texts, "Next subtitles, or none")?;
+    ui.set_visible(texts, false)?;
     let clock = ui.add_expanding(row, Label::new(words::clock(Offset::default())))?;
     let shuttle = Shuttle::new(0).on_move(Message::Shuttle).on_stills(Message::Stills);
     let shuttle = ui.add_view(controls, shuttle, Size::new(100, 0))?;
@@ -417,6 +428,7 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
         volume,
         value,
         track,
+        texts,
         note,
     })
 }
@@ -485,7 +497,13 @@ impl Player {
 
     /// Lets the controls say what is so, if they do not yet.
     fn set_said(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
-        let said = Said::new(self.pace.is_on(), self.volume, self.hearing, self.track);
+        let said = Said::new(
+            self.pace.is_on(),
+            self.volume,
+            self.hearing,
+            self.track,
+            self.subtitles.said(),
+        );
         let Some((window, own)) = self.shown else { return Ok(()) };
         let Some(ui) = program.window(window) else { return Ok(()) };
         if self.said.as_ref() == Some(&said) {
@@ -503,6 +521,8 @@ impl Player {
         ui.set_visible(own.value, said.level.is_some())?;
         ui.set_text(own.track, said.track.as_deref().unwrap_or_default())?;
         ui.set_visible(own.track, said.track.is_some())?;
+        ui.set_text(own.texts, said.texts.as_deref().unwrap_or_default())?;
+        ui.set_visible(own.texts, said.texts.is_some())?;
         ui.set_text(own.note, said.note.as_deref().unwrap_or_default())?;
         ui.set_visible(own.note, said.note.is_some())?;
         self.said = Some(said);
@@ -627,8 +647,8 @@ impl Player {
         let Some(film) = self.film else { return Ok(()) };
         self.film = Some(Size::new(film.h(), film.w()));
         self.turn = self.turn.turned(is_back);
-        let made = [self.next.take().map(|own| own.0), self.waiting.take()];
-        self.free.extend(made.into_iter().flatten().map(|own| own.buffer));
+        let made = [self.next.take(), self.waiting.take()];
+        self.free.extend(made.into_iter().flatten().map(|own| own.0.buffer));
         self.seeker.lost();
         self.want();
         // A small one that is still on its way is known by its number.
@@ -677,7 +697,7 @@ impl Player {
     /// Shows at once what was to come in its time: so the last picture that came is the one that is seen.
     fn hurry(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
         match self.next.take() {
-            Some((own, _)) => self.show(program, own),
+            Some(own) => self.show(program, own),
             None => Ok(()),
         }
     }
@@ -688,7 +708,8 @@ impl Player {
         let Some((own, from)) = self.next.filter(|_| self.coming.is_none()) else { return Ok(()) };
         let Some(due) = self.pace.due(from, Time::now().nanos()) else { return Ok(()) };
         self.next = None;
-        self.show(program, Showing { not_before: Some(Time::from_nanos(due)), ..own })
+        let own = Showing { not_before: Some(Time::from_nanos(due)), ..own };
+        self.show(program, (own, from))
     }
 
     /// Goes to a time.
@@ -739,11 +760,15 @@ impl Player {
     }
 
     /// Shows a picture, if it is as large as it should be by now. If not, another is asked for.
-    fn show(&mut self, program: &mut Program<Message>, picture: Showing) -> Result<(), UiError> {
+    fn show(
+        &mut self,
+        program: &mut Program<Message>,
+        (picture, from): (Showing, Offset),
+    ) -> Result<(), UiError> {
         let Some((window, own)) = self.shown else { return Ok(()) };
         let (Some(room), Some(film)) = (self.room, self.film) else {
-            let before = self.waiting.replace(picture);
-            self.free.extend(before.map(|own| own.buffer));
+            let before = self.waiting.replace((picture, from));
+            self.free.extend(before.map(|own| own.0.buffer));
             return Ok(());
         };
         if picture.size != fitted(film, room) {
@@ -755,7 +780,7 @@ impl Player {
         self.want();
         let Some(ui) = program.window(window) else { return Ok(()) };
         ui.show_film(own.surface, picture)?;
-        self.coming = Some(picture.buffer);
+        self.coming = Some((picture.buffer, from));
         self.set_controls(program)
     }
 
@@ -787,7 +812,7 @@ impl Player {
                     self.next = Some((picture, from));
                     return self.show_next(program);
                 }
-                self.show(program, picture)
+                self.show(program, (picture, from))
             }
             Event::Same { number } => {
                 if !self.seeker.is_same(number) {
@@ -811,10 +836,37 @@ impl Player {
         }
     }
 
-    /// Looks for the film's sound, the first time.
+    /// Hears of subtitles, or goes to the next ones.
+    fn hear_subtitles(
+        &mut self,
+        program: &mut Program<Message>,
+        news: Option<subtitles::News>,
+    ) -> Result<(), UiError> {
+        match news {
+            Some(own) => self.subtitles.hear(own),
+            None => self.subtitles.next(),
+        }
+        self.set_subtitles(program)
+    }
+
+    /// Those that go with the picture that is seen. The toolkit does nothing if they are there already.
+    fn set_subtitles(&self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((window, own)) = self.shown else { return Ok(()) };
+        let Some(ui) = program.window(window) else { return Ok(()) };
+        let [above, below] = self.subtitles.shown();
+        ui.set_subtitles(own.surface, above, below)
+    }
+
+    /// Looks for the film's sound and subtitles, the first time.
     fn begin_sound(&mut self, program: &Program<Message>) {
         if std::mem::take(&mut self.is_silent) {
             self.listen(program, None);
+            let (helper, film) = self.source.clone();
+            let proxy = program.proxy();
+            let hear = move |own| {
+                proxy.send(Message::Subtitles(Some(own))).unwrap_or_default();
+            };
+            self.subtitles.start(helper, film, hear);
         }
     }
 
@@ -891,21 +943,23 @@ impl Player {
             }
             FilmNews::Free(buffer) => {
                 self.free.push(buffer);
-                self.coming.take_if(|own| *own == buffer);
+                self.coming.take_if(|own| own.0 == buffer);
                 self.want();
                 Ok(())
             }
             FilmNews::Refused(buffer) => {
                 self.free.push(buffer);
-                self.coming.take_if(|own| *own == buffer);
+                self.coming.take_if(|own| own.0 == buffer);
                 let why = "the X server takes no pictures from memory, as on a remote display";
                 self.fail(program, why)
             }
             FilmNews::Shown { buffer, .. } => {
                 self.begin_sound(program);
-                if self.coming.take_if(|own| *own == buffer).is_none() {
+                let Some((_, at)) = self.coming.take_if(|own| own.0 == buffer) else {
                     return Ok(());
-                }
+                };
+                self.subtitles.see(at);
+                self.set_subtitles(program)?;
                 self.show_next(program)
             }
         }
@@ -998,6 +1052,7 @@ impl Player {
             }
             Message::Screen(news) => self.hear_screen(program, news),
             Message::Sound(number, news) if number == self.voices => self.hear_sound(program, news),
+            Message::Subtitles(own) => self.hear_subtitles(program, own),
             Message::NextTrack => {
                 self.next_track(program, 1);
                 Ok(())

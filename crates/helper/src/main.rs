@@ -1,7 +1,8 @@
 //! Capstan's helper: the only program that reads a film. `capstan-helper FILM` makes pictures of it, and
 //! `capstan-helper FILM sound [NUMBER]` sound: two processes, so that neither waits for the other or ends with it.
 //! `capstan-helper FILM about` says what is known of it, in words, and does nothing else.
-//! The player starts both, with a socket to it as standard input. Each locks itself in before it reads
+//! `capstan-helper FILM text [NUMBER]` reads its subtitles, or those of a file that has nothing else.
+//! The player starts each, with a socket to it as standard input. Each locks itself in before it reads
 //! a byte, and then answers until the player goes away: `docs/plan.md`, section 3.
 
 mod about;
@@ -11,6 +12,7 @@ mod drag;
 mod film;
 mod index;
 mod sound;
+mod texts;
 mod voice;
 mod wishes;
 
@@ -30,8 +32,8 @@ use std::{env, panic, thread};
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Turn, paint};
 use capstan_talk::{
-    ABOUT, Answer, BLOCK_BYTES, LONGEST_ABOUT, LONGEST_SIDE, Reason, SOUND, Size, Told, Wish,
-    take_over,
+    ABOUT, Answer, BLOCK_BYTES, Cued, LONGEST_ABOUT, LONGEST_CUES, LONGEST_SIDE, Reason, SOUND,
+    Size, TEXT, Told, Wish, take_over,
 };
 use capstan_time::Offset;
 
@@ -62,6 +64,9 @@ fn main() -> ExitCode {
             listen(&path, wanted.and_then(|own| own.to_str()?.parse().ok()))
         }
         (Some(path), Some(what), None) if what == ABOUT => tell(&path),
+        (Some(path), Some(what), wanted) if what == TEXT => {
+            spell(&path, wanted.and_then(|own| own.to_str()?.parse().ok()))
+        }
         _ => return ExitCode::FAILURE,
     };
     match done {
@@ -108,6 +113,25 @@ fn listen(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
     talk.write_all(&Told::Sound(sound.track()).write())?;
     let [shared] = shared;
     sound.serve(&mut talk, &shared)
+}
+
+/// The helper for subtitles. Ends well when the player closes the socket.
+fn spell(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
+    let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let shared = take_over(&talk)?.map(File::from);
+    let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(LONGEST_CUES)? };
+    let film = lock(path, &talk, &shared, limits)?;
+    let opened = film
+        .as_ref()
+        .ok_or(Reason::Unreadable)
+        .and_then(|(file, length)| contained(|| texts::Texts::open(file, *length, wanted)));
+    let mut texts = match opened {
+        Ok(own) => own,
+        Err(reason) => return Ok(talk.write_all(&Cued::Nothing(reason).write())?),
+    };
+    talk.write_all(&texts.its().write())?;
+    let [shared] = shared;
+    texts.serve(&mut talk, &shared)
 }
 
 /// The helper that says what is known of a film. Ends well when the player closes the socket: until then it stays, as the player wants to see
