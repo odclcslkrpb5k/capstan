@@ -71,7 +71,7 @@ plant_second_time_wins() { sed -i 's/if at.replace(time).is_some() {/if at.repla
 plant_endless_loop() { sed -i 's/^        let mut seconds = 0_u64;/        while std::hint::black_box(!text.is_empty()) {\n            std::hint::spin_loop();\n        }\n&/' "$time"; }
 plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; }
 plant_lost_test() { sed -i 'N;/^#\[test\]\nfn every_error_says_what_is_wrong/,/^}/d;P;D' crates/time/tests/offset.rs; }
-plant_reads_any_file() { sed -i 's/^    let read = \[Some(reach.film), /    let read = [None, /' "$filter"; }
+plant_reads_any_file() { sed -i '/SYS_pread64/s/\.flatten()\.collect/.flatten().take(0).collect/' "$filter"; }
 plant_calls_allowed() { sed -i 's/program(list, Action::KillProcess, Action::Allow)/program(list, Action::Allow, Action::Allow)/' "$filter"; }
 plant_a_call_too_many() { sed -i 's/^    libc::SYS_restart_syscall,$/    libc::SYS_openat,/' "$filter"; }
 plant_runs_new_processes() { sed -i 's/has(0, THREAD)/has(0, THREAD.min(0))/' "$filter"; }
