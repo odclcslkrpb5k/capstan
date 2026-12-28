@@ -237,14 +237,30 @@ impl<'a> Film<'a> {
     #[cfg(feature = "chip")]
     pub(crate) fn lend(&mut self, chip: Lent) {
         self.chip.0.replace(chip);
-        // Those that are there know nothing of it.
-        self.stretches.clear();
+        // Those that are there know nothing of it. The one in use goes on as it is, or all of it would have to be made again; but what is
+        // there of the next ones is little.
+        while self.stretches.len() > 1 {
+            self.stretches.pop_front();
+        }
+    }
+
+    /// Whether the graphics processor can do anything for films like this one.
+    #[cfg(feature = "chip")]
+    pub(crate) fn suits_a_chip(&self) -> bool {
+        self.codec == Codec::H264
     }
 
     /// Whether the graphics processor has no part in it, or none any more.
     #[cfg(feature = "chip")]
     pub(crate) fn is_alone(&self) -> bool {
         matches!(*self.chip.0.borrow(), Lent::None)
+    }
+
+    /// Whether the graphics processor can do anything for it: not in this build.
+    #[cfg(not(feature = "chip"))]
+    #[expect(clippy::unused_self, reason = "as it is where that can be")]
+    pub(crate) const fn suits_a_chip(&self) -> bool {
+        false
     }
 
     /// Whether the graphics processor has no part in it: here it never has.

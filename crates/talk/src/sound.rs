@@ -15,6 +15,9 @@ pub const ABOUT: &str = "about";
 /// what it shares with that: what is to be done, and the picture that was made.
 pub const CHIP: &str = "chip";
 
+/// The same, but that program is only started once the helper says that it is too slow without: `Answer::Slow`.
+pub const CHIP_LATER: &str = "chip-later";
+
 /// The most bytes of those words: some thousands of rows, of which nobody reads more.
 pub const LONGEST_ABOUT: usize = 256 << 10;
 

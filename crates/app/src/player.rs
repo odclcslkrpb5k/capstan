@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use std::{env, thread};
 
-use capstan_keeper::{Event, Keeper, Listener, Setup};
+use capstan_keeper::{Event, Keeper, Listener, Setup, When};
 use capstan_sound::{News, Voice, users_server};
 use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Track, Wish};
 use capstan_time::Offset;
@@ -233,12 +233,15 @@ struct Player {
 /// which was said by then.
 ///
 /// # Errors
-/// The program that has the driver of the graphics processor, beside the helper. No driver runs that was not asked for.
-fn chip(decode: Decode, helper: &Path) -> Option<PathBuf> {
-    match decode {
-        Decode::Gpu => Some(helper.with_file_name(CHIP)),
-        Decode::Auto | Decode::Cpu => None,
-    }
+/// The program that has the driver of the graphics processor, beside the helper, and when it is started. No driver runs where it is not
+/// asked for, or not needed.
+fn chip(decode: Decode, helper: &Path) -> Option<(PathBuf, When)> {
+    let when = match decode {
+        Decode::Gpu => When::AtOnce,
+        Decode::Auto => When::Slow,
+        Decode::Cpu => return None,
+    };
+    Some((helper.with_file_name(CHIP), when))
 }
 
 /// What to tell the user, where there was no window to say it in.
@@ -256,8 +259,15 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
         patience: PATIENCE,
     };
     // Before anything else: the film is read while the window system is asked for.
-    let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or_default())
-        .map_err(|error| format!("the film cannot be read: {error}"))?;
+    // That the graphics processor has no part in it is news only to who asked for that.
+    let is_news = request.decode == Decode::Gpu;
+    let hear = move |event| {
+        if is_news || event != Event::Alone {
+            say.send(event).unwrap_or_default();
+        }
+    };
+    let keeper =
+        Keeper::start(setup, hear).map_err(|error| format!("the film cannot be read: {error}"))?;
     let failed = Rc::new(Cell::new(false));
     let mut pace = Pace::default();
     pace.set_on(!request.is_paused);
@@ -1165,8 +1175,9 @@ mod tests {
     #[test]
     fn a_driver_runs_only_where_it_is_asked_for() {
         let of = |decode| chip(decode, Path::new("/a/capstan-helper"));
-        assert_eq!([of(Decode::Auto), of(Decode::Cpu)], [None, None]);
-        assert_eq!(of(Decode::Gpu), Some("/a/capstan-chip".into()));
+        assert_eq!(of(Decode::Cpu), None);
+        assert_eq!(of(Decode::Auto), Some(("/a/capstan-chip".into(), When::Slow)));
+        assert_eq!(of(Decode::Gpu), Some(("/a/capstan-chip".into(), When::AtOnce)));
     }
 
     /// A swipe of an inch, in the many small parts that a touchpad sends it in; and a step of a wheel.

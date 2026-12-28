@@ -94,7 +94,8 @@ impl Still {
 
 #[derive(Debug, Default)]
 struct Slot {
-    wish: Option<Wish>,
+    /// With when it came.
+    wish: Option<(Wish, Instant)>,
     glimpse: Option<Glimpse>,
     end: bool,
     track: Option<Track>,
@@ -159,7 +160,7 @@ impl Wishes {
                 self.stop.store(true, Ordering::Release);
             }
             slot.end = wish.is_none();
-            slot.wish = wish;
+            slot.wish = wish.map(|own| (own, now));
             self.came.notify_one();
             if slot.end {
                 self.calm.notify_one();
@@ -174,8 +175,8 @@ impl Wishes {
         self.calm.notify_one();
     }
 
-    /// Waits for the next wish. None where there will be no more.
-    pub(crate) fn next(&self) -> Option<Wish> {
+    /// Waits for the next wish, and says when it came. None where there will be no more.
+    pub(crate) fn next(&self) -> Option<(Wish, Instant)> {
         let mut slot = self.open();
         slot.still = None;
         if slot.track.is_some() && slot.wish.is_none() && !slot.end {
@@ -304,7 +305,7 @@ mod tests {
             scope.spawn(|| wishes.listen(&theirs));
             let say = |own: Wish| {
                 (&ours).write_all(&own.write()).unwrap();
-                assert_eq!(wishes.next(), Some(own));
+                assert_eq!(wishes.next().map(|own| own.0), Some(own));
             };
             say(wish(0, Which::Exact, None));
             wishes.open().glimpse = Some(small);

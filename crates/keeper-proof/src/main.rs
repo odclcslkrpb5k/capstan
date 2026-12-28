@@ -13,9 +13,9 @@ use std::{env, process, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_talk::{
-    ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, CHIP, Cue, Cued, Glimpse, LENGTH, LONGEST_ABOUT,
-    LONGEST_CUES, Listen, Look, Place, Rate, Reason, SOUND, Size, TEXT, Told, Track, Wish,
-    take_over, write_cues,
+    ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, CHIP, CHIP_LATER, Cue, Cued, Glimpse, LENGTH,
+    LONGEST_ABOUT, LONGEST_CUES, Listen, Look, Place, Rate, Reason, SOUND, Size, TEXT, Told, Track,
+    Wish, take_over, write_cues,
 };
 use capstan_time::Offset;
 
@@ -28,6 +28,12 @@ const LIMITS: Limits = Limits { memory: 1 << 30, buffer: 1 << 20 };
 const FOR_EVER: Duration = Duration::from_secs(60);
 
 fn main() -> Done {
+    // As the program with the driver: it leaves a sign that it was started.
+    let own = PathBuf::from(env::args_os().next().ok_or("no program")?);
+    if env::args_os().len() == 1 && own.ends_with("driver") {
+        fs::write(own.with_extension("ran"), "")?;
+        return Ok(());
+    }
     let path = PathBuf::from(env::args_os().nth(1).ok_or("no film")?);
     let case = path.file_name().and_then(|name| name.to_str()).ok_or("no name")?.to_owned();
     let mut count =
@@ -55,7 +61,7 @@ fn main() -> Done {
     if env::args_os().nth(2).is_some_and(|own| own == TEXT) {
         return texts(&case, &path, &mut talk);
     }
-    let is_lent = env::args_os().nth(2).is_some_and(|own| own == CHIP);
+    let is_lent = env::args_os().nth(2).is_some_and(|own| own == CHIP || own == CHIP_LATER);
     let (buffers, _lent) = if is_lent {
         let [one, two, three, four, five, lent @ ..] = take_over::<8>(&talk)?.map(File::from);
         ([one, two, three, four, five], Some(lent))
@@ -289,6 +295,12 @@ fn answer(case: &str, talk: &mut UnixStream, buffers: &[File; 5], wish: &Wish) -
         }
         "another_size" => say(talk, shown(wish.number, wish.buffer.number(), small)?)?,
         "same" => say(talk, Answer::Same { number: wish.number })?,
+        "too_slow" => {
+            if wish.number == 2 {
+                say(talk, Answer::Slow)?;
+            }
+            say(talk, own)?;
+        }
         "alone" => {
             say(talk, Answer::Alone)?;
             say(talk, own)?;

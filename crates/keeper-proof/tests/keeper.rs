@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use capstan_keeper::{Broken, Event, Keeper, Setup, Why};
+use capstan_keeper::{Broken, Event, Keeper, Setup, When, Why};
 use capstan_talk::{Buffer, Glimpse, Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
@@ -34,7 +34,7 @@ impl Player {
         Self::lent(case, None)
     }
 
-    fn lent(case: &str, chip: Option<PathBuf>) -> Self {
+    fn lent(case: &str, chip: Option<(PathBuf, When)>) -> Self {
         /// Two players of one case would share a folder without it.
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
@@ -148,7 +148,7 @@ fn a_helper_that_breaks_with_the_graphics_processor_is_replaced_by_one_without()
     // One that ends at once, as it is told nothing, and one that is not there.
     for program in [env!("CARGO_BIN_EXE_capstan-keeper-proof"), "/none"] {
         for (case, helpers) in [("good", 1), ("hangs_lent", 2), ("aborts_lent", 2)] {
-            let player = Player::lent(case, Some(program.into()));
+            let player = Player::lent(case, Some((program.into(), When::AtOnce)));
             assert_eq!(player.hear(), film(), "{case}");
             for number in 1..=8 {
                 player.want(number);
@@ -162,10 +162,48 @@ fn a_helper_that_breaks_with_the_graphics_processor_is_replaced_by_one_without()
     }
 }
 
+/// The program with the driver runs once the helper says that it is too slow, and not before. Where nothing waits for that, it is nonsense.
+#[test]
+fn a_driver_waits_until_the_helper_is_too_slow() {
+    let folder = std::env::temp_dir().join(format!("capstan-driver-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let (driver, ran) = (folder.join("driver"), folder.join("driver.ran"));
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_capstan-keeper-proof"), &driver).unwrap();
+    // Helpers that break without having asked for it are no reason to do without it, or to say so.
+    for case in ["good", "aborts_once"] {
+        let player = Player::lent(case, Some((driver.clone(), When::Slow)));
+        assert_eq!(player.hear(), film(), "{case}");
+        for number in 1..=3 {
+            player.want(number);
+            assert_eq!(player.hear(), shown(number), "{case}");
+        }
+        drop(player);
+        assert!(!ran.exists(), "{case}");
+    }
+    let player = Player::lent("too_slow", Some((driver.clone(), When::Slow)));
+    assert_eq!(player.hear(), film());
+    player.want(1);
+    assert_eq!(player.hear(), shown(1));
+    assert!(!ran.exists());
+    player.want(2);
+    assert_eq!(player.hear(), shown(2));
+    let begun = Instant::now();
+    while !ran.exists() {
+        assert!(begun.elapsed() < LONG, "it was never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let player = Player::lent("too_slow", Some((driver, When::AtOnce)));
+    assert_eq!(player.hear(), film());
+    player.want(2);
+    let why = Why::Broke(Broken::Nonsense);
+    assert_eq!((player.hear(), player.hear()), (Event::Alone, Event::None { number: 2, why }));
+    fs::remove_dir_all(&folder).unwrap();
+}
+
 /// The helper says so where it has the graphics processor. Where it has none that is nonsense.
 #[test]
 fn that_the_graphics_processor_does_nothing_is_heard() {
-    let player = Player::lent("alone", Some("/none".into()));
+    let player = Player::lent("alone", Some(("/none".into(), When::AtOnce)));
     assert_eq!(player.hear(), film());
     player.want(1);
     assert_eq!((player.hear(), player.hear()), (Event::Alone, shown(1)));

@@ -15,8 +15,8 @@ use capstan_time::Offset;
 
 pub use handover::{hand_over, take_over};
 pub use sound::{
-    ABOUT, BLOCK, BLOCK_BYTES, CHANNELS, CHIP, LONGEST_ABOUT, Language, Listen, Rate, SOUND, Told,
-    Track,
+    ABOUT, BLOCK, BLOCK_BYTES, CHANNELS, CHIP, CHIP_LATER, LONGEST_ABOUT, Language, Listen, Rate,
+    SOUND, Told, Track,
 };
 pub use texts::{
     Cue, Cued, LONGEST_CUE, LONGEST_CUES, Look, MOST_CUES, Place, TEXT, read_cues, read_languages,
@@ -295,6 +295,9 @@ pub enum Answer {
     },
     /// The graphics processor was lent, and has no part in what comes from now on: it cannot, or it failed. Said once.
     Alone,
+    /// It takes longer to make the pictures than they are shown, and the graphics processor could help. Said once, and only to a player that
+    /// keeps that back until then.
+    Slow,
 }
 
 /// A message that the other side should not have sent. It is not to be trusted any further.
@@ -460,6 +463,7 @@ impl Answer {
                 message(&[&[6], &number.to_le_bytes(), &[u8::from(*is_there)]])
             }
             Self::Alone => message(&[&[7]]),
+            Self::Slow => message(&[&[13]]),
         }
     }
 
@@ -493,6 +497,7 @@ impl Answer {
                 Self::Glimpse { number, is_there }
             }
             7 => Self::Alone,
+            13 => Self::Slow,
             _ => return Err(Malformed),
         };
         rest.end()?;

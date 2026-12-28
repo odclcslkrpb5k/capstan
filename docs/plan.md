@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 48, 2026-12-27. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 49, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -293,8 +293,11 @@ helper                              GPU helper (only while hardware is in use)
   default, `gpu` and `cpu`. `cpu` never starts the GPU helper. `gpu` always tries it, and says so on
   the screen where it cannot be used, or was given up after an error. `auto` starts in software,
   as what the hardware does not touch it cannot break, and turns to the GPU only where software
-  would drop frames: judged from size, frame rate and depth before the start, from what this
-  machine has been seen to manage, and from frames that are late while playing.
+  would drop frames (done 2026-12-28). The helper judges it while the film plays: twice in a row, 12 pictures
+  were waited for longer than 7/8 of the time that they are shown. Only then is the program with
+  the driver started (Engineer), and what follows the next key picture is decoded by it: up to there
+  the film goes on as it was, so nothing is decoded twice. Nothing is foretold from size and
+  frame rate, or remembered of the machine: both would start a driver that may not be needed.
 - **No `unsafe` of ours here either,** if an existing binding will do. `cros-libva` 0.0.13 has a
   safe interface over some 57 uses of `unsafe`, needs libclang to build, and had its last release
   in 2024-12. If it will not do, the choice goes back to the owner.
@@ -391,7 +394,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   helper reads the film, sends numbers and coded blocks, and gets pictures back over memory that both see. The first picture is always our decoder's,
   so the start waits for no driver. The first of the driver's is compared with ours to the bit, and at any difference, error or end of the program the film goes on without it
   (Engineer); a helper that breaks while it has it is replaced by one without. Tests with a stand-in for the program show that no picture is lost or wrong by
-  it. That it does nothing is said beside the controls. How much it gains is in `docs/trials.md`. Next: `auto`, HEVC, and decoding the next picture while this one is painted.
+  it. That it does nothing is said beside the controls. How much it gains is in `docs/trials.md`. `auto` is there since 2026-12-28. Next: HEVC, and decoding the next picture while this one is painted.
 
 M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at all.
 

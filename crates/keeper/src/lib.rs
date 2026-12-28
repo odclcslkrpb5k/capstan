@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use capstan_talk::{Answer, Buffer, CHIP, Glimpse, Reason, Size, Wish};
+use capstan_talk::{Answer, Buffer, CHIP, CHIP_LATER, Glimpse, Reason, Size, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
@@ -37,6 +37,15 @@ const MOST_BROKEN: u32 = 4;
 /// Helpers that may break over one wish.
 const TRIES: u32 = 2;
 
+/// When the driver of the graphics processor is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    /// As soon as the film is known.
+    AtOnce,
+    /// Once the helper is too slow without it, and never if it is not.
+    Slow,
+}
+
 /// What a [`Keeper`] is to run.
 #[derive(Debug)]
 pub struct Setup {
@@ -45,7 +54,7 @@ pub struct Setup {
     /// The film. Only the helper opens it.
     pub film: PathBuf,
     /// The program that has the driver of the graphics processor, if that is to decode what it can.
-    pub chip: Option<PathBuf>,
+    pub chip: Option<(PathBuf, When)>,
     /// The frame buffers, in the order of their numbers.
     pub buffers: [OwnedFd; 4],
     /// How long a helper that has something to do may be silent.
@@ -223,13 +232,23 @@ impl<H: FnMut(Event)> Keeping<H> {
         let film = self.setup.film.as_os_str();
         let program = self.setup.chip.as_ref().filter(|_| !self.no_chip);
         // It goes on without, if there is no memory or socket for it.
-        if let Some((chip, lent)) = program.and_then(|own| Chip::new(own.clone()).ok()) {
+        let made = program.and_then(|own| Some((Chip::new(own.0.clone(), own.1).ok()?, own.1)));
+        if let Some(((chip, lent), when)) = made {
+            let told = match when {
+                When::AtOnce => CHIP,
+                When::Slow => CHIP_LATER,
+            };
             let [talk, work, picture] = lent.each_ref().map(|own| own.as_fd());
             let shared = [first, second, third, fourth, self.glimpses.as_fd(), talk, work, picture];
-            let helper = Helper::start(&self.setup.program, &[film, CHIP.as_ref()], &shared)?;
+            let helper = Helper::start(&self.setup.program, &[film, told.as_ref()], &shared)?;
             return Ok((helper, Some(chip)));
         }
         Ok((Helper::start(&self.setup.program, &[film], &shared)?, None))
+    }
+
+    /// Whether the helper that runs was lent the graphics processor for when it is too slow.
+    fn waits(&self) -> bool {
+        self.is_lent && self.setup.chip.as_ref().is_some_and(|own| own.1 == When::Slow)
     }
 
     fn run(mut self) {
@@ -248,7 +267,8 @@ impl<H: FnMut(Event)> Keeping<H> {
             };
             // Before anybody hears of it.
             drop(helper);
-            if chip.is_some() {
+            // One that was never started had no part in it.
+            if chip.as_ref().is_some_and(Chip::is_started) {
                 self.no_chip = true;
                 (self.hear)(Event::Alone);
             }

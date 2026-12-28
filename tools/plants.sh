@@ -105,7 +105,7 @@ plant_window_of_any_size() { sed -i 's/^                self.film = Some(turned(
 plant_room_ignored() { sed -i 's/^        let size = self.room.map_or(film, |room| fitted(film, room));/        let size = self.room.map_or(film, |_| film);/' "$player"; }
 plant_failure_unsaid() { sed -i 's/^        drop(writeln!(io::stderr(), "capstan: {what}"));$/        drop(writeln!(io::sink(), "capstan: {what}"));/' "$player"; }
 plant_name_in_disguise() { sed -i 's/shown.extend(sign.escape_debug());/shown.extend(sign.to_lowercase());/' "$words"; }
-plant_gpu_unasked() { sed -i -e 's/^        Decode::Gpu => Some(/        Decode::Auto | Decode::Gpu => Some(/' -e 's/^        Decode::Auto | Decode::Cpu => None,$/        Decode::Cpu => None,/' "$player"; }
+plant_gpu_unasked() { sed -i -e 's/^        Decode::Gpu => When::AtOnce,$/        Decode::Gpu | Decode::Auto => When::AtOnce,/' -e '/^        Decode::Auto => When::Slow,$/d' "$player"; }
 plant_hidden_picture_shown() { sed -i 's/(self.shown.0..=latest).contains(shown)/(i64::MIN..=latest).contains(shown)/' "$film"; }
 plant_turned_the_other_way() { sed -i 's/match self.quarters \& 3 {/match 4_u8.wrapping_sub(self.quarters) \& 3 {/' "$paint_turn"; }
 plant_pixels_taken_for_square() { sed -i 's/saturating_mul(u64::from(pixel.0));/saturating_mul(u64::from(pixel.1));/' "$film"; }
@@ -240,3 +240,6 @@ plant_chip_asked_again() { sed -i 's/^                    \*self.lent.borrow_mut
 plant_chip_lent_again() { sed -i 's/^                self.no_chip = true;$/                self.no_chip = false;/' "$keeper"; }
 plant_chip_gone_unsaid() { sed -i 's/^            if !is_told \&\& playing.is_alone() {$/            if !is_told \&\& !playing.is_alone() {/' "$helper_main"; }
 plant_truehd_begins_too_late() { sed -i 's/^            Self::TrueHd(_) => paranoid_truehd::LEAD,$/            Self::TrueHd(_) => 1,/' "$codecs_of_sound"; }
+plant_one_hitch_is_slow() { sed -i 's/^const IN_A_ROW: u32 = 2;$/const IN_A_ROW: u32 = 1;/' crates/helper/src/slow.rs; }
+plant_driver_never_waits() { sed -i 's/^        self.when == When::Slow \&\& !self.is_started()$/        self.when == When::AtOnce \&\& !self.is_started()/' crates/keeper/src/chip.rs; }
+plant_slow_unsaid() { sed -i 's/^                if held.is_some()$/                if held.is_none()/' "$helper_main"; }

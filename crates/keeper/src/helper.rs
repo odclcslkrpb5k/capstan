@@ -14,6 +14,7 @@ use capstan_confine::{ENVIRONMENT, is_locked_in};
 use capstan_talk::{Answer, Glimpse, LENGTH, Message, Reason, Wish, hand_over};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
+use crate::When;
 use crate::chip::Chip;
 use crate::{Broken, Event, Keeping, open};
 
@@ -152,6 +153,8 @@ struct Course {
     part: Vec<u8>,
     film: bool,
     showed: bool,
+    /// Which driver may be started by now: one for a film that is too slow only once the helper said so.
+    due: When,
 }
 
 impl<H: FnMut(Event)> Keeping<H> {
@@ -171,12 +174,15 @@ impl<H: FnMut(Event)> Keeping<H> {
             part: Vec::new(),
             film: false,
             showed: false,
+            due: When::AtOnce,
         };
         let how = loop {
             match self.step(helper, &mut course) {
                 Ok(None) => {
                     // Not before the film is known, so that this waits for nothing of it.
-                    if let Some(own) = chip.take_if(|_| course.film) {
+                    let is_due =
+                        |own: &Chip| course.film && (course.due == When::Slow || !own.waits());
+                    if let Some(own) = chip.take_if(|own| is_due(own)) {
                         own.start();
                     }
                 }
@@ -270,7 +276,12 @@ impl<H: FnMut(Event)> Keeping<H> {
                 (self.hear)(Event::Alone);
                 return Ok(None);
             }
-            Answer::Film { .. } | Answer::Alone => return Err(Broken::Nonsense),
+            // Once, and only where there is something to be had by it.
+            Answer::Slow if self.waits() && course.due == When::AtOnce => {
+                course.due = When::Slow;
+                return Ok(None);
+            }
+            Answer::Film { .. } | Answer::Alone | Answer::Slow => return Err(Broken::Nonsense),
         };
         let Some(wish) = course.wish.filter(|_| !course.unsent) else {
             // Late, for a wish that was replaced or has its answer, and of no use to anybody.
@@ -284,9 +295,11 @@ impl<H: FnMut(Event)> Keeping<H> {
         }
         course.since = Instant::now();
         let event = match answer {
-            Answer::Film { .. } | Answer::Busy { .. } | Answer::Glimpse { .. } | Answer::Alone => {
-                return Ok(None);
-            }
+            Answer::Film { .. }
+            | Answer::Busy { .. }
+            | Answer::Glimpse { .. }
+            | Answer::Alone
+            | Answer::Slow => return Ok(None),
             // The same as what, if nothing is shown?
             Answer::Same { .. } if wish.shown.is_none() => return Err(Broken::Nonsense),
             Answer::Same { .. } => Event::Same { number },
@@ -346,6 +359,7 @@ impl<H: FnMut(Event)> Keeping<H> {
             | Answer::Same { .. }
             | Answer::Glimpse { .. }
             | Answer::Alone
+            | Answer::Slow
             | Answer::Busy { .. } => {
                 return Err(Broken::Nonsense);
             }

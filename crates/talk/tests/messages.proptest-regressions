@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9e5f9d14894214c2ffd718e6b76b6e6e6a723107986f1e3730e96778ea22d189 # shrinks to told = Nothing(Unreadable), (number, from) = (0, 0)

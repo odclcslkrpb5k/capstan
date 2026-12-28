@@ -492,3 +492,10 @@ threads, load 2 to 4; H.264 of 60 pictures a second, painted at 1920x1080; `meas
 
 An exact seek here is the first picture of a new helper, which is our decoder's in both. A film of 2160p with 60 pictures a second is still not played whole: decoding (4 ms), reading
 back (9 ms) and painting (10 ms) come one after another, and could overlap.
+
+**On a slower machine too** (a laptop with an i7-8650U and Intel UHD 620, no window, load below 1.5, the film of 1080p, n 149 and 5): 45.0 pictures a second
+by our decoder and 68.1 by the processor; the next picture 17.5 and 11.5 ms, a near seek 31.9 and 12.0 ms in the median.
+
+**`--decode auto` takes over at the next key picture** (2026-12-28, the desktop, load 3 to 5, one run each, as fast as pictures come). Of 2160p 15.6 pictures a second came before, and
+35 to 37 after; the picture at which it took over was not later than others (49 ms at the most). Of 1080p, which that load made too slow at first, 38 and then 62 to 69: there it cost one
+picture of 117 ms.

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use capstan_keeper::{Event, Keeper, Setup, Why};
+use capstan_keeper::{Event, Keeper, Setup, When, Why};
 use capstan_talk::{Buffer, Glimpse, Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
@@ -46,7 +46,7 @@ impl Player {
         Self::lent(film, None)
     }
 
-    fn lent(film: &Path, chip: Option<PathBuf>) -> Self {
+    fn lent(film: &Path, chip: Option<(PathBuf, When)>) -> Self {
         let program = env!("CARGO_BIN_EXE_capstan-helper").into();
         let buffers =
             [0; 4].map(|_| File::from(rustix::fs::memfd_create("b", MemfdFlags::CLOEXEC).unwrap()));
@@ -556,7 +556,7 @@ fn without_a_graphics_processor_a_film_is_shown_as_well_and_that_is_said() {
     ];
     for (name, film) in films {
         let film = folder.film(name, &bytes(film));
-        let [with, without] = [Some("/none".into()), None].map(|chip| {
+        let [with, without] = [Some(("/none".into(), When::AtOnce)), None].map(|chip| {
             let player = Player::lent(&film, chip);
             assert!(matches!(player.hear(), Event::Film { .. }), "{name}");
             let mut said = 0;
@@ -581,6 +581,41 @@ fn without_a_graphics_processor_a_film_is_shown_as_well_and_that_is_said() {
         });
         assert!(with.0 == without.0, "{name}");
         assert_eq!((with.1, without.1), (1, 0), "{name}");
+    }
+}
+
+/// The program with the driver is started for a film whose pictures take longer than they are shown, and for no other. Here it cannot help, which
+/// is seen once it is asked, and costs no picture.
+#[test]
+#[cfg(all(feature = "h264", feature = "chip"))]
+fn a_driver_runs_only_where_a_film_is_too_slow() {
+    let folder = Folder::new("slow");
+    let good = bytes(include_str!("../films/h264.mp4.hex"));
+    // The same with a clock that is a million times as fast: no picture can be made in time.
+    let mut quick = good.clone();
+    let at = quick.windows(4).position(|own| own == b"mdhd").unwrap() + 16;
+    let second = u32::from_be_bytes(quick[at..at + 4].try_into().unwrap());
+    let faster = second.saturating_mul(1_000_000).min(u32::MAX / 2);
+    quick[at..at + 4].copy_from_slice(&faster.to_be_bytes());
+    for (name, film, is_slow) in [("good", &good, false), ("quick", &quick, true)] {
+        let film = folder.film(name, film);
+        let player = Player::lent(&film, Some(("/none".into(), When::Slow)));
+        let Event::Film { .. } = player.hear() else { panic!("no film") };
+        let (mut said, mut at) = (false, 0);
+        for number in 0..60 {
+            player.want(number, at, Which::Exact, (64, 48));
+            let mut own = player.hear();
+            if own == Event::Alone {
+                (said, own) = (true, player.hear());
+            }
+            let Event::Shown { until, .. } = own else { panic!("{name}: {own:?}") };
+            let mut pixels = vec![0; 64 * 48 * 4];
+            let buffer = &player.buffers[usize::try_from(number % 4).unwrap()];
+            buffer.read_exact_at(&mut pixels, 0).unwrap();
+            assert_eq!(number_of(&pixels), number, "{name}");
+            at = until.nanos();
+        }
+        assert_eq!(said, is_slow, "{name}");
     }
 }
 

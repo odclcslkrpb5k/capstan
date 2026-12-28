@@ -15,6 +15,7 @@ mod film;
 #[cfg(feature = "chip")]
 mod forward;
 mod index;
+mod slow;
 mod sound;
 mod texts;
 mod voice;
@@ -36,13 +37,14 @@ use std::{env, panic, thread};
 use capstan_confine::{Chip, Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Turn, paint};
 use capstan_talk::{
-    ABOUT, Answer, BLOCK_BYTES, CHIP, Cued, LONGEST_ABOUT, LONGEST_CUES, LONGEST_SIDE, Reason,
-    SOUND, Size, TEXT, Told, Wish, take_over,
+    ABOUT, Answer, BLOCK_BYTES, CHIP, CHIP_LATER, Cued, LONGEST_ABOUT, LONGEST_CUES, LONGEST_SIDE,
+    Reason, SOUND, Size, TEXT, Told, Wish, take_over,
 };
 use capstan_time::Offset;
 
 use codec::Picture;
 use film::{Film, Found, Look};
+use slow::Slow;
 use wishes::Wishes;
 
 /// Address space: for the frames of [`film::Room`], what is made of them, and each thread's stack.
@@ -62,8 +64,9 @@ const MOST_THREADS: usize = 4;
 fn main() -> ExitCode {
     let mut told = env::args_os().skip(1);
     let done = match (told.next(), told.next(), told.next()) {
-        (Some(path), None, _) => run(&path, false),
-        (Some(path), Some(what), None) if what == CHIP => run(&path, true),
+        (Some(path), None, _) => run(&path, None),
+        (Some(path), Some(what), None) if what == CHIP => run(&path, Some(When::AtOnce)),
+        (Some(path), Some(what), None) if what == CHIP_LATER => run(&path, Some(When::Slow)),
         (Some(path), Some(what), wanted) if what == SOUND => {
             // What is no number is as none: the player hears which it is.
             listen(&path, wanted.and_then(|own| own.to_str()?.parse().ok()))
@@ -168,13 +171,36 @@ fn tell(path: &OsStr) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// When the graphics processor is used, if there is a way to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum When {
+    AtOnce,
+    /// Once the film is too slow without.
+    Slow,
+}
+
+/// The way to the graphics processor: the socket of the program with the driver, and what is shared with that.
+type Way = (UnixStream, File, File);
+
+/// Has a film decoded by the graphics processor from now on.
+#[cfg(feature = "chip")]
+fn lend(playing: &mut Film<'_>, (talk, work, picture): Way, is_first: bool) {
+    playing.lend(chip::Lent::Offered { talk, work, picture, is_first });
+}
+
+/// Without that in this build the socket is closed here, and by this the program with the driver ends.
+#[cfg(not(feature = "chip"))]
+fn lend(_: &mut Film<'_>, chip: Way, _: bool) {
+    drop(chip);
+}
+
 /// The helper for pictures, which may get a way to the graphics processor. Ends well when the player closes the socket.
-fn run(path: &OsStr, is_lent: bool) -> Result<(), Box<dyn Error>> {
+fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
     // It looks into files, so it is asked before the lock.
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get).min(MOST_THREADS);
     let threads = NonZeroUsize::new(threads).unwrap_or(NonZeroUsize::MIN);
     let talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
-    let (buffers, chip) = if is_lent {
+    let (buffers, chip) = if when.is_some() {
         let [one, two, three, four, five, chip, work, picture] = take_over(&talk)?;
         let chip = (UnixStream::from(chip), File::from(work), File::from(picture));
         ([one, two, three, four, five], Some(chip))
@@ -193,12 +219,11 @@ fn run(path: &OsStr, is_lent: bool) -> Result<(), Box<dyn Error>> {
         Ok(own) => own,
         Err(reason) => return Ok(out.write_all(&none(reason))?),
     };
-    // Without the graphics processor the socket is closed here, and that ends the program with the driver.
-    #[cfg(not(feature = "chip"))]
-    drop(chip);
-    #[cfg(feature = "chip")]
-    if let Some((talk, work, picture)) = chip {
-        playing.lend(chip::Lent::Offered { talk, work, picture, is_first: true });
+    let mut held = None;
+    match (chip, when) {
+        (Some(own), Some(When::Slow)) => held = playing.suits_a_chip().then_some(own),
+        (Some(own), Some(When::AtOnce)) => lend(&mut playing, own, true),
+        (_, None) | (None, Some(_)) => {}
     }
     out.write_all(&Answer::Film { size: playing.size(), length: playing.length() }.write())?;
 
@@ -212,8 +237,9 @@ fn run(path: &OsStr, is_lent: bool) -> Result<(), Box<dyn Error>> {
                 .spawn_scoped(scope, || strip(&file, length, &wishes, &buffers, &talk)),
         );
         let mut canvas = [Vec::new(), Vec::new()];
-        let mut is_told = !is_lent;
-        while let Some(wish) = wishes.next() {
+        let mut is_told = when != Some(When::AtOnce);
+        let mut slow = Slow::default();
+        while let Some((wish, came)) = wishes.next() {
             let busy = |left| {
                 let answer = Answer::Busy { number: wish.number, left };
                 // If the player is gone, listening will notice.
@@ -239,6 +265,15 @@ fn run(path: &OsStr, is_lent: bool) -> Result<(), Box<dyn Error>> {
                 is_told = true;
             }
             if let Some(shown) = shown {
+                // The graphics processor makes what follows the next key picture. No driver runs before this.
+                if held.is_some()
+                    && slow.see(wish.which, shown.0, came.elapsed())
+                    && let Some(own) = held.take()
+                {
+                    out.write_all(&Answer::Slow.write())?;
+                    lend(&mut playing, own, false);
+                    is_told = false;
+                }
                 // Nobody waits for this, so nobody is told if it goes wrong. It will show when it is wanted.
                 contained(|| {
                     work_ahead(&mut playing, &wishes, shown);

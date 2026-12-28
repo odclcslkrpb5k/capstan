@@ -1,4 +1,4 @@
-//! Times the helper as the player would use it: `measure HELPER FILM WIDTH HEIGHT ROUNDS [CHIP]`, where the
+//! Times the helper as the player would use it: `measure HELPER FILM WIDTH HEIGHT ROUNDS [CHIP [later]]`, where the
 //! last is the program with the driver of the graphics processor, if that is to decode. For each
 //! round, how long from starting a helper to its first picture, at the beginning and at an offset;
 //! then the first five seconds, each picture asked for as the one before comes; then exact and near seeks to places spread over the film. Then drags back and forth, over the whole
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use capstan_keeper::{Event, Keeper, Setup};
+use capstan_keeper::{Event, Keeper, Setup, When};
 use capstan_talk::{Buffer, Quarters, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
@@ -27,8 +27,8 @@ const PERIOD: Duration = Duration::from_secs(4);
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
-/// The helper, and the program with the driver.
-type Programs = (PathBuf, Option<PathBuf>);
+/// The helper, and the program with the driver, and when that is started.
+type Programs = (PathBuf, Option<(PathBuf, When)>);
 
 struct Player {
     keeper: Keeper,
@@ -158,6 +158,13 @@ fn play(player: &Player, length: u64) -> Outcome<()> {
         times.push(began.elapsed());
     }
     let rate = f64::from(u32::try_from(times.len())?) / start.elapsed().as_secs_f64();
+    // By this it is seen when the graphics processor takes over, and what that costs.
+    for (at, own) in (0_usize..).step_by(30).zip(times.chunks(30)) {
+        let most = own.iter().max().map_or(0.0, Duration::as_secs_f64) * 1e3;
+        let rate =
+            f64::from(u32::try_from(own.len())?) / own.iter().sum::<Duration>().as_secs_f64();
+        println!("  from the {at}th: {rate:.1} a second, {most:.1} ms at the most");
+    }
     report("the next picture", times);
     println!("the next picture: {rate:.1} a second");
     Ok(())
@@ -166,9 +173,10 @@ fn play(player: &Player, length: u64) -> Outcome<()> {
 fn main() -> Outcome<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [program, film, width, height, rounds, chip @ ..] = args.as_slice() else {
-        return Err("measure HELPER FILM WIDTH HEIGHT ROUNDS [CHIP]".into());
+        return Err("measure HELPER FILM WIDTH HEIGHT ROUNDS [CHIP [later]]".into());
     };
-    let programs = (PathBuf::from(program), chip.first().map(PathBuf::from));
+    let when = if chip.len() > 1 { When::Slow } else { When::AtOnce };
+    let programs = (PathBuf::from(program), chip.first().map(|own| (own.into(), when)));
     let film = PathBuf::from(film);
     let size = Size::new(width.parse()?, height.parse()?).ok_or("no such size")?;
     let rounds: u64 = rounds.parse()?;
@@ -189,6 +197,9 @@ fn main() -> Outcome<()> {
         report(what, times);
     }
     play(&Player::start(&programs, &film, size)?, length)?;
+    if when == When::Slow {
+        return Ok(());
+    }
     for (what, which) in [("exact seek", Which::Exact), ("near seek", Which::Near)] {
         let player = Player::start(&programs, &film, size)?;
         player.picture(1, 0, Which::Exact)?;
