@@ -280,6 +280,6 @@ plant_begins_anywhere() { sed -i 's/^            is_there \&\& self.voice.begins
 plant_short_sound_coarse() { sed -i 's/^        let together = count.div_ceil(FINE).*$/        let together = count.div_ceil(FINE).max(MOST).next_power_of_two().min(MOST);/' crates/graph/src/levels.rs; }
 plant_wave_in_pieces() { sed -i 's/^        let from = |own: u32| own.checked_sub(1).map_or(0, |own| ends(own).saturating_sub(1));$/        let from = |own: u32| own.checked_sub(1).map_or(0, |own| begins(own.saturating_add(1)));/' crates/helper/src/drawn.rs; }
 plant_loudness_hides_the_wave() { sed -i 's/^        let is_loud = self.end >= LOUD/        let is_loud = self.end <= LOUD/' crates/helper/src/drawn.rs; }
-plant_end_of_windows_lost() { sed -i 's/^            all.append(\&mut share.mix_all(frame.samples)?);$/            drop(share.mix_all(frame.samples)?);/' "$codecs_of_sound"; }
+plant_end_of_windows_lost() { sed -i 's/^            all.append(\&mut share.mix_all(frame.samples)?);$/            all.append(\&mut share.mix_all(frame.samples)?.drain(..0).collect());/' "$codecs_of_sound"; }
 plant_gap_in_a_voice_ignored() { sed -i 's/^            paranoid_wma::VOICE => None,$/            paranoid_wma::VOICE => Some(480),/' "$codecs_of_sound"; }
-plant_voice_of_phones_unprepared() { sed -i 's/^            Self::Amr(_) => LEAD_OF_AMR,$/            Self::Amr(_) => LEAD_OF_AMR.min(0),/' "$codecs_of_sound"; }
+plant_voice_of_phones_unprepared() { sed -i 's/^            Self::Amr(_) => LEAD_OF_AMR,$/            Self::Amr(_) => LEAD_OF_AMR \/ 9,/' "$codecs_of_sound"; }
