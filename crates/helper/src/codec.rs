@@ -1,7 +1,9 @@
 //! The decoders that there are, as one: what the rest of the helper knows of a codec.
 
 use std::num::NonZeroUsize;
+#[cfg(feature = "chip")]
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use capstan_paint::{Fields, Place, Plane, Samples};
@@ -409,14 +411,14 @@ pub(crate) enum Picture {
     Mpeg4(paranoid_mpeg4::Picture),
     Vp8(paranoid_vp8::Picture),
     Vp9(paranoid_vp9::Picture),
-    Alone(Rc<Made>),
+    Alone(Arc<Made>),
     #[cfg(feature = "h264")]
     H264(paranoid_h264::Picture),
     /// One that is kept too.
     #[cfg(feature = "chip")]
-    Shared(Rc<paranoid_h264::Picture>),
+    Shared(Arc<paranoid_h264::Picture>),
     #[cfg(all(feature = "chip", feature = "hevc"))]
-    SharedHevc(Rc<paranoid_hevc::Picture>),
+    SharedHevc(Arc<paranoid_hevc::Picture>),
     #[cfg(feature = "hevc")]
     Hevc(paranoid_hevc::Picture),
 }

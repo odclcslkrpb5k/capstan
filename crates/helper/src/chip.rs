@@ -14,6 +14,7 @@ use std::io::{Read as _, Write as _};
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use capstan_coded::{Call, Made, SURFACES, Start};
@@ -387,7 +388,7 @@ pub(crate) struct ChipRun<D: Decoder> {
     run: Box<D>,
     lent: Shared,
     number: u64,
-    kept: Forward<Rc<D::Picture>>,
+    kept: Forward<Arc<D::Picture>>,
 }
 
 impl<D: Decoder> ChipRun<D> {
@@ -469,7 +470,7 @@ impl<D: Decoder> ChipRun<D> {
         stop: &AtomicBool,
         worth: impl Fn(usize) -> u64,
         each: impl Fn(usize),
-    ) -> Result<Option<Rc<D::Picture>>, D::Error> {
+    ) -> Result<Option<Arc<D::Picture>>, D::Error> {
         if self.is_on() && self.is_for_it(sample) {
             match self.go(sample, &data, stop, &worth, &each) {
                 Ok(()) if self.kept.has(sample) => return Ok(self.kept.get(sample).cloned()),
@@ -486,7 +487,7 @@ impl<D: Decoder> ChipRun<D> {
         if let Lent::Offered { is_first, .. } = &mut *self.lent.borrow_mut() {
             *is_first = false;
         }
-        Ok(self.run.picture_told(sample, data, stop, worth, each)?.map(Rc::new))
+        Ok(self.run.picture_told(sample, data, stop, worth, each)?.map(Arc::new))
     }
 
     /// Has all made that is on the way to a picture. An error with nothing in it is that this is wanted no more.
@@ -514,7 +515,7 @@ impl<D: Decoder> ChipRun<D> {
             each(way.len().saturating_sub(done));
             match self.make(&mut lent, (sample, &needed), worthy.contains(&sample), data, stop)? {
                 Done::Shown(own) => {
-                    self.kept.keep(sample, Some((Rc::new(own), pixels)), wanted, worth);
+                    self.kept.keep(sample, Some((Arc::new(own), pixels)), wanted, worth);
                 }
                 Done::None => self.kept.keep(sample, None, wanted, worth),
                 Done::There => {}

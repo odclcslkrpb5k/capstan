@@ -33,13 +33,14 @@ use std::os::unix::net::UnixStream;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 use std::{env, panic, thread};
 
 use capstan_confine::{Chip, Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Turn, paint};
 use capstan_talk::{
     ABOUT, Answer, BLOCK_BYTES, CHIP, CHIP_LATER, Cued, LONGEST_ABOUT, LONGEST_CUES, LONGEST_SIDE,
-    Reason, SOUND, Size, TEXT, Told, Wish, take_over,
+    Reason, SOUND, Size, TEXT, Told, Which, Wish, take_over,
 };
 use capstan_time::Offset;
 
@@ -237,54 +238,106 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
             thread::Builder::new()
                 .spawn_scoped(scope, || strip(&file, length, &wishes, &buffers, &talk)),
         );
-        let mut canvas = [Vec::new(), Vec::new()];
+        let mut easel =
+            Easel { buffers: &buffers, talk: &talk, canvas: [Vec::new(), Vec::new()], threads };
         let mut is_told = when != Some(When::AtOnce);
         let mut slow = Slow::default();
+        // When the last picture begins.
+        let mut last = None;
         while let Some((wish, came)) = wishes.next() {
             let busy = |left| {
                 let answer = Answer::Busy { number: wish.number, left };
                 // If the player is gone, listening will notice.
                 drop((&talk).write_all(&answer.write()));
             };
-            let made = contained(|| {
-                let found = playing.picture(&wish, wishes.stop(), &busy)?;
-                let look = playing.look().turned(wish.turn);
-                Ok(found.map(|found| {
-                    let (Found::Picture { from, until, .. } | Found::Same { from, until }) = found;
-                    (show(&wish, &found, look, &buffers, &mut canvas, threads), Some((from, until)))
-                }))
-            });
-            let (answer, shown) = match made {
+            let found = match contained(|| playing.picture(&wish, wishes.stop(), &busy)) {
                 Ok(Some(own)) => own,
                 // Another wish is there.
                 Ok(None) => continue,
-                Err(reason) => (Answer::Failed { number: wish.number, reason }, None),
+                Err(reason) => {
+                    out.write_all(&Answer::Failed { number: wish.number, reason }.write())?;
+                    continue;
+                }
             };
-            out.write_all(&answer.write())?;
+            let look = playing.look().turned(wish.turn);
+            let (Found::Picture { from, until, .. } | Found::Same { from, until }) = found;
+            let before = last.replace(from).filter(|_| wish.which == Which::Exact);
+            let plays = before.is_some_and(|own| slow::on(own, from).is_some());
+            // Nobody waits for what is made ahead, so nobody is told if it goes wrong. It will show when it is wanted.
+            let ahead = |playing: &mut Film<'_>| {
+                contained(|| {
+                    work_ahead(playing, &wishes, (from, until));
+                    Ok(())
+                })
+                .unwrap_or(());
+            };
+            // Where the film plays and the graphics processor decodes it, the next one is made while this one is painted. Our decoder would only
+            // take the threads from painting: that was slower (docs/trials.md). And anywhere else all is for the one that is waited for: the
+            // first of a film, those of a drag, and other places.
+            let is_beside = plays && !playing.is_alone();
+            let waited = if is_beside {
+                beside(|| easel.tell(&wish, came, &found, look), || ahead(&mut playing))?
+            } else {
+                easel.tell(&wish, came, &found, look)?
+            };
             if !is_told && playing.is_alone() {
                 out.write_all(&Answer::Alone.write())?;
                 is_told = true;
             }
-            if let Some(shown) = shown {
-                // The graphics processor makes what follows the next key picture. No driver runs before this.
-                if held.is_some()
-                    && slow.see(wish.which, shown.0, came.elapsed())
-                    && let Some(own) = held.take()
-                {
-                    out.write_all(&Answer::Slow.write())?;
-                    lend(&mut playing, own, false);
-                    is_told = false;
-                }
-                // Nobody waits for this, so nobody is told if it goes wrong. It will show when it is wanted.
-                contained(|| {
-                    work_ahead(&mut playing, &wishes, shown);
-                    Ok(())
-                })
-                .unwrap_or(());
+            // The graphics processor makes what follows the next key picture. No driver runs before this.
+            if held.is_some()
+                && slow.see(wish.which, from, waited)
+                && let Some(own) = held.take()
+            {
+                out.write_all(&Answer::Slow.write())?;
+                lend(&mut playing, own, false);
+                is_told = false;
+            }
+            if !is_beside {
+                ahead(&mut playing);
             }
         }
         Ok(())
     })
+}
+
+/// Does the one on a thread of its own, and the other here meanwhile. Without a thread they come one after the other.
+fn beside<T: Send>(
+    mut own: impl FnMut() -> io::Result<T> + Send,
+    meanwhile: impl FnOnce(),
+) -> io::Result<T> {
+    let made = thread::scope(|scope| {
+        let there = thread::Builder::new().spawn_scoped(scope, &mut own).ok()?;
+        meanwhile();
+        // Its panics are contained within.
+        Some(there.join().unwrap_or_else(|_panic| Err(io::ErrorKind::Other.into())))
+    });
+    made.unwrap_or_else(own)
+}
+
+/// What is needed to paint a picture and to say that it is there.
+struct Easel<'a> {
+    buffers: &'a [File; 5],
+    talk: &'a UnixStream,
+    canvas: [Vec<u8>; 2],
+    threads: NonZeroUsize,
+}
+
+impl Easel<'_> {
+    /// Answers a wish with what was found for it, and says how long that was waited for.
+    fn tell(
+        &mut self,
+        wish: &Wish,
+        came: Instant,
+        found: &Found,
+        look: Look,
+    ) -> io::Result<Duration> {
+        let Self { buffers, talk, canvas, threads } = self;
+        let made = contained(|| Ok(show(wish, found, look, buffers, canvas, *threads)));
+        let answer = made.unwrap_or_else(|reason| Answer::Failed { number: wish.number, reason });
+        (&**talk).write_all(&answer.write())?;
+        Ok(came.elapsed())
+    }
 }
 
 /// Makes the small pictures for the film strip, on a thread of its own and with a film of its own: what plays or is dragged is never waited

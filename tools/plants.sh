@@ -254,6 +254,6 @@ plant_chip_gone_unsaid() { sed -i 's/^            if !is_told \&\& playing.is_al
 plant_truehd_begins_too_late() { sed -i 's/^            Self::TrueHd(_) => paranoid_truehd::LEAD,$/            Self::TrueHd(_) => 1,/' "$codecs_of_sound"; }
 plant_one_hitch_is_slow() { sed -i 's/^const IN_A_ROW: u32 = 2;$/const IN_A_ROW: u32 = 1;/' crates/helper/src/slow.rs; }
 plant_driver_never_waits() { sed -i 's/^        self.when == When::Slow \&\& !self.is_started()$/        self.when == When::AtOnce \&\& !self.is_started()/' crates/keeper/src/chip.rs; }
-plant_slow_unsaid() { sed -i 's/^                if held.is_some()$/                if held.is_none()/' "$helper_main"; }
+plant_slow_unsaid() { sed -i 's/^            if held.is_some()$/            if held.is_none()/' "$helper_main"; }
 plant_counted_as_stored() { sed -i 's/^        let order = (own.is_counted \&\& codec.is_out_of_order())/        let order = (own.is_edited \&\& codec.is_out_of_order())/' "$film"; }
 plant_counted_led_pictures() { sed -i 's/^            while self.order.is_some() \&\& first > 0/            while self.order.is_none() \&\& first > 0/' "$film"; }

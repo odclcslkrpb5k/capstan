@@ -544,3 +544,23 @@ Films of 6 s made for this, ProRes 422 HQ with much noise: 454 Mbit/s at 1080p w
 | A new picture in a drag over all (n 146 and 70) | 56.1, 81.1 | 119.9, 141.4 |
 
 Each picture stands alone, so an exact seek takes no longer than the next picture at 1080p. Playing would gain from decoding the next one while this one is painted, which is not done yet.
+
+## Decoding while painting (2026-12-28)
+
+**Question:** does a film play faster if the next picture is decoded while this one is painted?
+
+**Answer: yes where the graphics processor decodes, and no where we do.** So it is done only there, and only while a film plays on: in a drag, after a jump and for the
+first picture all threads are for the one that is waited for. `measure`, painted at 1920x1080, before and after in turn, three runs each; pictures a second as fast as they come, and the
+95th percentile of the time for the next one in ms:
+
+| | Before | After | p95 before | p95 after |
+|---|---|---|---|---|
+| Desktop, processor, H.264 2160p (n 299) | 23, 30, 30 | 26, 44, 44 | 66, 51, 59 | 49, 38, 39 |
+| Desktop, processor, HEVC 2160p 8 bit (n 299) | 21, 30, 33 | 29, 40, 45 | 90, 73, 64 | 48, 36, 31 |
+| Desktop, processor, H.264 1080p (n 149) | 39, 54, 34 | 48, 61, 33 | 36, 28, 39 | 22, 15, 33 |
+
+The desktop has an i7-6700T, of which 4 threads were given; load 7 at the beginning and 18 at the end, part of it from other work, so the runs differ much. Drags and seeks were the same within that.
+A laptop with an i7-8650U, load 0.5 at the beginning, two runs each: HEVC 2160p with 8 bits 34 to 38 before and 49 to 51 after, and with 10 bits 24 and 31.
+
+**With our decoder it was slower** on that laptop: 1080p with 10 bits went from 43 pictures a second to between 34 and 39, and 2160p from between 22 and 23 to between 19 and 20. Decoding has all threads already, and painting
+only took them away.

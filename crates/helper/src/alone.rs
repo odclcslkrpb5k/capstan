@@ -1,7 +1,7 @@
 //! Films in which each picture stands alone, as cameras record them: `ProRes` and DV. Any picture can be had at once, and in any order.
 
 use std::num::NonZeroUsize;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use capstan_paint::{Place, Plane, Samples};
@@ -33,7 +33,7 @@ pub(crate) struct Alone {
     decoder: Decoder,
     /// How many pixels each has. None if its head is wrong.
     pixels: Vec<Option<u64>>,
-    kept: Forward<Rc<Made>>,
+    kept: Forward<Arc<Made>>,
 }
 
 impl Alone {
@@ -92,13 +92,13 @@ impl Alone {
         stop: &AtomicBool,
         worth: impl Fn(usize) -> u64,
         each: impl Fn(usize),
-    ) -> Result<Option<Rc<Made>>, Option<Reason>> {
+    ) -> Result<Option<Arc<Made>>, Option<Reason>> {
         if let Some(own) = self.kept.get(sample) {
-            return Ok(Some(Rc::clone(own)));
+            return Ok(Some(Arc::clone(own)));
         }
         each(1);
         let pixels = self.read(data(sample)).map_err(Some)?;
-        let made = Rc::new(match &self.decoder {
+        let made = Arc::new(match &self.decoder {
             Decoder::ProRes(own) => {
                 Made::ProRes(own.picture(data(sample), stop).map_err(Why::why)?)
             }
@@ -107,7 +107,7 @@ impl Alone {
                 Made::Dv(doubled(own).map_err(Some)?)
             }
         });
-        self.kept.keep(sample, Some((Rc::clone(&made), pixels)), sample, worth);
+        self.kept.keep(sample, Some((Arc::clone(&made), pixels)), sample, worth);
         Ok(Some(made))
     }
 

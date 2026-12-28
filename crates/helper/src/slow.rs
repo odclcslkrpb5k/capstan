@@ -18,6 +18,12 @@ const EIGHTHS: u128 = 7;
 /// Farther on than this is no next picture, but another place that was gone to. A film that is far too slow leaves out many.
 const FAR: Duration = Duration::from_secs(2);
 
+/// How far on a picture is from the last, if the film goes on to it. None for the same one, one before, or another place.
+pub(crate) fn on(last: Offset, from: Offset) -> Option<Duration> {
+    let far = Duration::from_nanos(from.nanos().checked_sub(last.nanos())?);
+    Some(far).filter(|own| !own.is_zero() && *own <= FAR)
+}
+
 /// What was seen of late.
 #[derive(Debug, Default)]
 pub(crate) struct Slow {
@@ -34,9 +40,7 @@ impl Slow {
     pub(crate) fn see(&mut self, which: Which, from: Offset, waited: Duration) -> bool {
         // In a drag any picture will do, and it is in no hurry.
         let last = self.last.replace(from).filter(|_| which == Which::Exact);
-        let far = last.and_then(|own| from.nanos().checked_sub(own.nanos()));
-        let far = far.map(Duration::from_nanos).filter(|own| !own.is_zero() && *own <= FAR);
-        let Some(far) = far else {
+        let Some(far) = last.and_then(|own| on(own, from)) else {
             *self = Self { last: self.last, ..Self::default() };
             return false;
         };
