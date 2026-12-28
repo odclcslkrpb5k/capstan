@@ -4,8 +4,8 @@ use std::path::Path;
 
 use capstan_keeper::Why;
 use paranoid_ui::{
-    Button, Id, Label, Offer, Panel, Size, Table, TableCell, TableColumn, TableData, Ui, UiError,
-    WindowId,
+    Button, Id, Label, Menu, MenuItem, Offer, Panel, Rect, Size, Table, TableCell, TableColumn,
+    TableData, Ui, UiError, WindowId,
 };
 
 use crate::words;
@@ -181,15 +181,17 @@ impl<M> Clone for Sheet<M> {
 
 impl<M> Copy for Sheet<M> {}
 
-/// `copy` is the message to have copied what is chosen, or else all.
+/// `copy` is the message to have copied what is chosen, or else all, and `menu` that to open the menu of a row, which is there.
 pub(crate) fn build<M: Clone + 'static>(
     ui: &mut Ui<M>,
     facts: Facts,
     copy: impl Fn(bool) -> M,
+    menu: impl Fn(Rect) -> M + 'static,
 ) -> Result<Sheet<M>, UiError> {
     ui.set_margin(0);
     let columns = vec![TableColumn::new("Name"), TableColumn::new("Value").grows()];
     let table = Table::new(columns, facts).without_headings().several();
+    let table = table.on_menu(move |_, part| menu(part));
     let table = ui.add_view(ui.root(), table, ROOM)?;
     let below = ui.add(ui.root(), Panel::raised())?;
     let row = ui.add(below, paranoid_ui::Row::new())?;
@@ -201,6 +203,18 @@ pub(crate) fn build<M: Clone + 'static>(
     ui.keep_from_keyboard(below)?;
     ui.focus(table)?;
     Ok(Sheet { table, said })
+}
+
+/// Opens the menu of the row that is there, and chosen by then.
+pub(crate) fn open_menu<M: Clone + 'static>(
+    ui: &mut Ui<M>,
+    sheet: Sheet<M>,
+    part: Rect,
+    copy: impl Fn(bool) -> M,
+) -> Result<(), UiError> {
+    let chosen = MenuItem::new("Copy", copy(false)).shortcut("Ctrl+C");
+    let menu = Menu::new().item(chosen).item(MenuItem::new("Copy all", copy(true)));
+    ui.open_menu_by(sheet.table, Some(part), menu)
 }
 
 /// Puts what is chosen on the clipboard, or all, and says so.

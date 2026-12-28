@@ -369,7 +369,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   next one that can be played. The helper for sound is told its number and begins anew, and the film waits as after a jump), subtitles
   (wanted, not critical), installing (from a checkout done 2026-12-27, `tools/install`: the player and its helper are put in place as a pair, and
   the pair before stays for players that still run), releases. Whether a release has the formats under patents is the owner's to decide.
-  What is known of a film (done 2026-12-27: `i`; any of it, or all, can be copied): its format, profile, level, sizes, colours, light, rates and times, and its own notes, with the place where it was made. A third
+  What is known of a film (done 2026-12-27: `i`; any of it, or all, can be copied, by keys, buttons or the menu of a row): its format, profile, level, sizes, colours, light, rates and times, and its own notes, with the place where it was made. A third
   helper reads that when it is asked for, and ends with the answer (Eliminate: opening a film takes no longer for it, and whatever it breaks over, the film goes on).
   It is text, of 256 KiB at the most, and it may be anybody's: the player checks that it is UTF-8 and shows signs that are invisible, turn the direction of writing or
   command a terminal as their numbers (Engineer). What is left of the risk is that the toolkit lays out words that a stranger chose, as it does with the names of files. The place is

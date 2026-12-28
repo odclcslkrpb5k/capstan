@@ -217,3 +217,4 @@ plant_samples_of_24_bits_too_soft() { sed -i 's/^    let up = 32_u32.checked_sub
 plant_which_byte_is_first_not_read() { sed -i 's/^                let setup = track.setup(\*b"pcmC").or_else(|| track.setup(\*b"enda"));$/                let setup = track.setup(*b"pcmC").filter(|own| own.is_empty());/' "$codecs_of_sound"; }
 plant_copy_is_of_nothing() { sed -i 's/^    if own == Key::Char(.c.) \&\& is_with_ctrl {$/    if own == Key::Char('"'C'"') \&\& is_with_ctrl {/' "$player"; }
 plant_lightest_and_mean_swapped() { sed -i 's/^        if let Some(most) = own.most {$/        if let Some(most) = own.mean {/' "$about_helper"; }
+plant_menu_copies_the_other() { sed -i 's/item(MenuItem::new("Copy all", copy(true)))/item(MenuItem::new("Copy all", copy(false)))/' "$about_app"; }

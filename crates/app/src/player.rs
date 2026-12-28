@@ -18,8 +18,8 @@ use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Track, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
     App, Buffer, Buffers, Button, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key, Label, Moment,
-    MouseButton, Options, Panel, Program, Row, Showing, Shuttle, Shuttling, Size, Stills, Surface,
-    Time, Ui, UiError, Window, WindowId, run,
+    MouseButton, Options, Panel, Program, Rect, Row, Showing, Shuttle, Shuttling, Size, Stills,
+    Surface, Time, Ui, UiError, Window, WindowId, run,
 };
 
 use crate::about::{self, Facts};
@@ -118,6 +118,8 @@ enum Message {
     /// To have the value on the clipboard that is selected there.
     /// Or all of it.
     Copy(bool),
+    /// The menu of a row there, which is at this place.
+    AboutRow(Rect),
     /// Its window is gone.
     AboutGone,
     Quit,
@@ -602,12 +604,22 @@ impl Player {
         let window = window.on_closed(Message::AboutGone);
         let own = program.open(window, |ui| {
             ui.on_key(|own, held| about_key(own, held.ctrl));
-            about::build(ui, facts, Message::Copy)
+            about::build(ui, facts, Message::Copy, Message::AboutRow)
         })?;
         if let Some((window, sheet)) = own {
             self.about = about::Page::Open(window, sheet);
         }
         Ok(())
+    }
+
+    /// Something in the window with what is known of the film, if it is there.
+    fn in_about(
+        &self,
+        program: &mut Program<Message>,
+        act: impl FnOnce(&mut Ui<Message>, about::Sheet<Message>) -> Result<(), UiError>,
+    ) -> Result<(), UiError> {
+        let about::Page::Open(window, sheet) = self.about else { return Ok(()) };
+        program.window(window).map_or(Ok(()), |ui| act(ui, sheet))
     }
 
     /// Turns the film by a quarter, within the window as it is. What was made for the other way is of no use.
@@ -948,9 +960,9 @@ impl Player {
                 Ok(())
             }
             Message::Known(told, moment) => self.show_about(program, &told, moment),
-            Message::Copy(is_all) => {
-                let about::Page::Open(window, sheet) = self.about else { return Ok(()) };
-                program.window(window).map_or(Ok(()), |ui| about::copy(ui, sheet, is_all))
+            Message::Copy(is_all) => self.in_about(program, |ui, own| about::copy(ui, own, is_all)),
+            Message::AboutRow(part) => {
+                self.in_about(program, |ui, own| about::open_menu(ui, own, part, Message::Copy))
             }
             Message::AboutGone => {
                 self.about = about::Page::Closed;

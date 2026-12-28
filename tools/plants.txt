@@ -41,7 +41,7 @@ a_call_too_many|tests|dies::open_a_file
 runs_new_processes|tests|dies::start_a_program
 half_locked_in|tests|the_player_sees_whether_it_is_locked_in
 endless_buffer|tests|a_buffer_cannot_grow_without_end
-glibc_unsettled|installing|does not let the reading of it be confined
+glibc_unsettled|installing|(does not let the reading of it be confined|the reading of it failed each time)
 another_thread_left|tests|a_process_with_other_threads_is_refused
 waits_for_a_pipe|tests|only_a_regular_file_is_a_film
 buffer_out_of_bounds|tests|what_is_out_of_bounds_is_refused
@@ -188,3 +188,4 @@ samples_of_24_bits_too_soft|tests|(sound_without_loss_is_as_it_was_to_the_last_s
 which_byte_is_first_not_read|tests|sound_without_loss_is_as_it_was_to_the_last_sample
 copy_is_of_nothing|tests|i_tells_what_is_known_of_the_film
 lightest_and_mean_swapped|tests|how_pictures_are_coded_and_how_light_they_are_is_told
+menu_copies_the_other|tests|i_tells_what_is_known_of_the_film

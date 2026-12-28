@@ -645,6 +645,11 @@ mod window {
             screen.key(0xff54);
             screen.with_ctrl(|| screen.key(0x63));
             wait_for("the name alone", || (screen.clipboard() == "notes.mp4").then_some(()));
+            // The key for a menu, and there the second of two.
+            for key in [0xff67, 0xff54, 0xff54, 0xff0d] {
+                screen.key(key);
+            }
+            wait_for("all, by the menu", || is_there().then_some(()));
             screen.key(0x69);
             wait_for("its end", || {
                 let own = screen.x.get_window_attributes(about).unwrap().reply();
