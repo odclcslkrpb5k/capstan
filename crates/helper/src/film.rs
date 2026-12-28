@@ -1011,7 +1011,16 @@ mod tests {
     fn wish(wanted: u64, which: Which) -> Wish {
         let (buffer, size) = (Buffer::new(0).unwrap(), Size::new(64, 48).unwrap());
         let turn = Quarters::default();
-        Wish { number: 1, at: begins(wanted), which, buffer, size, turn, shown: None }
+        Wish {
+            number: 1,
+            at: begins(wanted),
+            which,
+            buffer,
+            size,
+            turn,
+            scales: capstan_talk::Scales::default(),
+            shown: None,
+        }
     }
 
     /// Which picture comes for a wish.

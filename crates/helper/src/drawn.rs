@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use capstan_graph::{FAINTEST, Layout, Levels, NoMemory, SECONDS, Spectrum, decibels};
+use capstan_graph::{FAINTEST, Layout, Levels, NoMemory, Spectrum, decibels};
 use capstan_paint::PIXEL;
-use capstan_talk::{BLOCK, Rate, Reason, Size, Which};
+use capstan_talk::{BLOCK, Rate, Reason, Scales, Size, Which};
 use capstan_time::Offset;
 
 use crate::sound::{Both, Sound};
@@ -46,6 +46,9 @@ const WAVE: Colour = [150, 110, 60, 0];
 const LOUDNESS: Colour = [235, 195, 130, 0];
 const NOW: Colour = [255, 255, 255, 0];
 
+/// So many seconds of sound are held on each side of what is seen, for who goes on or back; or as many as are seen, if those are fewer.
+const BESIDE: u64 = 10;
+
 /// From the faintest to the loudest: eight places of matplotlib's "inferno", in which what is louder is lighter all the way, also to who tells no
 /// colours apart. As blue, green and red.
 const SCALE: [[u8; 3]; 8] = [
@@ -63,6 +66,7 @@ const SCALE: [[u8; 3]; 8] = [
 #[derive(Default)]
 struct Pane {
     size: (usize, usize),
+    scales: Scales,
     pixels: Vec<Colour>,
     /// Which column of the sound is in each of the picture.
     has: Vec<Option<i64>>,
@@ -279,17 +283,17 @@ impl<'a> Drawn<'a> {
     pub(crate) fn draw(
         &mut self,
         (at, which): (Offset, Which),
-        size: Size,
+        (size, scales): (Size, Scales),
         canvas: &mut Vec<u8>,
         stop: &AtomicBool,
     ) -> Result<Drew, Reason> {
         let began = Instant::now();
         let is_enough = || which == Which::Near && began.elapsed() >= HURRY;
-        let layout = Layout::new(size.width(), size.height());
+        let layout = Layout::new(size.width(), size.height()).even(scales.is_even);
         let count = self.spectra.first().map_or(0, Spectrum::count);
-        self.pane.fit(&layout, self.rate, count)?;
+        self.pane.fit((&layout, scales), self.rate, count)?;
         let place = scaled(at.nanos(), self.rate.into(), SECOND);
-        let grid = Grid::new(&layout, self.rate, place);
+        let grid = Grid::new(&layout, scales, self.rate, place);
         let width = number(layout.around);
         let missing: Vec<i64> = {
             let mut own: Vec<_> =
@@ -305,10 +309,11 @@ impl<'a> Drawn<'a> {
         }
         let mut is_whole = true;
         let more = u64::try_from(count).unwrap_or(0);
-        // As much as is seen stays on both sides of that, for who goes on or back.
+        // Some stays on both sides of what is seen, for who goes on or back.
+        let beside = grid.over.min(u64::from(self.rate).saturating_mul(BESIDE));
         let right = grid.place(grid.first.saturating_add(layout.around.into()));
         let seen = grid.place(grid.first);
-        self.forget(seen.saturating_sub(grid.over), right.saturating_add(grid.over));
+        self.forget(seen.saturating_sub(beside), right.saturating_add(beside));
         // All of it in one go where it is wanted anyway: each way back costs a decoder some time.
         if which == Which::Exact && !missing.is_empty() {
             let most = right.min(self.end).saturating_add(more);
@@ -444,14 +449,19 @@ impl<'a> Drawn<'a> {
 }
 
 impl Pane {
-    /// Makes it as large as it should be. What was drawn in another size is gone.
-    fn fit(&mut self, layout: &Layout, rate: u32, count: usize) -> Result<(), Reason> {
+    /// Makes it as large as it should be. What was drawn in another size, or with other scales, is gone.
+    fn fit(
+        &mut self,
+        (layout, scales): (&Layout, Scales),
+        rate: u32,
+        count: usize,
+    ) -> Result<(), Reason> {
         let size = (number(layout.around), number(layout.rows()));
-        if self.size != size {
+        if self.size != size || self.scales != scales {
             room(&mut self.pixels, size.0.saturating_mul(size.1), BEHIND)?;
             room(&mut self.has, size.0, None)?;
             self.rows = (0..layout.rows()).map(|own| layout.tones(own, rate, count)).collect();
-            self.size = size;
+            (self.size, self.scales) = (size, scales);
         }
         Ok(())
     }
@@ -479,8 +489,8 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(layout: &Layout, rate: u32, place: u64) -> Self {
-        let over = u64::from(rate).saturating_mul(SECONDS.into());
+    fn new(layout: &Layout, scales: Scales, rate: u32, place: u64) -> Self {
+        let over = u64::from(rate).saturating_mul(scales.seconds().into());
         let columns = layout.around.max(1);
         let now = i64::try_from(scaled(place, columns.into(), over)).unwrap_or(0);
         Self { over, columns, now, first: now.saturating_sub(columns.div_euclid(2).into()) }

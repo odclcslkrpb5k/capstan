@@ -400,7 +400,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   - The helper says that there is more to see; the keeper passes that on once for each picture, and only of files that are drawn (Engineer).
   - The numbers at the scales are the player's, as the helper has no fonts: `crates/app/src/scales.rs` asks `crates/graph` where each belongs, so what is drawn
     and what is written follow one rule (Eliminate). What would lie over another is left out by the toolkit, the ends last.
-  - Next: a choice of scales (Hz in even steps too, and how many seconds are seen).
+  - The scales can be chosen: each Hz as high as any other, for harmonics and for where a codec cut them off, and 2, 5, 10 or 30 seconds at once. A wish
+    says which, as it says the size, so a picture by other scales is another picture and never taken for this one (Eliminate).
 - **M6, hardware.** Section 7, beginning with a trial: does the driver work under a filter at all,
   and which calls does it need? It can begin as soon as H.264 exists, before M5 is done. **The trial is done
   (2026-12-27, `docs/trials.md`), and the answer is yes:** all 225 pictures of H.264 are ours to the bit, the driver needs 10 kinds of `ioctl` once it has started,

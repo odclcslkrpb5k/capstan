@@ -14,7 +14,7 @@ use std::{env, thread};
 
 use capstan_keeper::{Event, Keeper, Listener, Setup, When};
 use capstan_sound::{News, Voice, users_server};
-use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Rate, Track, Wish};
+use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Rate, Scales, Track, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
     App, Buffer, Buffers, Button, Dropdown, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key,
@@ -128,6 +128,8 @@ enum Message {
     Fullscreen,
     /// Clockwise, or back.
     Turn(bool),
+    /// To draw sound by other scales, made of those that are there.
+    Scales(fn(Scales) -> Scales),
     /// What is known of the film: to see it, or not any more.
     About,
     /// It is there. With the key that asked for it.
@@ -207,8 +209,9 @@ struct Player {
     film: Option<Size>,
     /// If it has no pictures, and what is seen is drawn from its sound, of so many samples a second: as large as the room, whatever its shape.
     drawn_of: Option<Rate>,
-    /// The size of what is drawn that has its numbers.
-    scaled: Option<Size>,
+    /// By which scales that is drawn, and the size and scales of what has its numbers.
+    scales: Scales,
+    scaled: Option<(Size, Scales)>,
     turn: Quarters,
     /// How much room the window has for pictures, once there is one.
     room: Option<Size>,
@@ -296,6 +299,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             seeker: Seeker::new(request.at),
             film: None,
             drawn_of: None,
+            scales: Scales::default(),
             scaled: None,
             turn: Quarters::default(),
             room: None,
@@ -391,6 +395,10 @@ fn key(own: Key) -> Option<Message> {
         Key::Char('q') => Message::Quit,
         Key::Char('r') => Message::Turn(false),
         Key::Char('R') => Message::Turn(true),
+        Key::Char('l') => Message::Scales(Scales::other),
+        // The first is what a key says without Shift, on many keyboards.
+        Key::Char('=' | '+') => Message::Scales(|own| own.zoomed(true)),
+        Key::Char('-') => Message::Scales(|own| own.zoomed(false)),
         Key::Char('g') => Message::Ask(None),
         Key::Char('i') => Message::About,
         Key::Char(own) if own.is_ascii_digit() => Message::Ask(Some(own)),
@@ -641,11 +649,12 @@ impl Player {
         let Some(own) = self.asked.or_else(|| self.free.last().copied()) else { return };
         let size = self.room.map_or(film, |room| self.fitted(film, room));
         let (Some(buffer), Some(size)) = (buffer_of(own), theirs(size)) else { return };
-        let view = View { size, turn: self.turn };
+        let (turn, scales) = (self.turn, self.scales);
+        let view = View { size, turn, scales };
         let Some(Asked { number, at, which, shown, .. }) = self.seeker.ask(view) else { return };
         self.free.retain(|free| *free != own);
         self.asked = Some(own);
-        self.keeper.want(Wish { number, at, which, buffer, size, turn: self.turn, shown });
+        self.keeper.want(Wish { number, at, which, buffer, size, turn, scales, shown });
     }
 
     /// Looks for what is known of the film, on a thread as it takes its time; or closes the window with it.
@@ -704,10 +713,7 @@ impl Player {
         let Some(film) = self.film.filter(|_| self.drawn_of.is_none()) else { return Ok(()) };
         self.film = Some(Size::new(film.h(), film.w()));
         self.turn = self.turn.turned(is_back);
-        let made = [self.next.take(), self.waiting.take()];
-        self.free.extend(made.into_iter().flatten().map(|own| own.0.buffer));
-        self.seeker.lost();
-        self.want();
+        self.look_anew();
         // A small one that is still on its way is known by its number.
         self.strip.number = self.strip.number.saturating_add(1);
         self.strip.left.clear();
@@ -717,6 +723,39 @@ impl Player {
             ui.update_view(own.shuttle, Shuttle::clear_stills)?;
         }
         self.set_strip(program)
+    }
+
+    /// Has the picture made again in another way. What was made in the way before is of no use.
+    fn look_anew(&mut self) {
+        let made = [self.next.take(), self.waiting.take()];
+        self.free.extend(made.into_iter().flatten().map(|own| own.0.buffer));
+        self.seeker.lost();
+        self.want();
+    }
+
+    /// As if the user had closed the window.
+    fn quit(&self, program: &mut Program<Message>) {
+        if let Some((window, _)) = self.shown {
+            program.close(window);
+        }
+    }
+
+    /// To the next picture, or the one before, and stops there.
+    fn step(&mut self, program: &mut Program<Message>, is_forward: bool) -> Result<(), UiError> {
+        self.pace.set_on(false);
+        self.hurry(program)?;
+        self.seeker.step(is_forward);
+        self.want();
+        self.set_controls(program)
+    }
+
+    /// Draws sound by other scales. A film has none.
+    fn rescale(&mut self, other: fn(Scales) -> Scales) {
+        let scales = other(self.scales);
+        if self.drawn_of.is_some() && scales != self.scales {
+            self.scales = scales;
+            self.look_anew();
+        }
     }
 
     /// Plays, or stops at the picture that is there.
@@ -839,14 +878,14 @@ impl Player {
         let size = picture.size;
         ui.show_film(own.surface, picture)?;
         if let Some(rate) = self.drawn_of
-            && self.scaled.replace(size) != Some(size)
+            && self.scaled.replace((size, self.scales)) != Some((size, self.scales))
         {
             let size = theirs(size).map_or((1, 1), |own| (own.width(), own.height()));
             let label = |own: Mark| {
                 let ((across, down), (right, low)) = (own.place, own.pivot);
                 SurfaceLabel::new(own.text, across, down).pivot(right, low)
             };
-            let labels = scales::marks(size, rate).into_iter().map(label);
+            let labels = scales::marks(size, rate, self.scales).into_iter().map(label);
             ui.set_labels(own.surface, labels.collect())?;
         }
         self.coming = Some((picture.buffer, from));
@@ -1106,6 +1145,10 @@ impl Player {
         match message {
             Message::Play => self.play(program),
             Message::Turn(is_back) => self.turn(program, is_back),
+            Message::Scales(other) => {
+                self.rescale(other);
+                Ok(())
+            }
             Message::About => {
                 self.ask_about(program);
                 Ok(())
@@ -1120,10 +1163,7 @@ impl Player {
                 Ok(())
             }
             Message::Quit => {
-                // As if the user had closed it.
-                if let Some((window, _)) = self.shown {
-                    program.close(window);
-                }
+                self.quit(program);
                 Ok(())
             }
             Message::Volume(is_louder) => {
@@ -1169,13 +1209,7 @@ impl Player {
                 self.want_still();
                 Ok(())
             }
-            Message::Step(is_forward) => {
-                self.pace.set_on(false);
-                self.hurry(program)?;
-                self.seeker.step(is_forward);
-                self.want();
-                self.set_controls(program)
-            }
+            Message::Step(is_forward) => self.step(program, is_forward),
             Message::Leap(is_forward) => {
                 let at = self.seeker.at().nanos();
                 let to = if is_forward { at.saturating_add(LEAP) } else { at.saturating_sub(LEAP) };

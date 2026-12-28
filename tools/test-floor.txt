@@ -8,7 +8,7 @@ capstan-confine-proof::matrix 38
 capstan-graph 12
 capstan-helper::about 5
 capstan-helper::bin/capstan-helper 39
-capstan-helper::drawn 4
+capstan-helper::drawn 5
 capstan-helper::helper 37
 capstan-helper::sound 23
 capstan-helper::texts 5
@@ -26,6 +26,6 @@ capstan-talk 6
 capstan-talk::messages 9
 capstan-time 0
 capstan-time::offset 8
-capstan::bin/capstan 53
+capstan::bin/capstan 54
 capstan::cli 1
-capstan::window 26
+capstan::window 27

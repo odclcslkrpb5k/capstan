@@ -430,6 +430,29 @@ mod window {
         }
     }
 
+    /// The tone of 1000 Hz of a file whose highest is 4000 is half way down the window, and with `l` farther down.
+    #[test]
+    fn l_draws_sound_by_the_other_scale() {
+        let screen = Screen::new("scales.wav", &tone(), &["--paused", "--at", "60"]);
+        let (window, _) = screen.window();
+        screen.rest(window);
+        let (width, height) = screen.size(window);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        // The tones begin at 32 hundredths of the height, and are 68 high: two of the 7.6 octaves down. That is above the controls, which come and go.
+        let row = height / 2;
+        let see = |is_there: bool| {
+            wait_for(if is_there { "the tone" } else { "no tone" }, || {
+                let mut own = (row - 5..=row + 5).map(|y| screen.pixel(window, width / 8, y));
+                // What is as loud as this is yellow. By the other scale the wave's faint third harmonic is here, which is red.
+                (own.any(|own| own[1] > 150 && own[2] > 180) == is_there).then_some(())
+            });
+        };
+        for is_there in [true, false, true] {
+            see(is_there);
+            screen.key(0x6c);
+        }
+    }
+
     /// Which of the greys is in the middle of the window.
     fn picture(screen: &Screen, window: u32) -> u32 {
         let (width, height) = screen.size(window);

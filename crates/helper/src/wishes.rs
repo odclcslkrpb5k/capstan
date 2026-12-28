@@ -247,7 +247,7 @@ impl Wishes {
 
 #[cfg(test)]
 mod tests {
-    use capstan_talk::{Buffer, Quarters, Size};
+    use capstan_talk::{Buffer, Quarters, Scales, Size};
 
     use super::*;
 
@@ -255,7 +255,7 @@ mod tests {
         let (buffer, size) = (Buffer::new(0).unwrap(), Size::new(8, 8).unwrap());
         let at = Offset::from_nanos(at);
         let (turn, shown) = (Quarters::default(), shown.map(Offset::from_nanos));
-        Wish { number: 1, at, which, buffer, size, turn, shown }
+        Wish { number: 1, at, which, buffer, size, turn, scales: Scales::default(), shown }
     }
 
     /// Pictures of 10 each: the one at 20 is shown, that at 40 is quick, and those at 0 and 60 are there.

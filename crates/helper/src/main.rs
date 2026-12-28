@@ -379,7 +379,12 @@ fn draw(
                 let made = contained(|| {
                     let to = to.ok_or(Reason::Damaged)?;
                     seen = drawn.known();
-                    let own = drawn.draw((from, which), wish.size, &mut canvas, wishes.stop())?;
+                    let own = drawn.draw(
+                        (from, which),
+                        (wish.size, wish.scales),
+                        &mut canvas,
+                        wishes.stop(),
+                    )?;
                     if own != Drew::Nothing {
                         to.write_all_at(&canvas, 0).map_err(|_error| Reason::TooMuch)?;
                     }

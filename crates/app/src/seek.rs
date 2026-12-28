@@ -11,7 +11,7 @@
 //! - **A wish is for a time and a view,** which is a size and a turn. Only another of either is worth starting over for.
 //! - **An exact one is given up at once** when another time is wanted. It may take seconds.
 
-use capstan_talk::{Quarters, Size, Which};
+use capstan_talk::{Quarters, Scales, Size, Which};
 use capstan_time::Offset;
 
 /// How the user came to a time.
@@ -39,6 +39,7 @@ pub(crate) enum Came {
 pub(crate) struct View {
     pub(crate) size: Size,
     pub(crate) turn: Quarters,
+    pub(crate) scales: Scales,
 }
 
 /// A wish that has no answer yet.
@@ -227,7 +228,11 @@ mod tests {
     }
 
     fn size(width: u32) -> View {
-        View { size: Size::new(width, 100).unwrap(), turn: Quarters::default() }
+        View {
+            size: Size::new(width, 100).unwrap(),
+            turn: Quarters::default(),
+            scales: Scales::default(),
+        }
     }
 
     /// What is asked for, without its number and size.

@@ -7,7 +7,7 @@ mod layout;
 mod levels;
 mod spectrum;
 
-pub use layout::{FAINTEST, LOWEST, Layout, SECONDS};
+pub use layout::{FAINTEST, LOWEST, Layout};
 pub use levels::{Level, Levels};
 pub use spectrum::{QUIETEST, Spectrum, decibels};
 

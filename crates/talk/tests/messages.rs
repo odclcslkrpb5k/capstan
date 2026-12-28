@@ -4,7 +4,8 @@
 
 use capstan_talk::{
     Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_ABOUT, LONGEST_GLIMPSE, LONGEST_SIDE,
-    Language, Listen, Malformed, Message, Quarters, Rate, Reason, Size, Told, Track, Which, Wish,
+    Language, Listen, Malformed, Message, Quarters, Rate, Reason, Scales, Size, Told, Track, Which,
+    Wish,
 };
 use capstan_time::Offset;
 use proptest::prelude::*;
@@ -26,17 +27,26 @@ fn turns() -> impl Strategy<Value = Quarters> {
     (0..4_u8).prop_filter_map("in bounds", Quarters::new)
 }
 
+fn scales() -> impl Strategy<Value = Scales> {
+    // From one end to the other, and on.
+    (any::<bool>(), 0..6_u8, any::<bool>()).prop_map(|(is_even, far, is_in)| {
+        let own = (0..far).fold(Scales::default(), |own, _| own.zoomed(is_in));
+        if is_even { own.other() } else { own }
+    })
+}
+
 fn wishes() -> impl Strategy<Value = Wish> {
     let which = prop_oneof![Just(Which::Exact), Just(Which::Near)];
     let shown = prop::option::of(times());
-    (any::<u64>(), times(), which, buffers(), sizes(), turns(), shown).prop_map(
-        |(number, at, which, buffer, size, turn, shown)| Wish {
+    (any::<u64>(), times(), which, buffers(), sizes(), turns(), scales(), shown).prop_map(
+        |(number, at, which, buffer, size, turn, scales, shown)| Wish {
             number,
             at,
             which,
             buffer,
             size,
             turn,
+            scales,
             shown,
         },
     )

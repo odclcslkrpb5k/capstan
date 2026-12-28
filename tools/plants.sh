@@ -269,3 +269,6 @@ plant_never_made_again() { sed -i 's/^                if is_there(own) \&\& !aga
 plant_scales_without_numbers() { sed -i 's/^            ui.set_labels(own.surface, labels.collect())?;$/            ui.set_labels(own.surface, labels.take(0).collect())?;/' "$player"; }
 plant_vc1_as_stored() { sed -i 's/^            Self::Vc1(run) => run.place(sample),$/            Self::Vc1(run) => run.place(sample).map(|_| sample),/' "$codec"; }
 plant_far_and_by_our_decoder() { sed -i 's/^        needs.is_some_and(|own| own.pixels >= FAR)$/        needs.is_some_and(|own| own.pixels >= FAR * 100)/' "$film"; }
+plant_tones_in_octaves_only() { sed -i 's/^        let part = if self.is_even {$/        let part = if self.is_even \&\& tone < 0.0 {/' crates/graph/src/layout.rs; }
+plant_columns_of_other_scales() { sed -i 's/^        if self.size != size || self.scales != scales {$/        if self.size != size {/' crates/helper/src/drawn.rs; }
+plant_scales_not_chosen() { sed -i 's/^            self.scales = scales;$/            self.scales = other(scales);/' "$player"; }

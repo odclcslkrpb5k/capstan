@@ -110,6 +110,48 @@ impl Quarters {
     }
 }
 
+/// By which scales sound is drawn, where a file has nothing else. For a film they say nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scales {
+    /// Whether each Hz has as much height as any other, as tells the harmonics of a tone and where a codec cut them off; and not each octave, as it
+    /// is heard.
+    pub is_even: bool,
+    span: u8,
+}
+
+impl Default for Scales {
+    fn default() -> Self {
+        Self { is_even: false, span: USUAL_SPAN }
+    }
+}
+
+/// How many seconds can be seen at once of the tones: from where the beats of a drum are apart to where a song's parts are.
+const SPANS: [u32; 4] = [2, 5, 10, 30];
+
+/// The place among [`SPANS`] of the one that is there at first: 10 s, in which each pixel of 1920 stands for 6 ms.
+const USUAL_SPAN: u8 = 2;
+
+impl Scales {
+    /// How many seconds are seen.
+    #[must_use]
+    pub fn seconds(self) -> u32 {
+        SPANS.get(usize::from(self.span)).copied().unwrap_or(10)
+    }
+
+    /// The next that shows fewer seconds, or more. The same where there is none.
+    #[must_use]
+    pub fn zoomed(self, is_in: bool) -> Self {
+        let span = if is_in { self.span.saturating_sub(1) } else { self.span.saturating_add(1) };
+        if usize::from(span) < SPANS.len() { Self { span, ..self } } else { self }
+    }
+
+    /// With the other kind of heights.
+    #[must_use]
+    pub fn other(self) -> Self {
+        Self { is_even: !self.is_even, ..self }
+    }
+}
+
 /// Which picture will do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
@@ -133,7 +175,8 @@ pub struct Wish {
     /// How large to make it, once it is turned.
     pub size: Size,
     pub turn: Quarters,
-    /// When the picture begins that is on the screen in that size and turned so, if one is. The same is not made again.
+    pub scales: Scales,
+    /// When the picture begins that is on the screen in that size, turned so and with these scales, if one is. The same is not made again.
     pub shown: Option<Offset>,
 }
 
@@ -402,7 +445,8 @@ impl Wish {
             &self.number.to_le_bytes(),
             &self.at.nanos().to_le_bytes(),
             &size_bytes(self.size),
-            &[self.buffer.0, which, self.turn.0, u8::from(shown.is_some())],
+            &[self.buffer.0, which, self.turn.0, u8::from(self.scales.is_even), self.scales.span],
+            &[u8::from(shown.is_some())],
             &shown.unwrap_or_default(),
         ])
     }
@@ -416,12 +460,22 @@ impl Wish {
             _ => return Err(Malformed),
         };
         let turn = rest.quarters()?;
+        let is_even = match rest.byte()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Malformed),
+        };
+        let span = rest.byte()?;
+        if usize::from(span) >= SPANS.len() {
+            return Err(Malformed);
+        }
+        let scales = Scales { is_even, span };
         let shown = match rest.byte()? {
             0 => None,
             1 => Some(rest.time()?),
             _ => return Err(Malformed),
         };
-        Ok(Self { number, at, which, buffer, size, turn, shown })
+        Ok(Self { number, at, which, buffer, size, turn, scales, shown })
     }
 }
 

@@ -17,7 +17,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use capstan_keeper::{Event, Keeper, Setup, When, Why};
-use capstan_talk::{Buffer, Glimpse, Quarters, Reason, Size, Which, Wish};
+use capstan_talk::{Buffer, Glimpse, Quarters, Reason, Scales, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
@@ -69,7 +69,16 @@ impl Player {
 
     fn want_turned(&self, number: u64, at: Offset, which: Which, size: Size, turn: Quarters) {
         let buffer = Buffer::new(u8::try_from(number % 4).unwrap()).unwrap();
-        self.keeper.want(Wish { number, at, which, buffer, size, turn, shown: None });
+        self.keeper.want(Wish {
+            number,
+            at,
+            which,
+            buffer,
+            size,
+            turn,
+            scales: Scales::default(),
+            shown: None,
+        });
     }
 
     /// The pixels of a picture, its times, and nothing else heard before it.
@@ -244,6 +253,7 @@ fn the_picture_that_is_shown_is_not_made_again() {
                 buffer,
                 size,
                 turn: Quarters::default(),
+                scales: Scales::default(),
                 shown,
             });
         };

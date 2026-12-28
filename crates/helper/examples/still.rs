@@ -1,4 +1,4 @@
-//! Writes a picture of a film as the player would get it: `still HELPER FILM MILLISECONDS WIDTH HEIGHT OUT [WAIT]`, as a PPM. With so many ms to
+//! Writes a picture of a film as the player would get it: `still HELPER FILM MILLISECONDS WIDTH HEIGHT OUT [WAIT [KEYS]]`, as a PPM. With so many ms to
 //! wait, it is asked for once more after these: what the helper does meanwhile is seen in it.
 
 use std::error::Error;
@@ -11,14 +11,14 @@ use std::time::Duration;
 use std::{env, thread};
 
 use capstan_keeper::{Event, Keeper, Setup};
-use capstan_talk::{Buffer, Quarters, Size, Which, Wish};
+use capstan_talk::{Buffer, Quarters, Scales, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let told: Vec<String> = env::args().skip(1).collect();
     let [program, film, at, width, height, out, rest @ ..] = told.as_slice() else {
-        return Err("still HELPER FILM MILLISECONDS WIDTH HEIGHT OUT [WAIT]".into());
+        return Err("still HELPER FILM MILLISECONDS WIDTH HEIGHT OUT [WAIT [KEYS]]".into());
     };
     let size = Size::new(width.parse()?, height.parse()?).ok_or("no such size")?;
     let mut buffers = Vec::new();
@@ -32,6 +32,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let setup = Setup { program: program.into(), film: film.into(), chip: None, buffers, patience };
     let keeper = Keeper::start(setup, move |event| say.send(event).unwrap_or(()))?;
     let wait = rest.first().map(|own| own.parse()).transpose()?;
+    // As the keys of the player: `l`, `+` and `-`, as many as are wanted.
+    let keys = rest.get(1).map_or("", String::as_str);
+    let scales = keys.chars().fold(Scales::default(), |own, key| match key {
+        'l' => own.other(),
+        '+' => own.zoomed(true),
+        '-' => own.zoomed(false),
+        _ => own,
+    });
     for number in 1..=if wait.is_some() { 2 } else { 1 } {
         if number == 2 {
             thread::sleep(Duration::from_millis(wait.unwrap_or(0)));
@@ -39,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let at = Offset::from_nanos(at.parse::<u64>()?.saturating_mul(1_000_000));
         let buffer = Buffer::new(0).ok_or("no buffer")?;
         let (which, turn) = (Which::Exact, Quarters::default());
-        keeper.want(Wish { number, at, which, buffer, size, turn, shown: None });
+        keeper.want(Wish { number, at, which, buffer, size, turn, scales, shown: None });
         loop {
             match heard.recv_timeout(patience)? {
                 Event::Shown { .. } => break,

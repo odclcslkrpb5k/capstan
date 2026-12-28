@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use capstan_graph::Layout;
 use capstan_keeper::{Event, Keeper, Setup};
-use capstan_talk::{Buffer, Quarters, Rate, Size, Which, Wish};
+use capstan_talk::{Buffer, Quarters, Rate, Scales, Size, Which, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
@@ -116,6 +116,10 @@ impl Player {
 
     /// The picture for a time in ms, and from when until when it is shown.
     fn picture(&self, number: u64, at: u64, which: Which) -> (Seen, u64, u64) {
+        self.scaled(number, at, which, Scales::default())
+    }
+
+    fn scaled(&self, number: u64, at: u64, which: Which, scales: Scales) -> (Seen, u64, u64) {
         self.keeper.want(Wish {
             number,
             at: Offset::from_nanos(at * MILLISECOND),
@@ -123,6 +127,7 @@ impl Player {
             buffer: Buffer::new(0).unwrap(),
             size: Size::new(SIZE.0, SIZE.1).unwrap(),
             turn: Quarters::default(),
+            scales,
             shown: None,
         });
         loop {
@@ -187,6 +192,39 @@ fn tones_are_seen_where_they_are() {
         // 5000 Hz lies between two tones, and is seen up to 1.4 dB too low.
         assert!((long - high).abs() <= 2.5, "{tone}: {long} for {high}");
     }
+}
+
+/// With each Hz as high as any other a tone is as far up as it is a part of the highest; and with other seconds, where it begins and ends is
+/// elsewhere. One picture leaves nothing for the next.
+#[test]
+fn tones_are_seen_by_the_scales_that_are_wanted() {
+    let bytes = wav(40_000, [(6000.0, 0.5), (6000.0, 0.5)]);
+    let player = Player::new("scales.wav", &bytes, 40_000);
+    let layout = layout();
+    let usual = Scales::default();
+    let first = player.scaled(1, 1000, Which::Exact, usual).0;
+    let zoomed = |is_in| (0..5).fold(usual, |own, _| own.zoomed(is_in));
+    assert_eq!((zoomed(true).seconds(), zoomed(false).seconds()), (2, 30));
+    for (number, scales) in (2..).zip([usual.other(), zoomed(true), zoomed(false), usual]) {
+        let own = player.scaled(number, 1000, Which::Exact, scales).0;
+        // The brightest, as the noise of 16 bits is seen as well.
+        let bright = |row: &u32| {
+            let seen = own.at(layout.around - 5, row + layout.top);
+            seen.map(u32::from).iter().sum::<u32>()
+        };
+        let row = f64::from((0..layout.rows()).max_by_key(bright).unwrap()) + 0.5;
+        let wanted = layout.even(scales.is_even).row(6000.0, f64::from(RATE) / 2.0);
+        assert!((row - wanted).abs() < 2.0, "{scales:?}: {row} for {wanted}");
+        // Before the beginning there is nothing: a second is so many columns from the middle.
+        let row = |column| (layout.top..SIZE.1).any(|row| !own.is_empty(column, row));
+        let begins = (0..layout.around).find(|column| row(*column)).unwrap();
+        let wanted = (layout.around / 2).saturating_sub(layout.around / scales.seconds());
+        assert!(begins.abs_diff(wanted) <= 1, "{scales:?}: {begins} for {wanted}");
+    }
+    let again = player.scaled(9, 1000, Which::Exact, usual).0;
+    let below = usize::try_from(layout.top * SIZE.0).unwrap();
+    let other = first.0[below..].iter().zip(&again.0[below..]).position(|own| own.0 != own.1);
+    assert_eq!(other, None);
 }
 
 /// The wave is as high as the sound, on its own side, and the time is where it is in the whole.
