@@ -88,7 +88,8 @@ fn main() -> Done {
     }
     let width = if case == "another_film_later" && !first { 99 } else { 100 };
     let size = Size::new(width, 50).ok_or("no size")?;
-    let its = Answer::Film { size, length: Offset::from_nanos(1_000) };
+    let drawn_of = Rate::new(48_000).filter(|_| case == "drawn");
+    let its = Answer::Film { size, length: Offset::from_nanos(1_000), drawn_of };
     match case.as_str() {
         "no_film" => {
             say(&mut talk, Answer::Failed { number: 0, reason: Reason::NoFilm })?;
@@ -300,6 +301,13 @@ fn answer(case: &str, talk: &mut UnixStream, buffers: &[File; 5], wish: &Wish) -
                 say(talk, Answer::Slow)?;
             }
             say(talk, own)?;
+        }
+        // As often as it likes.
+        "drawn" | "more_of_a_film" => {
+            say(talk, own)?;
+            for _ in 0..100 {
+                say(talk, Answer::More)?;
+            }
         }
         "alone" => {
             say(talk, Answer::Alone)?;

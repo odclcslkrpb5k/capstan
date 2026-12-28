@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use capstan_talk::{Answer, Buffer, CHIP, CHIP_LATER, Glimpse, Reason, Size, Wish};
+use capstan_talk::{Answer, Buffer, CHIP, CHIP_LATER, Glimpse, Rate, Reason, Size, Wish};
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
@@ -70,6 +70,8 @@ pub enum Event {
         size: Size,
         /// Where it ends.
         length: Offset,
+        /// If it has no pictures, and what is seen is drawn from its sound, in any shape: how many samples of that there are a second.
+        drawn_of: Option<Rate>,
     },
     /// The picture of the last wish is there, in the buffer and the size that were asked for.
     Shown {
@@ -86,6 +88,8 @@ pub enum Event {
     },
     /// The graphics processor was to decode, and has no part in it from now on. The film goes on without. It may be said twice.
     Alone,
+    /// What is drawn has more to show than when the last picture came: once for each, and only where it is drawn.
+    More,
     /// The picture of the last wish is the one that it says is shown.
     Same {
         /// The number of the wish.
@@ -174,6 +178,7 @@ impl Keeper {
             no_glimpses: false,
             no_chip: false,
             is_lent: false,
+            pictured: None,
             hear,
         };
         thread::Builder::new().name("keeper".into()).spawn(move || own.run())?;
@@ -221,6 +226,8 @@ struct Keeping<H> {
     no_chip: bool,
     /// The helper that runs has the graphics processor, and has not said that it does without.
     is_lent: bool,
+    /// The wish whose picture came last, if the helper has not said since that there is more to show.
+    pictured: Option<u64>,
     hear: H,
 }
 

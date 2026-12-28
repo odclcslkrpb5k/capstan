@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 53, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 54, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -387,7 +387,15 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   will need a process of its own that talks to the network and to nothing else. And files of sound
   alone, as paranoid-codecs brings them, with pictures of the sound if they are wanted: its waveform and
   its spectrum, drawn as measurements that can be read, with scales, as an editor of sound has them, and
-  not as decoration.
+  not as decoration. **The second is begun (2026-12-28):** such a file is a film whose pictures the first helper draws, so that it plays, is dragged and is
+  stepped through by the same player, with the same limits, and no process or right was added for it (Eliminate). Above is the wave of the whole, the
+  left and the right side apart, from the least to the most and in it the loudness (the root of the mean square); below, the tones of the ten seconds
+  around the time, and beside these the tones at the time. Each octave is as high, 0 dB is a wave as high as there can be, and what has a colour is above
+  -120 dB. `crates/graph` has the numbers, proven against their definitions, and says where everything is.
+  - What is not known is left empty and never guessed: the wave of a long file while it is gone through, and what a drag has no time for. A picture with
+    gaps passes for the one before, so the player asks again once the pointer rests (Engineer).
+  - The helper says that there is more to see; the keeper passes that on once for each picture, and only of files that are drawn (Engineer).
+  - Next: numbers at the scales, which the player will write, as the helper has no fonts (the toolkit is asked for it); a choice of scales.
 - **M6, hardware.** Section 7, beginning with a trial: does the driver work under a filter at all,
   and which calls does it need? It can begin as soon as H.264 exists, before M5 is done. **The trial is done
   (2026-12-27, `docs/trials.md`), and the answer is yes:** all 225 pictures of H.264 are ours to the bit, the driver needs 10 kinds of `ioctl` once it has started,

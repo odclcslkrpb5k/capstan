@@ -126,7 +126,10 @@ fn each_time_has_its_picture() {
     let folder = Folder::new("exact");
     let player = Player::new(&folder.film("greys", &bytes(GREYS)));
     let size = Size::new(64, 48).unwrap();
-    assert_eq!(player.hear(), Event::Film { size, length: Offset::from_nanos(begins(60)) });
+    assert_eq!(
+        player.hear(),
+        Event::Film { size, length: Offset::from_nanos(begins(60)), drawn_of: None }
+    );
     // Its first moment, its last, forwards, backwards, across where decoding begins, and past the end.
     let wanted = [0, 1, 2, 19, 20, 21, 59, 40, 39, 5, 5, 45, 0, 58];
     let mut number = 0;
@@ -190,7 +193,7 @@ fn films_in_matroska_have_their_pictures_too() {
 /// All pictures that are asked for are there, the first of which is shown at `first`, in a film whose times are of so many nanoseconds.
 fn has_the_greys(folder: &Folder, name: &str, film: &str, first: u64, unit: u64) {
     let player = Player::new(&folder.film(name, &bytes(film)));
-    let Event::Film { size, length } = player.hear() else { panic!("{name}: no film") };
+    let Event::Film { size, length, .. } = player.hear() else { panic!("{name}: no film") };
     let begins = |own| first + begins(own);
     assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
     assert!(length.nanos().abs_diff(begins(60)) <= 2 * unit, "{name}: {length:?}");
@@ -667,7 +670,10 @@ fn are_as_exact(codec: &str, films: [&str; 2], names: [&[u8; 4]; 2]) {
     for (name, film) in [("closed", closed), ("renamed", renamed), ("open", open)] {
         let player = Player::new(&folder.film(name, &film));
         let size = Size::new(64, 48).unwrap();
-        assert_eq!(player.hear(), Event::Film { size, length: Offset::from_nanos(begins(60)) });
+        assert_eq!(
+            player.hear(),
+            Event::Film { size, length: Offset::from_nanos(begins(60)), drawn_of: None }
+        );
         // Into a group and then before its key picture; on over it; and then all, forwards and back.
         let some = [21, 17, 19, 20, 18, 41, 39, 37, 59, 0, 58, 38];
         let wanted = some.into_iter().chain(0..60).chain((0..60).rev());
@@ -696,7 +702,10 @@ fn films_of_divx_and_xvid_are_as_exact() {
     ] {
         let player = Player::new(&folder.film(name, &bytes(film)));
         let size = Size::new(64, 48).unwrap();
-        assert_eq!(player.hear(), Event::Film { size, length: Offset::from_nanos(begins(60)) });
+        assert_eq!(
+            player.hear(),
+            Event::Film { size, length: Offset::from_nanos(begins(60)), drawn_of: None }
+        );
         let some = [21, 17, 19, 20, 18, 41, 39, 37, 59, 0, 58, 38];
         let wanted = some.into_iter().chain(0..60).chain((0..60).rev());
         for (number, picture) in (1..).zip(wanted) {
@@ -725,7 +734,10 @@ fn films_out_of_order_without_times_are_as_exact() {
     ] {
         let player = Player::new(&folder.film(name, &bytes(film)));
         let size = Size::new(64, 48).unwrap();
-        assert_eq!(player.hear(), Event::Film { size, length: Offset::from_nanos(begins(60)) });
+        assert_eq!(
+            player.hear(),
+            Event::Film { size, length: Offset::from_nanos(begins(60)), drawn_of: None }
+        );
         let some = [21, 17, 19, 20, 18, 41, 39, 37, 59, 0, 58, 38];
         let wanted = some.into_iter().chain(0..60).chain((0..60).rev());
         for (number, picture) in (1..).zip(wanted) {
@@ -760,7 +772,7 @@ fn films_of_prores_are_as_exact() {
         let size = Size::new(96, 64).unwrap();
         // Ten pictures of 40 ms.
         let long = Offset::from_nanos(400_000_000);
-        assert_eq!(player.hear(), Event::Film { size, length: long });
+        assert_eq!(player.hear(), Event::Film { size, length: long, drawn_of: None });
         let wanted = [3, 9, 0, 5].into_iter().chain((0..10).rev());
         for (number, picture) in (1..).zip(wanted) {
             let which = if number % 2 == 0 { Which::Near } else { Which::Exact };
@@ -801,7 +813,7 @@ fn films_of_tapes_are_as_exact() {
     let player = Player::new(&folder.film("pal.dv", &pal));
     // 4 by 3 are 704 of its 720 columns.
     let (size, length) = (Size::new(785, 576).unwrap(), Offset::from_nanos(200_000_000));
-    assert_eq!(player.hear(), Event::Film { size, length });
+    assert_eq!(player.hear(), Event::Film { size, length, drawn_of: None });
     for (number, picture) in (1..).zip([4, 0, 2, 3, 1]) {
         player.want(number, picture * 40_000_000, Which::Exact, (72, 57));
         let (pixels, from, _) = player.picture(number, (72, 57));

@@ -17,6 +17,7 @@ x11rb = { version = "=0.14.0", features = ["xtest"] }
 capstan-coded = { path = "crates/coded" }
 capstan-confine = { path = "crates/confine" }
 capstan-keeper = { path = "crates/keeper" }
+capstan-graph = { path = "crates/graph" }
 capstan-paint = { path = "crates/paint" }
 capstan-sound = { path = "crates/sound" }
 capstan-talk = { path = "crates/talk" }

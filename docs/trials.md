@@ -564,3 +564,21 @@ A laptop with an i7-8650U, load 0.5 at the beginning, two runs each: HEVC 2160p 
 
 **With our decoder it was slower** on that laptop: 1080p with 10 bits went from 43 pictures a second to between 34 and 39, and 2160p from between 22 and 23 to between 19 and 20. Decoding has all threads already, and painting
 only took them away.
+
+## Drawing sound (2026-12-28)
+
+**Question:** can what is heard be drawn as fast as a film is shown?
+
+**Answer: yes.** `measure`, painted at 1920x1080 on a desktop with an i7-6700T, of which 4 threads were given, load 2 to 5, one run; ms:
+
+| | WAV, 20 s | MP3, 20 s | MP3, an hour |
+|---|---|---|---|
+| The first picture (n 3), median | 213 | 103 | 270 |
+| The next picture (n 299), median / p95 | 7 / 13 | 4 / 7 | 11 / 20 |
+| Pictures a second | 128 | 236 | 89 |
+| Exact jump (n 3), median | 242 | 89 | 363 |
+| Drag over all, a new picture, median / p95 | 7 / 17 (n 916) | 5 / 8 (n 1448) | 22 / 29 (n 360) |
+
+Other work ran at times, so the files cannot be compared with each other. The first version made 48 pictures a second, and a drag through an hour showed 11 in 8 seconds. What
+helped: one transform for both sides, one logarithm for each row and not for each tone, columns on all threads, a wave that is only drawn anew when more of it is known, what was decoded
+kept on both sides of what is seen, and in a drag no more than 8 ms for new columns.

@@ -12,6 +12,7 @@ mod chip;
 mod codec;
 #[cfg(test)]
 mod drag;
+mod drawn;
 mod film;
 mod forward;
 mod index;
@@ -45,9 +46,10 @@ use capstan_talk::{
 use capstan_time::Offset;
 
 use codec::Picture;
+use drawn::{Drawn, Drew};
 use film::{Film, Found, Look};
 use slow::Slow;
-use wishes::Wishes;
+use wishes::{Still, Wishes};
 
 /// Address space: for the frames of [`film::Room`], what is made of them, and each thread's stack.
 const MEMORY: u64 = 4 << 30;
@@ -59,6 +61,9 @@ const MEMORY_OF_SOUND: u64 = 512 << 20;
 /// How often in a row the helper works ahead for one wish, some frames each time. All there is to do takes
 /// less. Should frames ever drive each other out, this ends it, and not the battery.
 const MOST_TURNS: u32 = 128;
+
+/// So often is a picture of sound made again while more of the whole becomes known: it grows before one's eyes, and that costs little.
+const SHOWN_AGAIN: Duration = Duration::from_millis(250);
 
 /// More threads than this gain nothing: `docs/trials.md`.
 const MOST_THREADS: usize = 4;
@@ -219,6 +224,11 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
     let Some((file, length)) = opened else { return Ok(out.write_all(&none(Reason::Unreadable))?) };
     let mut playing = match Film::read(&file, length, threads) {
         Ok(own) => own,
+        // No pictures: what is heard is drawn, if there is anything.
+        Err(Reason::NoFilm) => match contained(|| Drawn::read(&file, length, threads)) {
+            Ok(own) => return draw(own, &buffers, &talk, when == Some(When::AtOnce)),
+            Err(reason) => return Ok(out.write_all(&none(reason))?),
+        },
         Err(reason) => return Ok(out.write_all(&none(reason))?),
     };
     let mut held = None;
@@ -227,7 +237,9 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
         (Some(own), Some(When::AtOnce)) => lend(&mut playing, own, true),
         (_, None) | (None, Some(_)) => {}
     }
-    out.write_all(&Answer::Film { size: playing.size(), length: playing.length() }.write())?;
+    out.write_all(
+        &Answer::Film { size: playing.size(), length: playing.length(), drawn_of: None }.write(),
+    )?;
 
     let wishes = Wishes::default();
     thread::scope(|scope| {
@@ -295,6 +307,78 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
             }
             if !is_beside {
                 ahead(&mut playing);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The helper for pictures, where the file has nothing but sound: it draws them. Ends well when the player closes the socket.
+fn draw(
+    mut drawn: Drawn<'_>,
+    buffers: &[File; 5],
+    talk: &UnixStream,
+    is_lent: bool,
+) -> Result<(), Box<dyn Error>> {
+    let mut out = talk;
+    let size = Drawn::size().ok_or("no size")?;
+    out.write_all(
+        &Answer::Film { size, length: drawn.length(), drawn_of: Some(drawn.rate()) }.write(),
+    )?;
+    if is_lent {
+        // There is nothing in it for the graphics processor.
+        out.write_all(&Answer::Alone.write())?;
+    }
+    let wishes = Wishes::default();
+    thread::scope(|scope| {
+        // It ends with the socket, and the scope waits for it.
+        thread::Builder::new().spawn_scoped(scope, || wishes.listen(talk))?;
+        let mut canvas = Vec::new();
+        // How much of the wave was known for the last picture.
+        let mut seen = 0;
+        while let Some((wish, _)) = wishes.next() {
+            let (from, until) = drawn.times(wish.at);
+            let answer = if wish.shown == Some(from) && drawn.known() == seen {
+                Answer::Same { number: wish.number }
+            } else {
+                let to = buffers.get(usize::from(wish.buffer.number()));
+                // The first has none before it, and is drawn whole.
+                let before = drawn.before(from).filter(|_| wish.which == Which::Near);
+                let which = if before.is_some() { Which::Near } else { Which::Exact };
+                let made = contained(|| {
+                    let to = to.ok_or(Reason::Damaged)?;
+                    seen = drawn.known();
+                    let own = drawn.draw((from, which), wish.size, &mut canvas, wishes.stop())?;
+                    if own != Drew::Nothing {
+                        to.write_all_at(&canvas, 0).map_err(|_error| Reason::TooMuch)?;
+                    }
+                    Ok(own)
+                });
+                let (number, buffer, size) = (wish.number, wish.buffer, wish.size);
+                // One that is not whole passes for the one before, so that the player asks again once the pointer rests.
+                match made.map(|own| (own, before.unwrap_or((from, until)))) {
+                    Ok((Drew::Whole, _)) => Answer::Shown { number, buffer, size, from, until },
+                    Ok((Drew::Part, (from, until))) => {
+                        Answer::Shown { number, buffer, size, from, until }
+                    }
+                    // Another wish is there.
+                    Ok((Drew::Nothing, _)) => continue,
+                    Err(reason) => Answer::Failed { number, reason },
+                }
+            };
+            out.write_all(&answer.write())?;
+            // Any other picture is wanted at once.
+            let still = Still { shown: (from, until), since: from, open: until, quick: Vec::new() };
+            let (mut said, mut told) = (Instant::now(), seen);
+            while wishes.meanwhile(still.clone()).is_some() {
+                let is_more = contained(|| drawn.go_on()) == Ok(true);
+                if drawn.known() > told && (!is_more || said.elapsed() >= SHOWN_AGAIN) {
+                    out.write_all(&Answer::More.write())?;
+                    (said, told) = (Instant::now(), drawn.known());
+                }
+                if !is_more {
+                    break;
+                }
             }
         }
         Ok(())

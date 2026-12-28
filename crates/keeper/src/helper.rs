@@ -166,6 +166,7 @@ impl<H: FnMut(Event)> Keeping<H> {
         again: Option<Wish>,
     ) -> End {
         self.is_lent = chip.is_some();
+        self.pictured = None;
         let mut course = Course {
             wish: again,
             unsent: again.is_some(),
@@ -281,7 +282,16 @@ impl<H: FnMut(Event)> Keeping<H> {
                 course.due = When::Slow;
                 return Ok(None);
             }
-            Answer::Film { .. } | Answer::Alone | Answer::Slow => return Err(Broken::Nonsense),
+            Answer::More if matches!(self.film, Some(Answer::Film { drawn_of: Some(_), .. })) => {
+                // However often it says so, the player hears it once for each picture.
+                if self.pictured.take().is_some() {
+                    (self.hear)(Event::More);
+                }
+                return Ok(None);
+            }
+            Answer::Film { .. } | Answer::Alone | Answer::Slow | Answer::More => {
+                return Err(Broken::Nonsense);
+            }
         };
         let Some(wish) = course.wish.filter(|_| !course.unsent) else {
             // Late, for a wish that was replaced or has its answer, and of no use to anybody.
@@ -299,7 +309,8 @@ impl<H: FnMut(Event)> Keeping<H> {
             | Answer::Busy { .. }
             | Answer::Glimpse { .. }
             | Answer::Alone
-            | Answer::Slow => return Ok(None),
+            | Answer::Slow
+            | Answer::More => return Ok(None),
             // The same as what, if nothing is shown?
             Answer::Same { .. } if wish.shown.is_none() => return Err(Broken::Nonsense),
             Answer::Same { .. } => Event::Same { number },
@@ -308,6 +319,7 @@ impl<H: FnMut(Event)> Keeping<H> {
                 if (buffer, size) != (wish.buffer, wish.size) {
                     return Err(Broken::Nonsense);
                 }
+                self.pictured = Some(number);
                 Event::Shown { number, buffer, size, from, until }
             }
         };
@@ -351,8 +363,8 @@ impl<H: FnMut(Event)> Keeping<H> {
         if !helper.is_locked_in() {
             return Err(Broken::NotLockedIn);
         }
-        let (size, length) = match answer {
-            Answer::Film { size, length } => (size, length),
+        let (size, length, drawn_of) = match answer {
+            Answer::Film { size, length, drawn_of } => (size, length, drawn_of),
             Answer::Failed { number: 0, reason } => return Ok(Some(End::Said(reason))),
             Answer::Failed { .. }
             | Answer::Shown { .. }
@@ -360,6 +372,7 @@ impl<H: FnMut(Event)> Keeping<H> {
             | Answer::Glimpse { .. }
             | Answer::Alone
             | Answer::Slow
+            | Answer::More
             | Answer::Busy { .. } => {
                 return Err(Broken::Nonsense);
             }
@@ -367,7 +380,7 @@ impl<H: FnMut(Event)> Keeping<H> {
         match self.film {
             None => {
                 self.film = Some(answer);
-                (self.hear)(Event::Film { size, length });
+                (self.hear)(Event::Film { size, length, drawn_of });
             }
             Some(before) if before == answer => {}
             Some(_) => return Err(Broken::Nonsense),

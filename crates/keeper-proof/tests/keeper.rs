@@ -81,7 +81,11 @@ impl Drop for Player {
 }
 
 fn film() -> Event {
-    Event::Film { size: Size::new(100, 50).unwrap(), length: Offset::from_nanos(1_000) }
+    Event::Film {
+        size: Size::new(100, 50).unwrap(),
+        length: Offset::from_nanos(1_000),
+        drawn_of: None,
+    }
 }
 
 fn wish(number: u64) -> Wish {
@@ -212,6 +216,27 @@ fn that_the_graphics_processor_does_nothing_is_heard() {
     player.want(1);
     let why = Why::Broke(Broken::Nonsense);
     assert_eq!(player.hear(), Event::None { number: 1, why });
+}
+
+/// However often it is said that there is more to see, the player hears it once for each picture; and never of a film that has pictures.
+#[test]
+fn that_there_is_more_to_see_is_heard_once_for_a_picture() {
+    let player = Player::new("drawn");
+    assert!(matches!(player.hear(), Event::Film { drawn_of: Some(_), .. }));
+    for number in 1..=3 {
+        player.want(number);
+        assert_eq!((player.hear(), player.hear()), (shown(number), Event::More));
+    }
+    assert_eq!(
+        (player.heard.recv_timeout(PATIENCE), player.helpers()),
+        (Err(RecvTimeoutError::Timeout), 1)
+    );
+    let player = Player::with_film("more_of_a_film");
+    player.want(1);
+    assert_eq!(player.hear(), shown(1));
+    player.want(2);
+    assert_ne!(player.hear(), Event::More);
+    assert!(player.helpers() > 1);
 }
 
 #[test]

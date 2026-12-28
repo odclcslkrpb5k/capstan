@@ -146,6 +146,19 @@ impl<'a> Sound<'a> {
         self.its
     }
 
+    /// The first place after all that is heard.
+    pub(crate) fn end(&mut self) -> Result<u64, Reason> {
+        let ends = if let Some(own) = self.heard.1 {
+            own
+        } else {
+            let last = self.index.find(self.track, i64::MAX, &AtomicBool::new(false), &|| ());
+            let (last, _) = last.map_err(|reason| reason.unwrap_or(Reason::Damaged))?;
+            let sample = self.index.film().sample(self.track, last).ok_or(Reason::Damaged)?;
+            self.place(sample.until.unwrap_or(sample.shown))
+        };
+        u64::try_from(ends).map_err(|_before| Reason::Damaged)
+    }
+
     /// Answers until the player goes away.
     pub(crate) fn serve(
         &mut self,
@@ -175,7 +188,7 @@ impl<'a> Sound<'a> {
     }
 
     /// [`BLOCK`] samples of both channels, from a place on. Silence where the film has nothing.
-    fn block(&mut self, from: u64) -> Result<Vec<Both>, Reason> {
+    pub(crate) fn block(&mut self, from: u64) -> Result<Vec<Both>, Reason> {
         let long = i64::try_from(BLOCK).unwrap_or(i64::MAX);
         // Beyond any film, where a sum could go too far.
         let from = i64::try_from(from).unwrap_or(i64::MAX).min(i64::MAX.saturating_sub(long));

@@ -14,7 +14,7 @@ use std::{env, thread};
 
 use capstan_keeper::{Event, Keeper, Listener, Setup, When};
 use capstan_sound::{News, Voice, users_server};
-use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Track, Wish};
+use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Rate, Track, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
     App, Buffer, Buffers, Button, Dropdown, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key,
@@ -204,6 +204,8 @@ struct Player {
     seeker: Seeker,
     /// As large as it is seen, turned as the user wants it.
     film: Option<Size>,
+    /// If it has no pictures, and what is seen is drawn from its sound, of so many samples a second: as large as the room, whatever its shape.
+    drawn_of: Option<Rate>,
     turn: Quarters,
     /// How much room the window has for pictures, once there is one.
     room: Option<Size>,
@@ -290,6 +292,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             name: words::name(&request.file),
             seeker: Seeker::new(request.at),
             film: None,
+            drawn_of: None,
             turn: Quarters::default(),
             room: None,
             asked: None,
@@ -573,7 +576,9 @@ impl Player {
 
     /// Gives the film strip pictures in the shape of the film, once that is known.
     fn set_strip(&self, program: &mut Program<Message>) -> Result<(), UiError> {
-        let (Some((window, own)), Some(film)) = (self.shown, self.film) else { return Ok(()) };
+        // Pictures of sound this small would tell nothing.
+        let film = self.film.filter(|_| self.drawn_of.is_none());
+        let (Some((window, own)), Some(film)) = (self.shown, film) else { return Ok(()) };
         let Some(ui) = program.window(window) else { return Ok(()) };
         let most = i32::try_from(LONGEST_GLIMPSE).unwrap_or(STRIP);
         // As wide as it likes, but for films that are far wider than any screen.
@@ -619,13 +624,18 @@ impl Player {
         self.say(program, Some(&what))
     }
 
+    /// As large as there is room for it, in the shape of the film if that has one.
+    fn fitted(&self, film: Size, room: Size) -> Size {
+        if self.drawn_of.is_some() { room } else { fitted(film, room) }
+    }
+
     /// Asks for the picture that is wanted now, if any, as large as there is room for it.
     fn want(&mut self) {
         let Some(film) = self.film else { return };
         // The helper does one wish after the other, so one it may still be at can share its buffer. If
         // there is none, this is called again when one is free.
         let Some(own) = self.asked.or_else(|| self.free.last().copied()) else { return };
-        let size = self.room.map_or(film, |room| fitted(film, room));
+        let size = self.room.map_or(film, |room| self.fitted(film, room));
         let (Some(buffer), Some(size)) = (buffer_of(own), theirs(size)) else { return };
         let view = View { size, turn: self.turn };
         let Some(Asked { number, at, which, shown, .. }) = self.seeker.ask(view) else { return };
@@ -686,7 +696,8 @@ impl Player {
 
     /// Turns the film by a quarter, within the window as it is. What was made for the other way is of no use.
     fn turn(&mut self, program: &mut Program<Message>, is_back: bool) -> Result<(), UiError> {
-        let Some(film) = self.film else { return Ok(()) };
+        // The wave of a sound has no other way up.
+        let Some(film) = self.film.filter(|_| self.drawn_of.is_none()) else { return Ok(()) };
         self.film = Some(Size::new(film.h(), film.w()));
         self.turn = self.turn.turned(is_back);
         let made = [self.next.take(), self.waiting.take()];
@@ -813,7 +824,7 @@ impl Player {
             self.free.extend(before.map(|own| own.0.buffer));
             return Ok(());
         };
-        if picture.size != fitted(film, room) {
+        if picture.size != self.fitted(film, room) {
             self.free.push(picture.buffer);
             self.seeker.lost();
             self.want();
@@ -828,7 +839,8 @@ impl Player {
 
     fn hear(&mut self, program: &mut Program<Message>, event: Event) -> Result<(), UiError> {
         match event {
-            Event::Film { size, length } => {
+            Event::Film { size, length, drawn_of } => {
+                self.drawn_of = drawn_of;
                 self.film = Some(turned(ours(size), self.turn));
                 self.seeker.set_length(length);
                 self.want();
@@ -873,6 +885,14 @@ impl Player {
                 self.want();
                 // If something else is on its way, that may do better.
                 if self.asked.is_some() { Ok(()) } else { self.fail(program, words::why(why)) }
+            }
+            Event::More => {
+                // While it plays, the next picture has it anyway.
+                if !self.pace.runs() {
+                    self.seeker.lost();
+                    self.want();
+                }
+                Ok(())
             }
             Event::Alone => {
                 self.is_alone = true;

@@ -104,7 +104,7 @@ plant_lines_flicker() { sed -i 's/from.checked_div(to).and_then(NonZeroUsize::ne
 plant_panic_not_contained() { sed -i 's/panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Reason::Damaged))/panic::catch_unwind(AssertUnwindSafe(|| ())).map_or(Err(Reason::Damaged), |()| work())/' "$helper_main"; }
 plant_offset_forgotten() { sed -i 's/seeker: Seeker::new(request.at),/seeker: Seeker::new(Offset::from_nanos(request.at.nanos().min(1))),/' "$player"; }
 plant_window_of_any_size() { sed -i 's/^                self.film = Some(turned(ours(size), self.turn));/                self.film = Some(turned(ours(size), self.turn)).filter(|own| own.w() < 0);/' "$player"; }
-plant_room_ignored() { sed -i 's/^        let size = self.room.map_or(film, |room| fitted(film, room));/        let size = self.room.map_or(film, |_| film);/' "$player"; }
+plant_room_ignored() { sed -i 's/^        let size = self.room.map_or(film, |room| self.fitted(film, room));/        let size = self.room.map_or(film, |_| film);/' "$player"; }
 plant_failure_unsaid() { sed -i 's/^        drop(writeln!(io::stderr(), "capstan: {what}"));$/        drop(writeln!(io::sink(), "capstan: {what}"));/' "$player"; }
 plant_name_in_disguise() { sed -i 's/shown.extend(sign.escape_debug());/shown.extend(sign.to_lowercase());/' "$words"; }
 plant_gpu_unasked() { sed -i -e 's/^        Decode::Gpu => When::AtOnce,$/        Decode::Gpu | Decode::Auto => When::AtOnce,/' -e '/^        Decode::Auto => When::Slow,$/d' "$player"; }
@@ -257,3 +257,11 @@ plant_driver_never_waits() { sed -i 's/^        self.when == When::Slow \&\& !se
 plant_slow_unsaid() { sed -i 's/^            if held.is_some()$/            if held.is_none()/' "$helper_main"; }
 plant_counted_as_stored() { sed -i 's/^        let order = (own.is_counted \&\& codec.is_out_of_order())/        let order = (own.is_edited \&\& codec.is_out_of_order())/' "$film"; }
 plant_counted_led_pictures() { sed -i 's/^            while self.order.is_some() \&\& first > 0/            while self.order.is_none() \&\& first > 0/' "$film"; }
+plant_sides_mixed() { sed -i 's/^            let left = (own.0 + back.0, own.1 - back.1);$/            let left = (own.0 + back.0, own.1 + back.1);/' crates/graph/src/spectrum.rs; }
+plant_quiet_half_only() { sed -i 's/^            own = before.and(own);$/            own = before;/' crates/graph/src/levels.rs; }
+plant_gaps_pass_for_whole() { sed -i 's/^                is_whole = false;$/                is_whole = true;/' crates/helper/src/drawn.rs; }
+plant_held_sound_misplaced() { sed -i 's/^        \*first = begins.min(\*first);$/        *first = begins;/' crates/helper/src/drawn.rs; }
+plant_wave_end_unsaid() { sed -i 's/^                if drawn.known() > told \&\& (!is_more || said/                if drawn.known() > told \&\& (is_more \&\& said/' "$helper_main"; }
+plant_more_without_end() { sed -i 's/^                if self.pictured.take().is_some() {$/                if self.pictured.is_some() {/' crates/keeper/src/helper.rs; }
+plant_more_of_any_film() { sed -i 's/Some(Answer::Film { drawn_of: Some(_), .. }))/Some(Answer::Film { .. }))/' crates/keeper/src/helper.rs; }
+plant_sound_in_no_shape() { sed -i 's/^        if self.drawn_of.is_some() { room }/        if self.drawn_of.is_some() { film }/' "$player"; }

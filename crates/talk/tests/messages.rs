@@ -60,11 +60,14 @@ fn reasons() -> impl Strategy<Value = Reason> {
     ]
 }
 
+fn rates() -> impl Strategy<Value = Rate> {
+    (8_000..=192_000_u32).prop_filter_map("in bounds", Rate::new)
+}
+
 fn tracks() -> impl Strategy<Value = Track> {
-    let rates = (8_000..=192_000_u32).prop_filter_map("in bounds", Rate::new);
     let counts = (1..=u8::MAX).prop_flat_map(|count| (0..count, Just(count)));
     let languages = prop::array::uniform3(b'a'..=b'z').prop_map(Language::new);
-    (rates, counts, languages).prop_map(|(rate, (number, count), language)| Track {
+    (rates(), counts, languages).prop_map(|(rate, (number, count), language)| Track {
         rate,
         number,
         count,
@@ -84,7 +87,8 @@ fn told() -> impl Strategy<Value = Told> {
 fn answers() -> impl Strategy<Value = Answer> {
     let span = (0..u64::MAX).prop_flat_map(|from| (Just(from), from.saturating_add(1)..=u64::MAX));
     prop_oneof![
-        (sizes(), times()).prop_map(|(size, length)| Answer::Film { size, length }),
+        (sizes(), times(), prop::option::of(rates()))
+            .prop_map(|(size, length, drawn_of)| Answer::Film { size, length, drawn_of }),
         (any::<u64>(), buffers(), sizes(), span).prop_map(|(number, buffer, size, span)| {
             let (from, until) = (Offset::from_nanos(span.0), Offset::from_nanos(span.1));
             Answer::Shown { number, buffer, size, from, until }
@@ -94,6 +98,7 @@ fn answers() -> impl Strategy<Value = Answer> {
         any::<u64>().prop_map(|number| Answer::Same { number }),
         Just(Answer::Alone),
         Just(Answer::Slow),
+        Just(Answer::More),
         any::<(u64, bool)>().prop_map(|(number, is_there)| Answer::Glimpse { number, is_there }),
     ]
 }

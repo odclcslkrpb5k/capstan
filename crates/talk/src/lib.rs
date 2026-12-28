@@ -252,6 +252,9 @@ pub enum Answer {
         size: Size,
         /// Where it ends.
         length: Offset,
+        /// If it has no pictures, and what is seen is drawn from its sound: how many samples of that there are a second. It is drawn in any
+        /// shape, and `size` is only how large it is if nobody says.
+        drawn_of: Option<Rate>,
     },
     /// The picture of a wish is in its buffer.
     Shown {
@@ -298,6 +301,8 @@ pub enum Answer {
     /// It takes longer to make the pictures than they are shown, and the graphics processor could help. Said once, and only to a player that
     /// keeps that back until then.
     Slow,
+    /// What is drawn has more to show than when the last picture was made. Only of a film that is drawn.
+    More,
 }
 
 /// A message that the other side should not have sent. It is not to be trusted any further.
@@ -441,9 +446,12 @@ impl Answer {
     #[must_use]
     pub fn write(&self) -> Message {
         match self {
-            Self::Film { size, length } => {
-                message(&[&[1], &size_bytes(*size), &length.nanos().to_le_bytes()])
-            }
+            Self::Film { size, length, drawn_of } => message(&[
+                &[1],
+                &size_bytes(*size),
+                &length.nanos().to_le_bytes(),
+                &drawn_of.map_or(0, Rate::get).to_le_bytes(),
+            ]),
             Self::Shown { number, buffer, size, from, until } => message(&[
                 &[2],
                 &number.to_le_bytes(),
@@ -464,6 +472,7 @@ impl Answer {
             }
             Self::Alone => message(&[&[7]]),
             Self::Slow => message(&[&[13]]),
+            Self::More => message(&[&[14]]),
         }
     }
 
@@ -472,7 +481,14 @@ impl Answer {
     pub fn read(message: &Message) -> Result<Self, Malformed> {
         let mut rest = Reader(message);
         let own = match rest.byte()? {
-            1 => Self::Film { size: rest.size()?, length: rest.time()? },
+            1 => {
+                let (size, length) = (rest.size()?, rest.time()?);
+                let drawn_of = match rest.u32()? {
+                    0 => None,
+                    own => Some(Rate::new(own).ok_or(Malformed)?),
+                };
+                Self::Film { size, length, drawn_of }
+            }
             2 => {
                 let (number, buffer, size) = (rest.u64()?, rest.buffer()?, rest.size()?);
                 let (from, until) = (rest.time()?, rest.time()?);
@@ -498,6 +514,7 @@ impl Answer {
             }
             7 => Self::Alone,
             13 => Self::Slow,
+            14 => Self::More,
             _ => return Err(Malformed),
         };
         rest.end()?;

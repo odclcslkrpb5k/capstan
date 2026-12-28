@@ -96,11 +96,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "capstan-graph"
+version = "0.1.0"
+
+[[package]]
 name = "capstan-helper"
 version = "0.1.0"
 dependencies = [
  "capstan-coded",
  "capstan-confine",
+ "capstan-graph",
  "capstan-keeper",
  "capstan-paint",
  "capstan-talk",

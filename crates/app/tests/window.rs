@@ -389,6 +389,41 @@ mod window {
         }
     }
 
+    /// Four minutes of a wave of 1000 Hz at 8000 samples a second, one channel of 8 bits, as a WAV.
+    fn tone() -> Vec<u8> {
+        const COUNT: u32 = 240 * 8000;
+        let numbers = |own: &[u32]| own.iter().flat_map(|own| own.to_le_bytes()).collect();
+        // Plain samples, one channel; and one byte for each.
+        let form: Vec<u8> = numbers(&[16, 0x1_0001, 8000, 8000, 0x8_0001]);
+        let (all, data): (Vec<u8>, Vec<u8>) = (numbers(&[COUNT + 36]), numbers(&[COUNT]));
+        let mut own = [b"RIFF", &all[..], b"WAVEfmt ", &form, b"data", &data].concat();
+        // Eight samples for each wave, half as high as there can be.
+        own.extend([128, 173, 192, 173, 128, 83, 64, 83].iter().cycle().take(240 * 8000));
+        own
+    }
+
+    /// It is as large as the window, whatever the shape of that; and while nothing plays, its wave grows to the end.
+    #[test]
+    fn a_file_of_sound_is_drawn_in_all_of_the_window() {
+        let screen = Screen::new("tone.wav", &tone(), &["--paused"]);
+        let (window, _) = screen.window();
+        screen.rest(window);
+        for (width, height) in [(600, 300), (360, 420), (560, 420)] {
+            let size = ConfigureWindowAux::new().width(u32::from(width)).height(u32::from(height));
+            screen.x.configure_window(window, &size).unwrap().check().unwrap();
+            // The time is in the middle of the tones, which have four fifths of the width.
+            wait_for("the time", || {
+                let own = screen.pixel(window, width / 5 * 2, height / 2);
+                own.starts_with(&[255, 255, 255]).then_some(())
+            });
+            // What is in the middle of the left side's wave at the end is loud.
+            wait_for("the end of the wave", || {
+                let own = screen.pixel(window, width - 3, height * 3 / 40);
+                own.starts_with(&[235, 195, 130]).then_some(())
+            });
+        }
+    }
+
     /// Which of the greys is in the middle of the window.
     fn picture(screen: &Screen, window: u32) -> u32 {
         let (width, height) = screen.size(window);

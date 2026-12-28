@@ -91,6 +91,7 @@ impl Player {
                 }
                 // What comes after this is not what was to be measured.
                 Event::Alone => println!("WITHOUT THE CHIP from here on"),
+                Event::More => {}
                 Event::Same { .. } => return Ok((shown.ok_or("the same as none")?, length)),
                 other @ (Event::None { .. } | Event::Glimpse { .. } | Event::Over(_)) => {
                     return Err(format!("{other:?}").into());
