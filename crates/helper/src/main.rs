@@ -34,6 +34,7 @@ use std::os::unix::net::UnixStream;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use std::{env, panic, thread};
 
@@ -186,19 +187,48 @@ enum When {
     Slow,
 }
 
+/// What it is lent for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lend {
+    /// The whole film, of which nothing was shown yet.
+    First,
+    /// What follows, as our decoder is too slow for it.
+    Slow,
+    /// A picture that is far from all that is there, and what follows.
+    Far,
+}
+
 /// The way to the graphics processor: the socket of the program with the driver, and what is shared with that.
 type Way = (UnixStream, File, File);
 
 /// Has a film decoded by the graphics processor from now on.
 #[cfg(feature = "chip")]
-fn lend(playing: &mut Film<'_>, (talk, work, picture): Way, is_first: bool) {
-    playing.lend(chip::Lent::Offered { talk, work, picture, is_first });
+fn lend(playing: &mut Film<'_>, (talk, work, picture): Way, why: Lend) {
+    let is_first = why == Lend::First;
+    playing.lend(chip::Lent::Offered { talk, work, picture, is_first }, why == Lend::Far);
 }
 
 /// Without that in this build the socket is closed here, and by this the program with the driver ends.
 #[cfg(not(feature = "chip"))]
-fn lend(_: &mut Film<'_>, chip: Way, _: bool) {
+fn lend(_: &mut Film<'_>, chip: Way, _: Lend) {
     drop(chip);
+}
+
+/// Has the driver run from here on if it is there for later, and our decoder would take longer for this picture. Says whether it does.
+fn lend_if_far(
+    playing: &mut Film<'_>,
+    held: &mut Option<Way>,
+    (wish, stop): (&Wish, &AtomicBool),
+    busy: &dyn Fn(u32),
+    mut out: &UnixStream,
+) -> io::Result<bool> {
+    if held.is_none() || !contained(|| Ok(playing.is_far(wish, stop, busy))).unwrap_or(false) {
+        return Ok(false);
+    }
+    let Some(own) = held.take() else { return Ok(false) };
+    out.write_all(&Answer::Slow.write())?;
+    lend(playing, own, Lend::Far);
+    Ok(true)
 }
 
 /// The helper for pictures, which may get a way to the graphics processor. Ends well when the player closes the socket.
@@ -234,7 +264,7 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
     let mut held = None;
     match (chip, when) {
         (Some(own), Some(When::Slow)) => held = playing.suits_a_chip().then_some(own),
-        (Some(own), Some(When::AtOnce)) => lend(&mut playing, own, true),
+        (Some(own), Some(When::AtOnce)) => lend(&mut playing, own, Lend::First),
         (_, None) | (None, Some(_)) => {}
     }
     out.write_all(
@@ -262,6 +292,7 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
                 // If the player is gone, listening will notice.
                 drop((&talk).write_all(&answer.write()));
             };
+            is_told &= !lend_if_far(&mut playing, &mut held, (&wish, wishes.stop()), &busy, &talk)?;
             let found = match contained(|| playing.picture(&wish, wishes.stop(), &busy)) {
                 Ok(Some(own)) => own,
                 // Another wish is there.
@@ -302,7 +333,7 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
                 && let Some(own) = held.take()
             {
                 out.write_all(&Answer::Slow.write())?;
-                lend(&mut playing, own, false);
+                lend(&mut playing, own, Lend::Slow);
                 is_told = false;
             }
             if !is_beside {

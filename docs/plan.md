@@ -298,6 +298,9 @@ helper                              GPU helper (only while hardware is in use)
   the driver started (Engineer), and what follows the next key picture is decoded by it: up to there
   the film goes on as it was, so nothing is decoded twice. Nothing is foretold from size and
   frame rate, or remembered of the machine: both would start a driver that may not be needed.
+  It is started for one more reason: an exact picture for which 64 million pixels or more have to be decoded first, as at the start at an
+  offset, or after a far jump. The driver has that sooner, though it has yet to start. So in `auto` it runs more often than it did, behind the same
+  walls. With `gpu`, such a first picture is asked of it too; a nearer one our decoder makes, as before.
 - **No `unsafe` of ours here either,** if an existing binding will do. `cros-libva` 0.0.13 has a
   safe interface over some 57 uses of `unsafe`, needs libclang to build, and had its last release
   in 2024-12. If it will not do, the choice goes back to the owner.

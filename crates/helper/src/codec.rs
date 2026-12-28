@@ -18,6 +18,12 @@ use crate::chip::{ChipRun, Shared};
 /// replaces this one ends it sooner.
 pub(crate) const WORK: u64 = 600_000_000_000;
 
+/// From so many pixels on that have to be decoded for one picture, the graphics processor is asked for it, though its program has yet to start and
+/// its first picture is compared with ours: 31 pictures of 1920x1080, or 8 of four times as many. Chosen so that a start at the beginning never
+/// pays for that, which was 20 ms at 1080p and 60 to 105 at 2160p on a desktop of four cores; with it, far starts were quicker (docs/trials.md).
+#[cfg(feature = "chip")]
+pub(crate) const FAR: u64 = 64_000_000;
+
 /// Which decoder a film needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Codec {

@@ -607,3 +607,21 @@ stream. It is run by hand, as the gate has no graphics processor; the rule itsel
 
 Nothing changed for near jumps. The start at an offset looked slower at 2160p with 5 each, so it was tried again, 24 each by turns: medians of 8 were 1130, 1203 and 1300 ms before, and 1582, 1270
 and 1135 after, so no difference is seen. (The first picture is our decoder's, as before.)
+
+## A start far from a key picture (2026-12-28)
+
+**Question:** is a film that is opened at an offset seen sooner if the graphics processor makes its first picture, though its program has yet to start?
+
+**Answer: yes, where much has to be decoded first.** If it makes every first picture, a start at the beginning is slower: 100 to 119 ms at 1080p, and 296 to 355 and 402 at
+2160p (medians of 8). So it is asked from 64 million pixels on. `measure`, painted at 1920x1080 on a desktop with an i7-6700T and its HD Graphics 530, of which 4 threads were
+given, load 3 to 4, 12 starts each, before and after by turns; ms, median / p95:
+
+| | 1080p, before | after | 2160p, before | after |
+|---|---|---|---|---|
+| At the beginning, `gpu` | 99 / 105 | 98 / 99 | 296 / 364 | 293 / 310 |
+| At the beginning, `auto` | 99 / 102 | 98 / 103 | 294 / 320 | 293 / 306 |
+| At an offset, `gpu` | 216 / 469 | 214 / 360 | 812 / 1542 | 682 / 1265 |
+| At an offset, `auto` | 213 / 472 | 209 / 363 | 814 / 1541 | 678 / 1369 |
+
+This is the second of two rounds. In the first, with more load, a median at 1080p was 230 after and 217 before, and all others at an offset were better too. With 12 starts the p95 is
+the slowest one.

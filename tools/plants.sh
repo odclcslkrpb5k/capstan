@@ -268,3 +268,4 @@ plant_sound_in_no_shape() { sed -i 's/^        if self.drawn_of.is_some() { room
 plant_never_made_again() { sed -i 's/^                if is_there(own) \&\& !again.contains(\&own) {$/                if is_there(own) \&\& !again.contains(\&wanted) {/' crates/helper/src/chip.rs; }
 plant_scales_without_numbers() { sed -i 's/^            ui.set_labels(own.surface, labels.collect())?;$/            ui.set_labels(own.surface, labels.take(0).collect())?;/' "$player"; }
 plant_vc1_as_stored() { sed -i 's/^            Self::Vc1(run) => run.place(sample),$/            Self::Vc1(run) => run.place(sample).map(|_| sample),/' "$codec"; }
+plant_far_and_by_our_decoder() { sed -i 's/^        needs.is_some_and(|own| own.pixels >= FAR)$/        needs.is_some_and(|own| own.pixels >= FAR * 100)/' "$film"; }

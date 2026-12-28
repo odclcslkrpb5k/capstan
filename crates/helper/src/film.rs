@@ -16,6 +16,8 @@ use paranoid_film::{Kind, Sample, Shown, Track};
 use crate::alone;
 #[cfg(feature = "chip")]
 use crate::chip::{Lent, Shared};
+#[cfg(feature = "chip")]
+use crate::codec::FAR;
 use crate::codec::{Codec, Picture, Run};
 use crate::index::{Index, Most};
 use crate::order::Order;
@@ -248,13 +250,36 @@ impl<'a> Film<'a> {
         Ok(own)
     }
 
-    /// Has the graphics processor decode what it can from now on.
+    /// Whether an exact picture is so far from what is there that the graphics processor has it sooner, though its program has yet to start.
     #[cfg(feature = "chip")]
-    pub(crate) fn lend(&mut self, chip: Lent) {
+    pub(crate) fn is_far(&mut self, wish: &Wish, stop: &AtomicBool, busy: &dyn Fn(u32)) -> bool {
+        // In a drag any picture will do.
+        if wish.which != Which::Exact {
+            return false;
+        }
+        let found = self.find(self.units(wish.at), stop, &|| busy(u32::MAX));
+        let Ok(wanted) = found else { return false };
+        let Ok(stretch) = self.stretch(wanted, stop) else { return false };
+        let needs = stretch.run.needs(wanted.saturating_sub(stretch.first));
+        self.keep(stretch);
+        needs.is_some_and(|own| own.pixels >= FAR)
+    }
+
+    /// Not in this build.
+    #[cfg(not(feature = "chip"))]
+    #[expect(clippy::unused_self, reason = "as it is where that can be")]
+    pub(crate) const fn is_far(&mut self, _: &Wish, _: &AtomicBool, _: &dyn Fn(u32)) -> bool {
+        false
+    }
+
+    /// Has the graphics processor decode what it can from now on. With `is_far` it is for a picture for which next to nothing is there.
+    #[cfg(feature = "chip")]
+    pub(crate) fn lend(&mut self, chip: Lent, is_far: bool) {
         self.chip.0.replace(chip);
         // Those that are there know nothing of it. The one in use goes on as it is, or all of it would have to be made again; but what is
         // there of the next ones is little.
-        while self.stretches.len() > 1 {
+        let most = usize::from(!is_far);
+        while self.stretches.len() > most {
             self.stretches.pop_front();
         }
     }

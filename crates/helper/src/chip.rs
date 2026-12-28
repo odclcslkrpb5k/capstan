@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use capstan_coded::{Call, Made, SURFACES, Start};
 
+use crate::codec::FAR;
 use crate::forward::Forward;
 
 /// It cannot, whatever the reason: nobody can do more about any than decode the film here.
@@ -357,7 +358,7 @@ pub(crate) enum Lent {
     #[default]
     None,
     /// The program is there. It is told how large pictures are once that is known.
-    /// It is not asked for the first picture, which our decoder has sooner than the driver has started (`is_first`).
+    /// It is not asked for the first picture, which our decoder has sooner than the driver has started (`is_first`), unless that is [`FAR`].
     Offered { talk: UnixStream, work: File, picture: File, is_first: bool },
     /// And whether a picture of it was as ours.
     Running { chip: Chip, is_checked: bool },
@@ -450,6 +451,11 @@ impl<D: Decoder> ChipRun<D> {
         worth: impl Fn(usize) -> u64,
         each: impl Fn(usize),
     ) -> Result<Option<Arc<D::Picture>>, D::Error> {
+        if let Lent::Offered { is_first, .. } = &mut *self.lent.borrow_mut()
+            && self.run.needs(sample)?.is_some_and(|own| own.pixels >= FAR)
+        {
+            *is_first = false;
+        }
         if self.is_on() && self.is_for_it(sample) {
             match self.go(sample, &data, stop, &worth, &each) {
                 Ok(()) if self.kept.has(sample) => return Ok(self.kept.get(sample).cloned()),

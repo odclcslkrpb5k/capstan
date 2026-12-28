@@ -624,6 +624,30 @@ fn a_driver_runs_only_where_a_film_is_too_slow() {
     }
 }
 
+/// Nor does it wait for that where the first picture is far from all that can be begun with: then it is started for this one. Here it cannot help, and
+/// costs no picture.
+#[test]
+#[cfg(all(feature = "h264", feature = "chip"))]
+fn a_driver_runs_for_a_picture_that_is_far_away() {
+    let folder = Folder::new("far");
+    let film = folder.film("far", &bytes(include_str!("../films/far.mp4.hex")));
+    // Pictures of 1920x1080, of which only the first needs none before it, for 40 ms each.
+    for (picture, which, is_far) in
+        [(1, Which::Exact, false), (45, Which::Near, false), (45, Which::Exact, true)]
+    {
+        let player = Player::lent(&film, Some(("/none".into(), When::Slow)));
+        assert!(matches!(player.hear(), Event::Film { .. }));
+        let at = picture * 40_000_000;
+        player.want(1, at, which, (64, 36));
+        let own = player.hear();
+        let Event::Shown { from, .. } = own else { panic!("{picture} {which:?}: {own:?}") };
+        assert!(which == Which::Near || from.nanos() == at, "{picture}: {from:?}");
+        // That the driver was of no use is heard after the picture.
+        player.want(2, at, which, (64, 36));
+        assert_eq!(player.hear() == Event::Alone, is_far, "{picture} {which:?}");
+    }
+}
+
 /// A film of a codec that was not built in is no broken film, and the player says so.
 #[test]
 #[cfg(not(feature = "h264"))]
