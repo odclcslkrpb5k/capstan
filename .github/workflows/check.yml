@@ -26,22 +26,24 @@ jobs:
           docker compose run --build --rm check
           docker compose run --rm supply-chain
 
-  # All of them, a part in each job, as one after the other they take more than an hour.
+  # All of them, a part in each job: one takes over a minute. With 46 in each, a job came to its limit (2026-12-27); add parts as they grow.
   planted-bugs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3]
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Every fourth planted bug
+      - name: One part of the planted bugs
         env:
           PART: ${{ matrix.part }}
+          # Counted by GitHub, so that no part can be left out.
+          PARTS: ${{ strategy.job-total }}
         run: |
           export HOST_UID=$(id -u) HOST_GID=$(id -g)
-          mapfile -t names < <(grep -E '^[a-z0-9_]+[|]' tools/plants.txt | cut -d'|' -f1 | awk -v part="$PART" 'NR % 4 == part')
+          mapfile -t names < <(grep -E '^[a-z0-9_]+[|]' tools/plants.txt | cut -d'|' -f1 | awk -v part="$PART" -v parts="$PARTS" 'NR % parts == part')
           docker compose run --build --rm prove-checks prove-checks "${names[@]}"
