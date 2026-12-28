@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 50, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 51, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -396,7 +396,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   helper reads the film, sends numbers and coded blocks, and gets pictures back over memory that both see. The first picture is always our decoder's,
   so the start waits for no driver. The first of the driver's is compared with ours to the bit, and at any difference, error or end of the program the film goes on without it
   (Engineer); a helper that breaks while it has it is replaced by one without. Tests with a stand-in for the program show that no picture is lost or wrong by
-  it. That it does nothing is said beside the controls. How much it gains is in `docs/trials.md`. `auto` is there since 2026-12-28. Next: HEVC, and decoding the next picture while this one is painted.
+  it. That it does nothing is said beside the controls. How much it gains is in `docs/trials.md`. `auto` is there since 2026-12-28. HEVC goes the same way since 2026-12-28,
+  with 8 and 10 bits, and only what a wanted picture is made of is decoded for it, so that a drag does not wait for the rest. All pictures that the driver may need
+  later are told to it with each one: it forgets what it knows of any other, and then makes a wrong picture, which only comparing found. Sides over 4096, two depths in
+  one picture and films whose size changes stay with our decoder. Next: the same choice of pictures for H.264, and decoding the next picture while this one is painted.
 
 M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at all.
 

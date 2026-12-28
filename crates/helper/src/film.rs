@@ -252,6 +252,10 @@ impl<'a> Film<'a> {
     /// Whether the graphics processor can do anything for films like this one.
     #[cfg(feature = "chip")]
     pub(crate) fn suits_a_chip(&self) -> bool {
+        #[cfg(feature = "hevc")]
+        if self.codec == Codec::Hevc {
+            return true;
+        }
         self.codec == Codec::H264
     }
 

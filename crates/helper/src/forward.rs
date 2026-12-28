@@ -18,11 +18,6 @@ impl<T> Forward<T> {
         Self { kept: BTreeMap::new(), most }
     }
 
-    /// How many are to be made for a picture. None are where it is kept.
-    pub(crate) fn needs(&self, next: Option<usize>, wanted: usize) -> usize {
-        if self.has(wanted) { 0 } else { way(next, wanted).count() }
-    }
-
     /// Whether a sample was gone through, and its picture is there if it shows one.
     pub(crate) fn has(&self, sample: usize) -> bool {
         self.kept.contains_key(&sample)
@@ -50,14 +45,14 @@ impl<T> Forward<T> {
     /// as each has so many pixels. The wanted one always is.
     pub(crate) fn worthy(
         &self,
-        way: RangeInclusive<usize>,
+        way: &BTreeSet<usize>,
         pixels: u64,
         worth: impl Fn(usize) -> u64,
     ) -> BTreeSet<usize> {
         let room = usize::try_from(self.most.div_euclid(pixels.max(1))).unwrap_or(usize::MAX);
-        let wanted = *way.end();
+        let Some(wanted) = way.last().copied() else { return BTreeSet::new() };
         let held = self.kept.iter().filter(|own| own.1.is_some()).map(|own| *own.0);
-        let others = held.filter(|own| !way.contains(own)).chain(way.clone());
+        let others = held.filter(|own| !way.contains(own)).chain(way.iter().copied());
         let mut all: Vec<_> = others.filter(|own| *own != wanted).collect();
         all.sort_by_key(|own| Reverse(worth(*own)));
         all.truncate(room.saturating_sub(1));
@@ -99,11 +94,10 @@ mod tests {
         wanted: usize,
         at: usize,
     ) -> Vec<usize> {
-        if own.needs(*next, wanted) == 0 {
+        if own.has(wanted) {
             return Vec::new();
         }
         let gone: Vec<_> = way(*next, wanted).collect();
-        assert_eq!(gone.len(), own.needs(*next, wanted));
         for sample in &gone {
             own.keep(*sample, Some((*sample, 10)), wanted, |own| {
                 !u64::try_from(own.abs_diff(at).max(1)).unwrap()
@@ -122,7 +116,7 @@ mod tests {
         assert_eq!(go(&mut own, &mut next, 2, 2), []);
         // The chip went elsewhere meanwhile. What is kept needs no chip.
         next = None;
-        assert_eq!(own.needs(next, 4), 0);
+        assert!(own.has(4));
         assert_eq!(go(&mut own, &mut next, 6, 6), [0, 1, 2, 3, 4, 5, 6]);
     }
 
@@ -141,14 +135,17 @@ mod tests {
         let mut own = Forward::new(50);
         let near = |at: usize| move |own: usize| !u64::try_from(own.abs_diff(at)).unwrap();
         // On the way to one far away only those near it are, as many as there is room for.
-        assert_eq!(Vec::from_iter(own.worthy(0..=20, 10, near(20))), [16, 17, 18, 19, 20]);
+        assert_eq!(
+            Vec::from_iter(own.worthy(&(0..=20).collect(), 10, near(20))),
+            [16, 17, 18, 19, 20]
+        );
         // What is held already and worth more takes the place of some.
         own.keep(23, Some((23, 10)), 23, near(20));
         own.keep(22, Some((22, 10)), 22, near(20));
-        assert_eq!(Vec::from_iter(own.worthy(0..=20, 10, near(21))), [18, 19, 20]);
+        assert_eq!(Vec::from_iter(own.worthy(&(0..=20).collect(), 10, near(21))), [18, 19, 20]);
         // The wanted one is, whatever it is worth and however little room there is.
         own.set_most(0);
-        assert_eq!(Vec::from_iter(own.worthy(0..=3, 10, near(0))), [3]);
+        assert_eq!(Vec::from_iter(own.worthy(&(0..=3).collect(), 10, near(0))), [3]);
     }
 
     #[test]

@@ -1,16 +1,31 @@
 //! What the helper and the one that has the driver say to each other. Anything else than this ends the latter, and so does any error of the
 //! driver: the helper sees the socket close, and decodes by itself from there on.
 
-use crate::{MOST_ACROSS, MOST_BYTES, Malformed, NUMBER, Pass, Reader, Writer};
+use crate::hevc::MOST_PIXELS;
+use crate::{MOST_BYTES, Malformed, NUMBER, Pass, Reader, Writer};
 
 /// Bytes of a [`crate::Job`] at the most.
 const MOST_JOB: i32 = 64 << 20;
 
-/// The first word: how large the pictures are, in macroblocks. For others there is another process.
+/// How pictures are coded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Codec {
+    #[default]
+    H264,
+    Hevc,
+}
+
+const CODECS: [Codec; 2] = [Codec::H264, Codec::Hevc];
+
+/// The first word: what the pictures are like. For others there is another process.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Start {
-    pub across: u16,
-    pub down: u16,
+    pub codec: Codec,
+    /// In pixels, with those that are not shown.
+    pub width: u16,
+    pub height: u16,
+    /// Samples have 10 bits, and not 8: only for HEVC.
+    pub is_deep: bool,
 }
 
 /// To decode a picture. Its job lies at the beginning of the memory for that, and its coded blocks right after.
@@ -56,14 +71,23 @@ macro_rules! said {
     };
 }
 
-said!(Start, 2);
+said!(Start, 4);
 said!(Call, 4);
 said!(Made, 1);
 
 impl Start {
     fn pass(&mut self, to: &mut impl Pass) -> Result<(), Malformed> {
-        to.within(&mut self.across, 1..=MOST_ACROSS.into())?;
-        to.within(&mut self.down, 1..=MOST_ACROSS.into())
+        to.one_of(&mut self.codec, &CODECS)?;
+        // Both codecs have blocks of 8 by 8 pixels at the least, and only whole ones.
+        for own in [&mut self.width, &mut self.height] {
+            to.within(own, 8..=MOST_PIXELS)?;
+            if !own.is_multiple_of(8) {
+                return Err(Malformed);
+            }
+        }
+        to.flag(&mut self.is_deep)?;
+        let is_right = !self.is_deep || self.codec == Codec::Hevc;
+        is_right.then_some(()).ok_or(Malformed)
     }
 }
 
@@ -88,11 +112,17 @@ mod tests {
 
     #[test]
     fn what_is_said_comes_as_it_was_and_within_bounds() {
-        let start = Start { across: 120, down: 68 };
+        let start = Start { codec: Codec::Hevc, width: 1920, height: 1080, is_deep: true };
         let bytes: [u8; Start::LENGTH] = start.write().unwrap().try_into().unwrap();
         assert_eq!(Start::read(&bytes), Ok(start));
         assert_eq!(Start::read(&[0; Start::LENGTH]), Err(Malformed));
-        assert_eq!(Start { across: MOST_ACROSS + 1, down: 1 }.write(), Err(Malformed));
+        for wrong in [
+            Start { width: 4104, ..start },
+            Start { height: 1084, ..start },
+            Start { codec: Codec::H264, ..start },
+        ] {
+            assert_eq!(wrong.write(), Err(Malformed));
+        }
         let call = Call { number: 7, job: 1000, coded: MOST_BYTES, is_wanted: true };
         let bytes: [u8; Call::LENGTH] = call.write().unwrap().try_into().unwrap();
         assert_eq!(Call::read(&bytes), Ok(call));

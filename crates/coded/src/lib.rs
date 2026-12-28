@@ -7,10 +7,11 @@
 //! Only what such processors decode can be said: 8 bits, and colour for each four pixels.
 
 mod call;
+pub mod hevc;
 
 use std::ops::RangeInclusive;
 
-pub use call::{Call, Made, Start};
+pub use call::{Call, Codec, Made, Start};
 
 /// Pictures that the processor holds: the 16 that others can be made of at the most, the one that is made, and some that are still copied.
 pub const SURFACES: u8 = 20;

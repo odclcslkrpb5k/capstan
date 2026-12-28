@@ -499,3 +499,32 @@ by our decoder and 68.1 by the processor; the next picture 17.5 and 11.5 ms, a n
 **`--decode auto` takes over at the next key picture** (2026-12-28, the desktop, load 3 to 5, one run each, as fast as pictures come). Of 2160p 15.6 pictures a second came before, and
 35 to 37 after; the picture at which it took over was not later than others (49 ms at the most). Of 1080p, which that load made too slow at first, 38 and then 62 to 69: there it cost one
 picture of 117 ms.
+
+## HEVC by the graphics processor (2026-12-28)
+
+**Question:** does it make the same pictures as our decoder, and what does it gain?
+
+**Answer: the same to the bit in every stream that it takes, and playing gets faster.** Of the 142 streams of the official
+conformance suite (HEVC_v1), 135 come out the same on an Intel UHD 620, with 8 and 10 bits, each gone through in order and then in 100 jumps to and fro. The other 7 are refused and
+left to our decoder: four with sides over 4096, one with two depths, two whose size or settings change on the way. An i7-6700T's graphics do 8 bits only, and say so.
+
+Films of 60 pictures a second, painted at 1920x1080; `measure`, 5 seeks and two drags of 8 s a run. A laptop with an i7-8650U and that UHD 620, no window, load 0.9 to 2.2,
+both ways in turn, three runs of each; the range of the three, in ms unless said:
+
+| | 1080p 10 bit, ours | processor | 2160p 8 bit, ours | processor | 2160p 10 bit, ours | processor |
+|---|---|---|---|---|---|---|
+| Pictures a second, on | 38 to 43 | 57 to 59 | 22 to 27 | 34 to 37 | 20 to 21 | 24 |
+| Near seek, median | 45 to 48 | 19 | 69 to 86 | 33 to 34 | 75 to 90 | 60 to 62 |
+| Near seek, slowest | 52 to 56 | 67 to 91 | 89 to 100 | 129 to 136 | 102 to 122 | 177 to 180 |
+| Exact seek, median | 174 to 179 | 138 to 147 | 235 to 286 | 213 to 230 | 359 to 367 | 337 to 355 |
+| Drag over all, from the pointer, median | 127 to 134 | 105 to 133 | 324 to 384 | 186 to 234 | 377 to 416 | 261 to 295 |
+| The same, p95 | 669 to 861 | 603 to 1078 | 800 to 889 | 599 to 739 | 902 to 1228 | 816 to 1023 |
+| Different pictures in it | 200 to 202 | 177 to 186 | 47 to 69 | 89 to 95 | 50 to 57 | 59 to 61 |
+
+So it is worse in two things: the slowest of five near seeks, and a drag at 1080p shows a tenth fewer pictures, about as near to the pointer. `auto` asks for it only where our decoder is too slow to play.
+
+**Making every picture on the way was wrong.** At first the processor went through all samples in order from the key picture, as it does with H.264. A drag then fell 4 to 5.4 s behind the pointer
+(p95) instead of 0.8, and an exact seek took 540 ms instead of 248 at 2160p. Making only what a picture is made of brought that to the values above.
+
+**A driver forgets what it is not told of.** Pictures made out of turn were wrong at first in 51 of the streams: a picture that is held for later has to be named with
+each one in between, or what the driver knows of its motion is lost.

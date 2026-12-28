@@ -1,8 +1,14 @@
 //! The graphics processor, as the helper sees it: another program has its driver (`capstan-chip`), and gets pictures to make as numbers that
 //! were read and checked here, with their coded blocks. At any error it is not asked again, and all is decoded here: `docs/plan.md`, section 7.
 
-use std::array;
+#[path = "chip/h264.rs"]
+mod h264;
+#[cfg(feature = "hevc")]
+#[path = "chip/hevc.rs"]
+mod hevc;
+
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::FileExt as _;
@@ -10,42 +16,258 @@ use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use capstan_coded::{
-    self as coded, Call, Choice, Held, Job, Made, Order, Parameters, SURFACES, Sequence, Slice,
-    Start,
-};
-use paranoid_h264::{
-    Coded, CodedSlice, Error, Info, Kept, Kind, Layer, Lines, Needs, Picture, Run, Said, Samples,
-};
+use capstan_coded::{Call, Made, SURFACES, Start};
 
-use crate::forward::{Forward, way};
+use crate::forward::{self, Forward};
 
 /// It cannot, whatever the reason: nobody can do more about any than decode the film here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Cannot;
 
-/// Pixels of a macroblock in a row.
-const SIDE: usize = 16;
+/// What is still to be decoded for a picture: pictures, and the pixels that they have together.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Needs {
+    pub(crate) frames: usize,
+    pub(crate) pixels: u64,
+}
 
-/// So many of the first macroblock's levels let the driver know that blocks of two others are of 8 by 8 at the least: from 3.1 on (A.3.3).
-const LARGE_FROM: u8 = 31;
+/// Whether decoding can begin at a sample.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Said {
+    pub(crate) begins: bool,
+}
 
-/// Which sample's picture lies in which surface.
+/// What the program with the driver is to do for one sample.
+pub(crate) struct Work<P> {
+    start: Start,
+    /// One for the whole picture, or one for each of its fields.
+    jobs: Vec<Vec<u8>>,
+    part: Part,
+    /// The picture without its samples.
+    frame: P,
+}
+
+/// Samples of a plane, as many bits as they have.
+pub(crate) enum Plane {
+    Narrow(Vec<u8>),
+    Wide(Vec<u16>),
+}
+
+/// Our decoder of what the graphics processor can decode too.
+pub(crate) trait Decoder {
+    type Picture;
+    type Error;
+
+    /// That it is wanted no more.
+    const STOPPED: Self::Error;
+
+    fn is_stopped(own: &Self::Error) -> bool;
+    fn push(&mut self, data: &[u8]) -> Result<Said, Self::Error>;
+    fn len(&self) -> usize;
+    fn needs(&self, sample: usize) -> Result<Option<Needs>, Self::Error>;
+    /// Pixels of the picture of a sample.
+    fn pixels(&self, sample: usize) -> u64;
+    fn held(&self) -> u64;
+    fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64);
+    fn set_max_pixels(&mut self, pixels: u64);
+    fn picture_told<'d>(
+        &mut self,
+        sample: usize,
+        data: impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: impl Fn(usize) -> u64,
+        each: impl Fn(usize),
+    ) -> Result<Option<Self::Picture>, Self::Error>;
+    /// Reads the headers of a sample, and gives its picture a surface.
+    fn read(
+        &mut self,
+        sample: usize,
+        data: &[u8],
+        room: &mut Room<'_>,
+    ) -> Result<Option<Work<Self::Picture>>, Cannot>;
+    /// What the picture of a sample is made of. None if nobody says so: then samples are made one after another. Empty too where
+    /// something of it is missing, as [`Self::is_sound`] says.
+    fn uses(&self, sample: usize) -> Option<Vec<usize>>;
+    /// All that it is made of is there.
+    fn is_sound(&self, sample: usize) -> bool;
+    /// Puts planes into a picture: each with its width and height.
+    fn fill(frame: &mut Self::Picture, planes: [(Part, Plane); 3]);
+    fn is_same(one: &Self::Picture, other: &Self::Picture) -> bool;
+}
+
+/// Both decoders have the same, each with types of its own.
+macro_rules! decoder {
+    ($codec:ident, $read:expr, $uses:expr) => {
+        impl Decoder for $codec::Run {
+            type Picture = $codec::Picture;
+            type Error = $codec::Error;
+
+            const STOPPED: Self::Error = $codec::Error::Stopped;
+
+            fn is_stopped(own: &Self::Error) -> bool {
+                *own == Self::STOPPED
+            }
+
+            fn push(&mut self, data: &[u8]) -> Result<Said, Self::Error> {
+                self.push(data).map(|own| Said { begins: own.begins })
+            }
+
+            fn len(&self) -> usize {
+                self.len()
+            }
+
+            fn needs(&self, sample: usize) -> Result<Option<Needs>, Self::Error> {
+                let own = self.needs(sample)?;
+                Ok(own.map(|own| Needs { frames: own.frames, pixels: own.pixels }))
+            }
+
+            fn pixels(&self, sample: usize) -> u64 {
+                let own = self.info(sample);
+                own.map_or(0, |own| u64::from(own.width).saturating_mul(own.height.into()))
+            }
+
+            fn held(&self) -> u64 {
+                self.held()
+            }
+
+            fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) {
+                self.let_go_by(pixels, worth);
+            }
+
+            fn set_max_pixels(&mut self, pixels: u64) {
+                self.set_max_pixels(pixels);
+            }
+
+            fn picture_told<'d>(
+                &mut self,
+                sample: usize,
+                data: impl Fn(usize) -> &'d [u8],
+                stop: &AtomicBool,
+                worth: impl Fn(usize) -> u64,
+                each: impl Fn(usize),
+            ) -> Result<Option<Self::Picture>, Self::Error> {
+                self.picture_told(sample, data, stop, worth, each)
+            }
+
+            fn read(
+                &mut self,
+                sample: usize,
+                data: &[u8],
+                room: &mut Room<'_>,
+            ) -> Result<Option<Work<Self::Picture>>, Cannot> {
+                $read(self, sample, data, room)
+            }
+
+            fn uses(&self, sample: usize) -> Option<Vec<usize>> {
+                $uses(self, sample)
+            }
+
+            fn is_sound(&self, sample: usize) -> bool {
+                self.said(sample).sound
+            }
+
+            fn fill(frame: &mut Self::Picture, planes: [(Part, Plane); 3]) {
+                let layer = |(part, own): (Part, Plane)| $codec::Layer {
+                    width: part.width,
+                    height: part.height,
+                    samples: match own {
+                        Plane::Narrow(own) => $codec::Samples::Narrow(own),
+                        Plane::Wide(own) => $codec::Samples::Wide(own),
+                    },
+                };
+                frame.planes = planes.into_iter().map(layer).collect();
+            }
+
+            fn is_same(one: &Self::Picture, other: &Self::Picture) -> bool {
+                one.planes == other.planes
+            }
+        }
+    };
+}
+
+decoder!(paranoid_h264, h264::work, |_: &Self, _| None);
+#[cfg(feature = "hevc")]
+decoder!(paranoid_hevc, hevc::work, |own: &Self, sample| Some(own.uses(sample).collect()));
+
+/// A picture that lies in a surface.
+#[derive(Debug, Clone, Copy)]
+struct Lies {
+    /// Its run and its sample.
+    own: (u64, usize),
+    surface: u8,
+    /// When it is shown, as its codec counts.
+    order: i32,
+}
+
+/// All pictures that lie in surfaces. What was of use last is at the end.
+///
+/// With each picture a driver is told which others are held, and may forget what it knows of any other, such as its vectors. So no more are here
+/// than can be told, and a codec whose pictures are made out of turn tells them all.
 #[derive(Debug, Default)]
-struct Surfaces(Vec<(usize, u8)>);
+pub(crate) struct Surfaces(Vec<Lies>);
 
 impl Surfaces {
-    /// One for a sample, once all are free that nothing held needs.
-    fn take(&mut self, sample: usize, held: &[Kept]) -> Result<u8, Cannot> {
-        self.0.retain(|own| held.iter().any(|held| held.sample == Some(own.0)));
-        let is_free = |own: &u8| self.0.iter().all(|other| other.1 != *own);
-        let own = (0..SURFACES).find(is_free).ok_or(Cannot)?;
-        self.0.push((sample, own));
-        Ok(own)
+    fn of(&self, own: (u64, usize)) -> Option<u8> {
+        self.0.iter().find(|other| other.own == own).map(|own| own.surface)
     }
 
+    /// One for a picture, beside no more than so many others. For it those go that were of no use for longest and are not to stay.
+    fn take(
+        &mut self,
+        (own, order): ((u64, usize), i32),
+        most: usize,
+        stays: impl Fn((u64, usize)) -> bool,
+    ) -> Option<u8> {
+        self.0.retain(|other| other.own != own);
+        while self.0.len() > most {
+            let at = self.0.iter().position(|own| !stays(own.own))?;
+            self.0.remove(at);
+        }
+        let is_free = |own: &u8| self.0.iter().all(|other| other.surface != *own);
+        let surface = (0..SURFACES).find(is_free)?;
+        self.0.push(Lies { own, surface, order });
+        Some(surface)
+    }
+
+    /// Puts what a picture is made of behind all that was of no use for longer.
+    fn was_of_use(&mut self, is_used: impl Fn((u64, usize)) -> bool) {
+        self.0.sort_by_key(|own| is_used(own.own));
+    }
+}
+
+/// The surfaces as one run sees them, and which of its pictures are still needed.
+pub(crate) struct Room<'a> {
+    surfaces: &'a mut Surfaces,
+    run: u64,
+    needed: &'a BTreeSet<usize>,
+}
+
+impl Room<'_> {
     fn of(&self, sample: usize) -> Option<u8> {
-        self.0.iter().find(|own| own.0 == sample).map(|own| own.1)
+        self.surfaces.of((self.run, sample))
+    }
+
+    /// All that lie somewhere, but for one sample's own: each sample, if it is of this run, with its surface and its order.
+    #[cfg(feature = "hevc")]
+    fn others(&self, sample: usize) -> impl Iterator<Item = (Option<usize>, u8, i32)> {
+        let others = self.surfaces.0.iter().filter(move |own| own.own != (self.run, sample));
+        others.map(|own| ((own.own.0 == self.run).then_some(own.own.1), own.surface, own.order))
+    }
+
+    /// One for a sample with its order, that is made of these, beside no more than so many others.
+    fn take(
+        &mut self,
+        (sample, order): (usize, i32),
+        held: impl Iterator<Item = usize>,
+        most: usize,
+    ) -> Result<u8, Cannot> {
+        let held: BTreeSet<_> = held.collect();
+        let run = self.run;
+        self.surfaces.was_of_use(|own| own.0 == run && held.contains(&own.1));
+        let needed = self.needed;
+        let stays =
+            |own: (u64, usize)| own.0 == run && (held.contains(&own.1) || needed.contains(&own.1));
+        self.surfaces.take(((run, sample), order), most, stays).ok_or(Cannot)
     }
 }
 
@@ -56,7 +278,7 @@ pub(crate) struct Chip {
     /// What it reads, and where it puts pictures.
     work: File,
     picture: File,
-    size: Start,
+    start: Start,
     surfaces: Surfaces,
     number: u32,
 }
@@ -67,70 +289,52 @@ impl Chip {
         talk: UnixStream,
         work: File,
         picture: File,
-        size: Start,
+        start: Start,
+        surfaces: Surfaces,
     ) -> Result<Self, Cannot> {
-        let mut own = Self { talk, work, picture, size, surfaces: Surfaces::default(), number: 0 };
-        let bytes = size.write().map_err(|_malformed| Cannot)?;
+        let mut own = Self { talk, work, picture, start, surfaces, number: 0 };
+        let bytes = start.write().map_err(|_malformed| Cannot)?;
         own.talk.write_all(&bytes).map_err(|_gone| Cannot)?;
         own.hear(0)?;
         Ok(own)
     }
 
-    /// Makes the picture of a sample, whose headers are `all`: of its frame, or of both its fields. Those that it is made of have to have been
-    /// made here before. It is there for [`Self::planes`] if it is wanted.
-    pub(crate) fn picture(
-        &mut self,
-        sample: usize,
-        all: &[Coded<'_>],
-        data: &[u8],
-        is_wanted: bool,
-    ) -> Result<(), Cannot> {
-        let first = all.first().ok_or(Cannot)?;
-        let surface = self.surfaces.take(sample, &first.held)?;
-        for (left, own) in (0..all.len()).rev().zip(all) {
-            let job = job(own, &self.surfaces, surface).ok_or(Cannot)?;
+    /// Does what is to be done for a sample. The pictures that it is made of have to have been made here before. It is there for
+    /// [`Self::planes`] if it is wanted.
+    fn picture(&mut self, jobs: &[Vec<u8>], data: &[u8], is_wanted: bool) -> Result<(), Cannot> {
+        for (left, own) in (0..jobs.len()).rev().zip(jobs) {
             // Of two fields only the second makes it whole.
-            self.make(job, data, is_wanted && left == 0)?;
+            self.make(own, data, is_wanted && left == 0)?;
         }
         Ok(())
     }
 
-    /// The part of the picture that was handed over last that is to be seen, as our decoder has it.
-    fn planes(&self, own: &paranoid_h264::Sequence) -> Result<Vec<Layer>, Cannot> {
-        let part = Part::new(own)?;
-        let across = usize::from(self.size.across).saturating_mul(SIDE);
-        let high = usize::from(self.size.down).saturating_mul(SIDE);
-        let light = part.read(&self.picture, (0, across))?;
+    /// The part of the picture that was handed over last that is to be seen: light, and both colours.
+    fn planes(&self, part: Part) -> Result<[(Part, Plane); 3], Cannot> {
+        let [across, high] = [self.start.width, self.start.height].map(usize::from);
         // A row has both colours of a pair of pixels, and then of the next.
         let half = part.halved();
         let both =
             Part { width: half.width.saturating_mul(2), left: half.left.saturating_mul(2), ..half };
-        let both = both.read(&self.picture, (across.saturating_mul(high), across))?;
-        let mut colours = [Vec::new(), Vec::new()];
-        for own in &mut colours {
-            own.try_reserve_exact(both.len() / 2).map_err(|_error| Cannot)?;
-        }
-        let [blue, red] = &mut colours;
-        let (pairs, _) = both.as_chunks::<2>();
-        blue.extend(pairs.iter().map(|own| own[0]));
-        red.extend(pairs.iter().map(|own| own[1]));
-        let layer = |part: Part, own| Layer {
-            width: part.width,
-            height: part.height,
-            samples: Samples::Narrow(own),
+        let place = across.saturating_mul(high);
+        let [light, blue, red] = if self.start.is_deep {
+            let light = part.read_wide(&self.picture, (0, across))?;
+            let [blue, red] = apart(&both.read_wide(&self.picture, (place, across))?)?;
+            [light, blue, red].map(Plane::Wide)
+        } else {
+            let light = part.read(&self.picture, (0, across))?;
+            let [blue, red] = apart(&both.read(&self.picture, (place, across))?)?;
+            [light, blue, red].map(Plane::Narrow)
         };
-        let [blue, red] = colours;
-        Ok(vec![layer(part, light), layer(half, blue), layer(half, red)])
+        Ok([(part, light), (half, blue), (half, red)])
     }
 
-    fn make(&mut self, job: Job, data: &[u8], is_wanted: bool) -> Result<(), Cannot> {
-        let bytes = job.write().map_err(|_malformed| Cannot)?;
+    fn make(&mut self, job: &[u8], data: &[u8], is_wanted: bool) -> Result<(), Cannot> {
         let length = |own: &[u8]| u32::try_from(own.len()).map_err(|_too_many| Cannot);
         self.number = self.number.checked_add(1).ok_or(Cannot)?;
-        let call =
-            Call { number: self.number, job: length(&bytes)?, coded: length(data)?, is_wanted };
+        let call = Call { number: self.number, job: length(job)?, coded: length(data)?, is_wanted };
         let told = call.write().map_err(|_malformed| Cannot)?;
-        self.work.write_all_at(&bytes, 0).map_err(|_error| Cannot)?;
+        self.work.write_all_at(job, 0).map_err(|_error| Cannot)?;
         self.work.write_all_at(data, call.job.into()).map_err(|_error| Cannot)?;
         self.talk.write_all(&told).map_err(|_gone| Cannot)?;
         self.hear(self.number)
@@ -155,7 +359,7 @@ pub(crate) enum Lent {
     /// The program is there. It is told how large pictures are once that is known.
     /// It is not asked for the first picture, which our decoder has sooner than the driver has started (`is_first`).
     Offered { talk: UnixStream, work: File, picture: File, is_first: bool },
-    /// The run that it is at, and that run's next sample; and whether a picture of it was as ours.
+    /// The run that it is at, and that run's next sample, for those that are made one after another; and whether a picture of it was as ours.
     Running { chip: Chip, at: Option<(u64, usize)>, is_checked: bool },
 }
 
@@ -167,20 +371,28 @@ impl Lent {
             Self::None | Self::Offered { .. } | Self::Running { .. } => None,
         }
     }
+
+    /// Whether a picture of a run is there, for others to be made of it.
+    fn has(&self, own: (u64, usize)) -> bool {
+        match self {
+            Self::Running { chip, .. } => chip.surfaces.of(own).is_some(),
+            Self::None | Self::Offered { .. } => false,
+        }
+    }
 }
 
 /// Samples in a row, whose pictures the graphics processor makes; or our decoder, once that cannot.
-pub(crate) struct ChipRun {
+pub(crate) struct ChipRun<D: Decoder> {
     /// Reads all headers, and is our decoder.
-    run: Box<Run>,
+    run: Box<D>,
     lent: Shared,
     number: u64,
-    kept: Forward<Rc<Picture>>,
+    kept: Forward<Rc<D::Picture>>,
 }
 
-impl ChipRun {
+impl<D: Decoder> ChipRun<D> {
     /// `number` is another for each run of a film.
-    pub(crate) fn new(run: Box<Run>, lent: Shared, number: u64, most: u64) -> Self {
+    pub(crate) fn new(run: Box<D>, lent: Shared, number: u64, most: u64) -> Self {
         Self { run, lent, number, kept: Forward::new(most) }
     }
 
@@ -188,7 +400,30 @@ impl ChipRun {
         !matches!(*self.lent.borrow(), Lent::None | Lent::Offered { is_first: true, .. })
     }
 
-    pub(crate) fn push(&mut self, data: &[u8]) -> Result<Said, Error> {
+    /// Whether the processor is asked for a sample. What a picture is made of may be missing, as after a film was entered in the middle: such
+    /// ones our decoder makes as well as can be.
+    fn is_for_it(&self, sample: usize) -> bool {
+        self.run.uses(sample).is_none() || self.run.is_sound(sample)
+    }
+
+    /// The samples to be made for a picture, in this order: those that it is made of and that are not there, and itself.
+    fn way(&self, lent: &Lent, wanted: usize) -> BTreeSet<usize> {
+        let mut way = BTreeSet::from([wanted]);
+        let mut rest = vec![wanted];
+        while let Some(own) = rest.pop() {
+            let Some(uses) = self.run.uses(own) else {
+                return forward::way(lent.next(self.number), wanted).collect();
+            };
+            for own in uses {
+                if !lent.has((self.number, own)) && way.insert(own) {
+                    rest.push(own);
+                }
+            }
+        }
+        way
+    }
+
+    pub(crate) fn push(&mut self, data: &[u8]) -> Result<Said, D::Error> {
         self.run.push(data)
     }
 
@@ -196,14 +431,13 @@ impl ChipRun {
         self.run.len()
     }
 
-    pub(crate) fn needs(&self, sample: usize) -> Result<Option<Needs>, Error> {
+    pub(crate) fn needs(&self, sample: usize) -> Result<Option<Needs>, D::Error> {
         let Some(mut own) = self.run.needs(sample)? else { return Ok(None) };
-        if self.is_on() {
-            own.frames = self.kept.needs(self.lent.borrow().next(self.number), sample);
+        if self.is_on() && self.is_for_it(sample) {
+            own.frames =
+                if self.kept.has(sample) { 0 } else { self.way(&self.lent.borrow(), sample).len() };
             // Room is needed for it alone: those that it is made of are with the processor.
-            let info = self.run.info(sample).filter(|_| own.frames > 0);
-            own.pixels =
-                info.map_or(0, |own| u64::from(own.width).saturating_mul(own.height.into()));
+            own.pixels = if own.frames > 0 { self.run.pixels(sample) } else { 0 };
         }
         Ok(Some(own))
     }
@@ -215,7 +449,7 @@ impl ChipRun {
 
     pub(crate) fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) {
         if self.is_on() {
-            self.run.let_go(0);
+            self.run.let_go_by(0, |_| 0);
             self.kept.let_go_by(pixels, worth);
         } else {
             self.run.let_go_by(pixels, worth);
@@ -235,13 +469,13 @@ impl ChipRun {
         stop: &AtomicBool,
         worth: impl Fn(usize) -> u64,
         each: impl Fn(usize),
-    ) -> Result<Option<Rc<Picture>>, Error> {
-        if self.is_on() {
+    ) -> Result<Option<Rc<D::Picture>>, D::Error> {
+        if self.is_on() && self.is_for_it(sample) {
             match self.go(sample, &data, stop, &worth, &each) {
                 Ok(()) if self.kept.has(sample) => return Ok(self.kept.get(sample).cloned()),
                 // There was no room for it. Our decoder says so too, or finds a way.
                 Ok(()) => {}
-                Err(None) => return Err(Error::Stopped),
+                Err(None) => return Err(D::STOPPED),
                 Err(Some(Cannot)) => {
                     // Not again for this film. The socket is closed by this, and that ends the program.
                     *self.lent.borrow_mut() = Lent::None;
@@ -269,18 +503,16 @@ impl ChipRun {
         }
         let lent = Rc::clone(&self.lent);
         let mut lent = lent.borrow_mut();
-        let way = way(lent.next(self.number), wanted);
-        let pixels = self
-            .run
-            .info(wanted)
-            .map_or(0, |own| u64::from(own.width).saturating_mul(own.height.into()));
-        let worthy = self.kept.worthy(way.clone(), pixels, worth);
-        for sample in way {
+        let way = self.way(&lent, wanted);
+        let needed = needed(&way, |own| self.run.uses(own).unwrap_or_default());
+        let pixels = self.run.pixels(wanted);
+        let worthy = self.kept.worthy(&way, pixels, worth);
+        for (done, (sample, needed)) in needed.into_iter().enumerate() {
             if stop.load(Ordering::Acquire) {
                 return Err(None);
             }
-            each(wanted.saturating_sub(sample).saturating_add(1));
-            match self.make(&mut lent, sample, worthy.contains(&sample), data, stop)? {
+            each(way.len().saturating_sub(done));
+            match self.make(&mut lent, (sample, &needed), worthy.contains(&sample), data, stop)? {
                 Done::Shown(own) => {
                     self.kept.keep(sample, Some((Rc::new(own), pixels)), wanted, worth);
                 }
@@ -295,48 +527,54 @@ impl ChipRun {
     fn make<'d>(
         &mut self,
         lent: &mut Lent,
-        sample: usize,
+        (sample, needed): (usize, &BTreeSet<usize>),
         is_wanted: bool,
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
-    ) -> Result<Done, Option<Cannot>> {
-        let all = self.run.coded(sample, data(sample)).map_err(|_error| Cannot)?;
+    ) -> Result<Done<D::Picture>, Option<Cannot>> {
         let next = Some((self.number, sample.saturating_add(1)));
-        let Some(first) = all.first() else {
+        let mut fresh = Surfaces::default();
+        let surfaces = match lent {
+            Lent::Running { chip, .. } => &mut chip.surfaces,
+            Lent::None | Lent::Offered { .. } => &mut fresh,
+        };
+        let mut room = Room { surfaces, run: self.number, needed };
+        let Some(work) = self.run.read(sample, data(sample), &mut room)? else {
             if let Lent::Running { at, .. } = lent {
                 *at = next;
             }
             return Ok(Done::None);
         };
         if !matches!(lent, Lent::Running { .. }) {
-            let Lent::Offered { talk, work, picture, .. } = std::mem::take(lent) else {
+            let Lent::Offered { talk, work: memory, picture, .. } = std::mem::take(lent) else {
                 return Err(Some(Cannot));
             };
-            let blocks = |own: u32| u16::try_from(own).map_err(|_too_large| Cannot);
-            let [across, down] = [blocks(first.sequence.across)?, blocks(first.sequence.down)?];
-            let chip = Chip::start(talk, work, picture, Start { across, down })?;
+            let chip = Chip::start(talk, memory, picture, work.start, fresh)?;
             *lent = Lent::Running { chip, at: None, is_checked: false };
         }
         let Lent::Running { chip, at, is_checked } = lent else { return Err(Some(Cannot)) };
         let is_wanted = is_wanted || !*is_checked;
-        chip.picture(sample, &all, data(sample), is_wanted)?;
+        if chip.start != work.start {
+            return Err(Some(Cannot));
+        }
+        chip.picture(&work.jobs, data(sample), is_wanted)?;
         *at = next;
         if !is_wanted {
             return Ok(Done::There);
         }
-        let made = picture(&all, chip.planes(first.sequence)?)?;
-        drop(all);
+        let mut made = work.frame;
+        D::fill(&mut made, chip.planes(work.part)?);
         // The formats say exactly what each sample is. A processor that has another once is not asked again.
         if !*is_checked {
-            let ours = match self.run.picture(sample, data, stop) {
-                Err(Error::Stopped) => {
+            let ours = match self.run.picture_told(sample, data, stop, |_| 0, |_| ()) {
+                Err(error) if D::is_stopped(&error) => {
                     // Nothing is wrong. It is looked at with the next one, from a beginning.
                     *at = None;
                     return Err(None);
                 }
                 own => own.ok().flatten().ok_or(Cannot)?,
             };
-            if ours.planes != made.planes {
+            if !D::is_same(&ours, &made) {
                 return Err(Some(Cannot));
             }
             *is_checked = true;
@@ -345,9 +583,23 @@ impl ChipRun {
     }
 }
 
+/// For each sample of a way, what it and those after it are made of.
+fn needed(
+    way: &BTreeSet<usize>,
+    uses: impl Fn(usize) -> Vec<usize>,
+) -> BTreeMap<usize, BTreeSet<usize>> {
+    let mut all = BTreeSet::new();
+    let mut from = |sample: &usize| {
+        all.extend(uses(*sample));
+        // Also those that come after it: they may be there already.
+        (*sample, all.clone())
+    };
+    way.iter().rev().map(&mut from).collect()
+}
+
 /// What came of a sample.
-enum Done {
-    Shown(Picture),
+enum Done<P> {
+    Shown(P),
     /// It is there for others that are made of it.
     There,
     /// It shows nothing.
@@ -356,7 +608,7 @@ enum Done {
 
 /// The part of a plane that is to be seen.
 #[derive(Debug, Clone, Copy)]
-struct Part {
+pub(crate) struct Part {
     left: usize,
     top: usize,
     width: usize,
@@ -364,12 +616,11 @@ struct Part {
 }
 
 impl Part {
-    /// Of the brightness.
-    fn new(own: &paranoid_h264::Sequence) -> Result<Self, Cannot> {
-        let [left, right, top, bottom] = own.crop;
-        let side = |blocks: u32, cut: u32| blocks.saturating_mul(16).saturating_sub(cut);
-        let width = side(own.across, left.saturating_add(right));
-        let height = side(own.down, top.saturating_add(bottom));
+    /// Of the brightness, where so much is not shown at the left, the right, above and below.
+    fn new((width, height): (u32, u32), hidden: [u32; 4]) -> Result<Self, Cannot> {
+        let [left, right, top, bottom] = hidden;
+        let width = width.saturating_sub(left.saturating_add(right));
+        let height = height.saturating_sub(top.saturating_add(bottom));
         let [left, top, width, height] = [left, top, width, height].map(usize::try_from);
         let all = (|| Ok(Self { left: left?, top: top?, width: width?, height: height? }))();
         all.map_err(|_too_many: std::num::TryFromIntError| Cannot)
@@ -401,197 +652,32 @@ impl Part {
         }
         Ok(to)
     }
-}
 
-/// What the processor made, as our decoder has it.
-fn picture(all: &[Coded<'_>], planes: Vec<Layer>) -> Result<Picture, Cannot> {
-    let first = all.first().ok_or(Cannot)?;
-    let own = first.sequence;
-    let side = |own: usize| u32::try_from(own).map_err(|_too_large| Cannot);
-    let light = planes.first().ok_or(Cannot)?;
-    let (width, height) = (side(light.width)?, side(light.height)?);
-    // Of a field only its own time counts.
-    let mut order = first.order;
-    if let Some(second) = all.get(1) {
-        match second.lines {
-            Lines::Upper => order[0] = second.order[0],
-            Lines::Lower => order[1] = second.order[1],
-            Lines::All => {}
-        }
-    }
-    let is_apart = first.lines != Lines::All || order[0] != order[1];
-    let earlier = if order[0] <= order[1] { Lines::Upper } else { Lines::Lower };
-    Ok(Picture {
-        info: Info {
-            width,
-            height,
-            chroma: own.chroma,
-            depths: own.depths,
-            pixel: own.pixel,
-            rate: own.rate,
-            colour: own.colour,
-            is_full_range: own.is_full_range,
-            chroma_place: own.chroma_place,
-        },
-        planes,
-        fields: (is_apart && !own.is_whole).then_some(earlier),
-        complete: true,
-    })
-}
-
-/// None where a film has what such processors do not take, or what cannot be.
-fn job(own: &Coded<'_>, surfaces: &Surfaces, surface: u8) -> Option<Job> {
-    let first = own.slices.first().filter(|_| own.is_whole)?;
-    let one = own.sequence;
-    // Pictures of 8 bits, with a colour for each four pixels.
-    if one.chroma != 1 || one.is_apart || one.depths != [8; 2] {
-        return None;
-    }
-    // Of those that are missing, or were made elsewhere, the driver has none.
-    let there = own.held.iter().filter_map(|own| Some((own, surfaces.of(own.sample?)?)));
-    let there: Vec<_> = there.collect();
-    let held = there.iter().map(|(own, surface)| held(own, *surface)).collect::<Option<_>>()?;
-    let slices = own.slices.iter().map(|own| slice(own, &there)).collect::<Option<_>>()?;
-    let (order, order_bits) = match one.order {
-        paranoid_h264::Order::Told { bits } => (Order::Told, bits),
-        paranoid_h264::Order::Counted { is_silent: true, .. } => (Order::Silent, LEAST_BITS),
-        paranoid_h264::Order::Counted { .. } => (Order::Counted, LEAST_BITS),
-        paranoid_h264::Order::Same => (Order::Same, LEAST_BITS),
-    };
-    let sequence = Sequence {
-        across: one.across.try_into().ok()?,
-        down: one.down.try_into().ok()?,
-        frames: one.frames,
-        has_gaps: one.has_gaps,
-        is_whole: one.is_whole,
-        is_mixed: one.is_mixed,
-        is_coarse: one.is_coarse,
-        is_large: one.level >= LARGE_FROM,
-        number_bits: one.number_bits.try_into().ok()?,
-        order_bits: order_bits.try_into().ok()?,
-        order,
-    };
-    let some = first.parameters;
-    let [own_large, others_large, ..] = some.weights.large;
-    let parameters = Parameters {
-        is_arithmetic: some.is_arithmetic,
-        has_order: some.has_order,
-        is_weighted: some.is_weighted,
-        weighting: some.weighting,
-        quantizer: some.quantizer,
-        switching: some.switching,
-        offsets: some.offsets,
-        has_smoothing: some.has_smoothing,
-        is_strict: some.is_strict,
-        has_spares: some.has_spares,
-        has_large: some.has_large,
-        small: some.weights.small.map(|own| in_rows(&own, 4)),
-        large: [own_large, others_large].map(|own| in_rows(&own, 8)),
-    };
-    Some(Job {
-        sequence,
-        parameters,
-        surface,
-        number: own.number.try_into().ok()?,
-        lines: lines(own.lines),
-        order: own.order,
-        is_used: first.header.is_used,
-        held,
-        slices,
-    })
-}
-
-/// What is said of bits that a film does not have: the fewest there can be.
-const LEAST_BITS: u32 = 4;
-
-/// Weights as they are stored, the lowest frequencies first from corner to corner (6.4.1), put into rows of so many.
-fn in_rows<const COUNT: usize>(stored: &[u8; COUNT], side: usize) -> [u8; COUNT] {
-    let mut all = [0; COUNT];
-    for (place, own) in crosswise(side).zip(stored) {
-        if let Some(to) = all.get_mut(place) {
-            *to = *own;
-        }
-    }
-    all
-}
-
-/// The places of a square, by rows, in the order in which its diagonals go to and fro (Figure 6-8).
-fn crosswise(side: usize) -> impl Iterator<Item = usize> {
-    (0..side.saturating_mul(2)).flat_map(move |sum| {
-        let place = move |step: usize| {
-            // Every other one goes up.
-            let (a, b) = (step, sum.checked_sub(step)?);
-            let (row, column) = if sum.is_multiple_of(2) { (b, a) } else { (a, b) };
-            (a < side && b < side).then_some(row.saturating_mul(side).saturating_add(column))
-        };
-        (0..side).filter_map(place)
-    })
-}
-
-fn lines(own: Lines) -> coded::Lines {
-    match own {
-        Lines::All => coded::Lines::All,
-        Lines::Upper => coded::Lines::Upper,
-        Lines::Lower => coded::Lines::Lower,
+    /// The same of samples with 10 bits, which are the upper ones of two bytes.
+    fn read_wide(self, from: &File, (place, across): (usize, usize)) -> Result<Vec<u16>, Cannot> {
+        /// Bits below those that count.
+        const EMPTY: u32 = 6;
+        let twice = |own: usize| own.saturating_mul(2);
+        let bytes = Self { left: twice(self.left), width: twice(self.width), ..self };
+        let bytes = bytes.read(from, (twice(place), twice(across)))?;
+        let mut to = Vec::new();
+        to.try_reserve_exact(bytes.len() / 2).map_err(|_error| Cannot)?;
+        to.extend(bytes.as_chunks().0.iter().map(|own| u16::from_le_bytes(*own) >> EMPTY));
+        Ok(to)
     }
 }
 
-fn held(own: &Kept, surface: u8) -> Option<Held> {
-    let is_long = own.long != 0;
-    let number = if is_long { own.place } else { own.number };
-    let lines = match own.short | own.long {
-        1 => coded::Lines::Upper,
-        2 => coded::Lines::Lower,
-        _ => coded::Lines::All,
-    };
-    Some(Held { surface, number: number.try_into().ok()?, lines, is_long, order: own.order })
-}
-
-fn slice(own: &CodedSlice<'_>, there: &[(&Kept, u8)]) -> Option<Slice> {
-    /// Bits of the byte that says what a unit is.
-    const KIND: usize = 8;
-    let header = &own.header;
-    let kind = match header.kind {
-        Kind::One => coded::Kind::One,
-        Kind::Two => coded::Kind::Two,
-        Kind::Own => coded::Kind::Own,
-        // Those that switch between streams, which no film has.
-        Kind::SwitchOne | Kind::SwitchOwn => return None,
-    };
-    let [first, second] = array::from_fn(|which| {
-        let list = own.lists.get(which)?.iter().enumerate();
-        list.map(|(place, from)| {
-            let held = there.iter().position(|own| own.0.sample == Some(from.sample))?;
-            let weights = match &header.balance {
-                Some(own) => own.all.get(which)?.get(place)?.map(|(by, more)| [by, more]),
-                None => [[0; 2]; 3],
-            };
-            Some(Choice { held: held.try_into().ok()?, lines: lines(from.lines), weights })
-        })
-        .collect::<Option<Vec<_>>>()
-    });
-    let smoothing = if !header.smoothing.is_on {
-        coded::Smoothing::Not
-    } else if header.smoothing.is_inside {
-        coded::Smoothing::Inside
-    } else {
-        coded::Smoothing::All
-    };
-    Some(Slice {
-        at: own.at.start.try_into().ok()?,
-        length: own.at.len().try_into().ok()?,
-        skip: own.skip.checked_add(KIND)?.try_into().ok()?,
-        first: header.first.try_into().ok()?,
-        kind,
-        is_spatial: header.is_spatial,
-        lists: [first?, second?],
-        is_weighted: header.balance.is_some(),
-        bits: header.balance.map_or([0; 2], |own| own.bits),
-        table: header.table.saturating_sub(1),
-        quantizer: header.quantizer,
-        smoothing,
-        smooth: header.smoothing.offsets.map(|own| own / 2),
-    })
+/// Both colours, that come in turn.
+fn apart<T: Copy>(both: &[T]) -> Result<[Vec<T>; 2], Cannot> {
+    let mut colours = [Vec::new(), Vec::new()];
+    for own in &mut colours {
+        own.try_reserve_exact(both.len() / 2).map_err(|_error| Cannot)?;
+    }
+    let [blue, red] = &mut colours;
+    let (pairs, _) = both.as_chunks::<2>();
+    blue.extend(pairs.iter().map(|own| own[0]));
+    red.extend(pairs.iter().map(|own| own[1]));
+    Ok(colours)
 }
 
 #[cfg(test)]
@@ -604,28 +690,46 @@ mod tests {
     use std::thread;
     use std::time::Instant;
 
-    use paranoid_h264::Limits;
+    use capstan_coded::Codec;
+    use paranoid_h264::{Limits, Run};
 
     use super::*;
     use crate::index::{Index, Most};
 
+    /// What was of no use for longest goes, but never what is still needed; and without any that may go there is none.
     #[test]
-    fn weights_go_from_corner_to_corner() {
-        let own: Vec<_> = crosswise(4).collect();
-        assert_eq!(own, [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]);
-        let mut own: Vec<_> = crosswise(8).collect();
-        assert_eq!(own[..10], [0, 1, 8, 16, 9, 2, 3, 10, 17, 24]);
-        own.sort_unstable();
-        assert_eq!(own, (0..64).collect::<Vec<_>>());
+    fn surfaces_go_by_their_last_use() {
+        const MOST: usize = 4;
+        let mut own = Surfaces::default();
+        let nothing = BTreeSet::new();
+        for sample in 0..=MOST {
+            let mut room = Room { surfaces: &mut own, run: 0, needed: &nothing };
+            // Each is made of the first one.
+            assert!(room.take((sample, 0), [0].into_iter(), MOST).is_ok());
+        }
+        let needed = BTreeSet::from([1]);
+        let mut room = Room { surfaces: &mut own, run: 0, needed: &needed };
+        assert!(room.take((5, 0), [0].into_iter(), MOST).is_ok());
+        let there: Vec<_> = (0..6).map(|sample| room.of(sample).is_some()).collect();
+        assert_eq!(there, [true, true, false, true, true, true]);
+        // The same sample of another run is another picture.
+        assert_eq!(Room { surfaces: &mut own, run: 1, needed: &nothing }.of(0), None);
+        let all: BTreeSet<_> = (0..6).collect();
+        let mut room = Room { surfaces: &mut own, run: 0, needed: &all };
+        assert_eq!(room.take((6, 0), [].into_iter(), MOST), Err(Cannot));
     }
 
+    /// Where 10 is there already, 9 and 11 are still to be made: 10 has to stay while 9 is made.
     #[test]
-    fn a_surface_is_free_once_nothing_needs_it() {
-        let mut own = Surfaces::default();
-        for sample in 0..100 {
-            assert_eq!(own.take(sample, &[]), Ok(0));
-            assert_eq!((own.of(sample), own.of(sample + 1)), (Some(0), None));
-        }
+    fn what_later_ones_are_made_of_is_needed_until_then() {
+        let uses = |own: usize| match own {
+            11 => vec![1, 10, 9],
+            9 => vec![1, 6],
+            _ => Vec::new(),
+        };
+        let own = needed(&BTreeSet::from([9, 11]), uses);
+        let own: Vec<_> = own.into_iter().map(|own| (own.0, Vec::from_iter(own.1))).collect();
+        assert_eq!(own, [(9, vec![1, 6, 9, 10]), (11, vec![1, 9, 10])]);
     }
 
     fn memory(name: &str) -> File {
@@ -657,18 +761,74 @@ mod tests {
         NoPicture,
     }
 
-    /// Our decoder with all of a film, and the film's samples.
-    fn film() -> (impl Fn() -> Box<Run>, Vec<Vec<u8>>) {
-        let film = include_str!("../films/h264.mp4.hex");
-        let digits: Vec<_> = film.chars().filter_map(|own| own.to_digit(16)).collect();
+    /// How many bytes a line has, and all of them.
+    type Lines = (usize, Vec<u8>);
+
+    /// A film, by its digits; where its setup is; and our decoder with that.
+    struct Known<D: Decoder> {
+        digits: &'static str,
+        code: [u8; 4],
+        begin: fn(&[u8]) -> D,
+        planes: fn(&D::Picture) -> Vec<Lines>,
+        is_same: fn(&D::Picture, &D::Picture) -> bool,
+    }
+
+    /// Each plane as a processor stores it: how many bytes a line has, and all of them.
+    macro_rules! planes {
+        ($codec:ident) => {
+            |own| {
+                let bytes = |own: &$codec::Layer| match &own.samples {
+                    $codec::Samples::Narrow(all) => (own.width, all.clone()),
+                    $codec::Samples::Wide(all) => (
+                        own.width * 2,
+                        all.iter().flat_map(|own| (own << 6).to_le_bytes()).collect(),
+                    ),
+                };
+                own.planes.iter().map(bytes).collect()
+            }
+        };
+    }
+
+    const H264: Known<paranoid_h264::Run> = Known {
+        digits: include_str!("../films/h264.mp4.hex"),
+        code: *b"avcC",
+        begin: |setup| {
+            let mut run = paranoid_h264::Run::new(paranoid_h264::Limits::default());
+            run.setup(setup).unwrap();
+            run
+        },
+        planes: planes!(paranoid_h264),
+        is_same: |one, other| {
+            one.planes == other.planes && (one.info, one.fields) == (other.info, other.fields)
+        },
+    };
+
+    #[cfg(feature = "hevc")]
+    const fn hevc(digits: &'static str) -> Known<paranoid_hevc::Run> {
+        Known {
+            digits,
+            code: *b"hvcC",
+            begin: |setup| {
+                let mut run = paranoid_hevc::Run::new(paranoid_hevc::Limits::default());
+                run.setup(setup).unwrap();
+                run
+            },
+            planes: planes!(paranoid_hevc),
+            is_same: |one, other| one == other,
+        }
+    }
+
+    /// Our decoder with a film from a sample on, and the film's samples from there.
+    fn film<D: Decoder>(known: &Known<D>, from: usize) -> (impl Fn() -> Box<D>, Vec<Vec<u8>>) {
+        let digits: Vec<_> = known.digits.chars().filter_map(|own| own.to_digit(16)).collect();
         let bytes: Vec<_> =
             digits.chunks(2).map(|two| u8::try_from(two[0] * 16 + two[1]).unwrap()).collect();
         let shared = memory("film");
         shared.write_all_at(&bytes, 0).unwrap();
         let length = u64::try_from(bytes.len()).unwrap();
         let (index, _) = Index::open(&shared, length, Most::default()).unwrap();
-        let setup = index.film().tracks()[0].setup(*b"avcC").unwrap().to_vec();
-        let samples: Vec<_> = (0..index.film().count(0))
+        let setup = index.film().tracks()[0].setup(known.code).unwrap().to_vec();
+        let samples: Vec<_> = (from..index.film().count(0))
             .map(|number| {
                 let mut own = Vec::new();
                 index.load(0, number, &mut own).unwrap();
@@ -676,76 +836,86 @@ mod tests {
             })
             .collect();
         let all = samples.clone();
+        let begin = known.begin;
         let run = move || {
-            let mut run = Box::new(Run::new(Limits::default()));
-            run.setup(&setup).unwrap();
+            let mut run = Box::new(begin(&setup));
             for own in &all {
-                run.push(own).unwrap();
+                assert!(D::push(&mut run, own).is_ok());
             }
             run
         };
         (run, samples)
     }
 
-    /// Does what the program does, with our decoder for a driver. It is asked for one sample after another, from the first on.
-    fn stand_in(case: Case, mut talk: UnixStream, picture: &File) {
+    /// Does what the program does, with our decoder for a driver. It is asked for these samples, one after another.
+    fn stand_in<D: Decoder>(
+        case: Case,
+        mut talk: UnixStream,
+        memory: [&File; 2],
+        (known, from, asked): (&Known<D>, usize, &[usize]),
+    ) {
+        let [work, picture] = memory;
         let mut first = [0; Start::LENGTH];
         talk.read_exact(&mut first).unwrap();
-        let size = Start::read(&first).unwrap();
+        let start = Start::read(&first).unwrap();
         if case == Case::NeverThere {
             return;
         }
         talk.write_all(&Made { number: 0 }.write().unwrap()).unwrap();
-        let (run, samples) = film();
+        let (run, samples) = film(known, from);
         let mut run = run();
-        let across = usize::from(size.across) * SIDE;
+        let across = usize::from(start.width) * if start.is_deep { 2 } else { 1 };
         let mut bytes = [0; Call::LENGTH];
         while talk.read_exact(&mut bytes).is_ok() {
-            let number = Call::read(&bytes).unwrap().number;
-            if case == Case::EndsAt(number) {
+            let call = Call::read(&bytes).unwrap();
+            if case == Case::EndsAt(call.number) {
                 return;
             }
-            let sample = usize::try_from(number).unwrap() - 1;
-            let own = run.picture(sample, |own| &samples[own], &AtomicBool::new(false));
-            let own = own.unwrap().unwrap();
-            let [light, blue, red] = [0, 1, 2].map(|own_plane: usize| {
-                let Samples::Narrow(all) = &own.planes[own_plane].samples else { panic!() };
-                all.chunks(own.planes[own_plane].width).collect::<Vec<_>>()
+            // What it is told can be read by the one that has the driver.
+            let mut job = vec![0; usize::try_from(call.job).unwrap()];
+            work.read_exact_at(&mut job, 0).unwrap();
+            match start.codec {
+                Codec::H264 => assert!(capstan_coded::Job::read(&job, call.coded).is_ok()),
+                Codec::Hevc => assert!(capstan_coded::hevc::Job::read(&job, call.coded).is_ok()),
+            }
+            let sample = asked[usize::try_from(call.number).unwrap() - 1];
+            let never = AtomicBool::new(false);
+            let own = D::picture_told(&mut run, sample, |own| &samples[own], &never, |_| 0, |_| ());
+            let own = own.ok().unwrap().unwrap();
+            let [light, blue, red]: [_; 3] = (known.planes)(&own).try_into().unwrap();
+            let bytes = if start.is_deep { 2 } else { 1 };
+            let colours = blue.1.chunks(blue.0).zip(red.1.chunks(red.0)).map(|(blue, red)| {
+                let pairs = blue.chunks(bytes).zip(red.chunks(bytes));
+                pairs.flat_map(|(blue, red)| [blue, red].concat()).collect::<Vec<_>>()
             });
-            let colours = blue.iter().zip(red).map(|(blue, red)| {
-                blue.iter().zip(red).flat_map(|(blue, red)| [*blue, *red]).collect::<Vec<_>>()
-            });
-            let after = usize::from(size.down) * SIDE;
-            let lines = light.iter().map(|own| own.to_vec()).enumerate();
+            let after = usize::from(start.height);
+            let lines = light.1.chunks(light.0).map(<[u8]>::to_vec).enumerate();
             let lines = lines.chain(colours.enumerate().map(|own| (own.0 + after, own.1)));
             for (line, mut own) in lines {
-                own[0] ^= u8::from(case == Case::WrongPicture && line == 0);
+                own[bytes - 1] ^= u8::from(case == Case::WrongPicture && line == 0);
                 if case != Case::NoPicture {
                     picture.write_all_at(&own, u64::try_from(line * across).unwrap()).unwrap();
                 }
             }
-            let number = number + u32::from(case == Case::WrongNumber);
+            let number = call.number + u32::from(case == Case::WrongNumber);
             talk.write_all(&Made { number }.write().unwrap()).unwrap();
         }
     }
 
-    /// Whatever the program does, each picture is what our decoder makes; and one that failed is not asked again.
-    #[test]
-    fn a_program_that_fails_costs_no_picture() {
-        let (new, samples) = film();
-        for (case, stays) in [
-            (Case::Good, true),
-            (Case::NeverThere, false),
-            (Case::EndsAt(1), false),
-            (Case::EndsAt(20), false),
-            (Case::WrongPicture, false),
-            (Case::WrongNumber, false),
-            (Case::NoPicture, false),
-        ] {
-            let (talk, theirs) = UnixStream::pair().unwrap();
-            let (work, picture) = (memory("work"), memory("picture"));
-            let seen = picture.try_clone().unwrap();
-            let own = thread::spawn(move || stand_in(case, theirs, &seen));
+    /// Each picture is what our decoder makes, whatever the program does. It is to be asked for those that it can make, and is still there at the
+    /// end if it did nothing wrong.
+    fn costs_no_picture<D: Decoder + 'static>(
+        known: &Known<D>,
+        from: usize,
+        case: Case,
+        asked: &[usize],
+    ) {
+        let (new, samples) = film(known, from);
+        let (talk, theirs) = UnixStream::pair().unwrap();
+        let (work, picture) = (memory("work"), memory("picture"));
+        let seen = [&work, &picture].map(|own| own.try_clone().unwrap());
+        thread::scope(|scope| {
+            scope.spawn(move || stand_in(case, theirs, seen.each_ref(), (known, from, asked)));
             let lent =
                 Rc::new(RefCell::new(Lent::Offered { talk, work, picture, is_first: false }));
             let mut run = ChipRun::new(new(), Rc::clone(&lent), 0, 60_000_000);
@@ -753,34 +923,124 @@ mod tests {
             let never = AtomicBool::new(false);
             for number in 0..samples.len() {
                 let data = |own: usize| samples[own].as_slice();
-                let made = run.picture_told(number, data, &never, |_| 0, |_| ()).unwrap().unwrap();
-                let wanted = ours.picture(number, data, &never).unwrap().unwrap();
-                assert!(made.planes == wanted.planes, "{case:?}: picture {number}");
-                assert_eq!((made.info, made.fields), (wanted.info, wanted.fields), "{case:?}");
+                let made = run.picture_told(number, data, &never, |_| 0, |_| ()).ok().unwrap();
+                let wanted = D::picture_told(&mut ours, number, data, &never, |_| 0, |_| ());
+                match (made, wanted.ok().unwrap()) {
+                    (Some(made), Some(wanted)) => {
+                        assert!((known.is_same)(&made, &wanted), "{case:?}: picture {number}");
+                    }
+                    (made, wanted) => assert!(made.is_none() && wanted.is_none(), "{number}"),
+                }
             }
+            let stays = case == Case::Good;
             assert_eq!(matches!(*lent.borrow(), Lent::Running { .. }), stays, "{case:?}");
             assert_eq!(matches!(*lent.borrow(), Lent::None), !stays, "{case:?}");
             // By this its socket is closed, and it ends.
             drop(run);
             drop(lent);
-            own.join().unwrap();
+        });
+    }
+
+    /// One that failed is not asked again.
+    #[test]
+    fn a_program_that_fails_costs_no_picture() {
+        let asked: Vec<_> = (0..1000).collect();
+        for case in [
+            Case::Good,
+            Case::NeverThere,
+            Case::EndsAt(1),
+            Case::EndsAt(20),
+            Case::WrongPicture,
+            Case::WrongNumber,
+            Case::NoPicture,
+        ] {
+            costs_no_picture(&H264, 0, case, &asked);
+        }
+    }
+
+    #[cfg(feature = "hevc")]
+    #[test]
+    fn it_costs_none_of_hevc_either() {
+        let asked: Vec<_> = (0..1000).collect();
+        for digits in
+            [include_str!("../films/hevc.mp4.hex"), include_str!("../films/hevc-ten.mp4.hex")]
+        {
+            for case in [Case::Good, Case::EndsAt(3), Case::WrongPicture] {
+                costs_no_picture(&hevc(digits), 0, case, &asked);
+            }
+        }
+    }
+
+    /// Entered in the middle, a film has pictures that are made of some from before. The processor is not asked for these, and goes on after them.
+    #[cfg(feature = "hevc")]
+    #[test]
+    fn pictures_made_of_what_was_never_there_are_left_to_our_decoder() {
+        let known = hevc(include_str!("../films/hevc-open.mp4.hex"));
+        let (run, samples) = film(&known, 0);
+        let run = run();
+        let from = (1..samples.len()).find(|own| run.said(*own).begins).unwrap();
+        let (run, samples) = film(&known, from);
+        let run = run();
+        let asked: Vec<_> = (0..samples.len()).filter(|own| run.said(*own).sound).collect();
+        assert!(asked.len() < samples.len(), "none is made of what was before");
+        costs_no_picture(&known, from, Case::Good, &asked);
+    }
+
+    /// What a slice adds to the steps of colours is told apart from what its picture adds. The driver takes both together.
+    #[cfg(feature = "hevc")]
+    #[test]
+    fn steps_of_colours_are_told_once() {
+        let known = hevc(include_str!("../films/hevc-offsets.mp4.hex"));
+        let (run, samples) = film(&known, 0);
+        let mut run = run();
+        let (mut surfaces, nothing) = (Surfaces::default(), BTreeSet::new());
+        for (number, data) in samples.iter().enumerate() {
+            let mut room = Room { surfaces: &mut surfaces, run: 0, needed: &nothing };
+            let own = Decoder::read(&mut *run, number, data, &mut room).unwrap().unwrap();
+            let coded = u32::try_from(data.len()).unwrap();
+            let job = capstan_coded::hevc::Job::read(&own.jobs[0], coded).unwrap();
+            assert_eq!(job.settings.colour_steps, [3, -5]);
+            assert!(job.slices.iter().all(|own| own.colour_steps == [0; 2]), "picture {number}");
+            // The usual weights: the first of blocks of 8 by 8, and one far from it (Table 7-6).
+            let weights = job.settings.weights.unwrap();
+            assert_eq!((weights.middle[0][0], weights.middle[0][63]), (16, 115));
+            assert_eq!((weights.middle[0][7], weights.middle[0][56]), (24, 24));
         }
     }
 
     /// Every sample of every picture is what our decoder makes. It needs a graphics processor, which the gate has not: run it by hand, with the
-    /// program as `CAPSTAN_CHIP` and a stream of H.264 as `FILM`.
+    /// program as `CAPSTAN_CHIP` and a stream of H.264 as `FILM`, or one of HEVC as `HEVC`.
     #[test]
     #[ignore = "needs a graphics processor"]
     fn the_processor_makes_the_same_pictures() {
-        let of = |name| std::env::var_os(name).unwrap();
-        let film = std::fs::read(of("FILM")).unwrap();
-        let samples = samples(&film);
-        let mut run = Run::new(Limits::default());
-        for own in &samples {
-            run.push(own).unwrap();
+        if let Some(film) = std::env::var_os("FILM") {
+            let film = std::fs::read(film).unwrap();
+            let begin = || Run::new(Limits::default());
+            makes_the_same(&samples(&film), begin, H264.is_same);
         }
+        #[cfg(feature = "hevc")]
+        if let Some(film) = std::env::var_os("HEVC") {
+            let film = std::fs::read(film).unwrap();
+            let begin = || paranoid_hevc::Run::new(paranoid_hevc::Limits::default());
+            makes_the_same(&paranoid_hevc::cut(&film).collect::<Vec<_>>(), begin, hevc("").is_same);
+        }
+    }
+
+    fn makes_the_same<D: Decoder>(
+        samples: &[&[u8]],
+        begin: impl Fn() -> D,
+        is_same: fn(&D::Picture, &D::Picture) -> bool,
+    ) {
+        let new = || {
+            let mut own = Box::new(begin());
+            for data in samples {
+                assert!(D::push(&mut own, data).is_ok());
+            }
+            own
+        };
+        let mut run = new();
         let (talk, theirs) = UnixStream::pair().unwrap();
-        let program = of("CAPSTAN_CHIP");
+        let program = std::env::var_os("CAPSTAN_CHIP").unwrap();
         let mut child = Command::new(Path::new(&program))
             .env(capstan_confine::ENVIRONMENT.0, capstan_confine::ENVIRONMENT.1)
             .stdin(Stdio::from(OwnedFd::from(theirs)))
@@ -789,23 +1049,19 @@ mod tests {
         let (work, picture) = (memory("work"), memory("picture"));
         capstan_talk::hand_over(&talk, &[work.as_fd(), picture.as_fd()]).unwrap();
         let lent = Rc::new(RefCell::new(Lent::Offered { talk, work, picture, is_first: true }));
-        let mut runs = [0, 1].map(|number| {
-            let mut own = Run::new(Limits::default());
-            for data in &samples {
-                own.push(data).unwrap();
-            }
-            ChipRun::new(Box::new(own), Rc::clone(&lent), number, 60_000_000)
-        });
+        let mut runs =
+            [0, 1].map(|number| ChipRun::new(new(), Rc::clone(&lent), number, 60_000_000));
         let never = AtomicBool::new(false);
         let data = |own: usize| samples[own];
         // On; back; and to and fro between two stretches, each of which takes the processor from the other.
         let count = samples.len();
-        let to_and_fro = (0..20).map(|own| (own % 2, own * 37 % count));
-        let way =
-            (0..count).map(|own| (0, own)).chain((count - 30..count).rev().map(|own| (0, own)));
+        let to_and_fro = (0..100).map(|own| (own % 2, own * 37 % count));
+        let way = (0..count)
+            .map(|own| (0, own))
+            .chain((count.saturating_sub(30)..count).rev().map(|own| (0, own)));
         let mut times = Vec::new();
         for (which, number) in way.chain(to_and_fro) {
-            let begun = Instant::now();
+            let started = Instant::now();
             let own = runs[which].picture_told(
                 number,
                 data,
@@ -813,17 +1069,21 @@ mod tests {
                 |own| u64::MAX - u64::try_from(number.abs_diff(own)).unwrap(),
                 |_| (),
             );
-            let own = own.unwrap().unwrap();
-            times.push(begun.elapsed());
+            let own = own.ok().unwrap();
+            times.push(started.elapsed());
             assert!(!matches!(*lent.borrow(), Lent::None), "given up at {number}");
-            let ours = run.picture(number, data, &never).unwrap().unwrap();
-            assert!(own.planes == ours.planes, "picture {number}");
-            assert_eq!((own.info, own.fields), (ours.info, ours.fields), "picture {number}");
+            let ours = D::picture_told(&mut run, number, data, &never, |_| 0, |_| ());
+            match (own, ours.ok().unwrap()) {
+                (Some(own), Some(ours)) => assert!(is_same(&own, &ours), "picture {number}"),
+                // It is not to be seen, or not there.
+                (own, ours) => assert!(own.is_none() && ours.is_none(), "picture {number}"),
+            }
         }
         println!("the first after {:?}", times[0]);
         let mut on = times[1..count].to_vec();
         on.sort_unstable();
-        let at = |part: usize| on[(on.len() - 1) * part / 100];
+        // Of a film of one picture there is no more to say.
+        let at = |part: usize| on.get(on.len().saturating_sub(1) * part / 100);
         println!("{} pictures on: median {:?}, p95 {:?}", on.len(), at(50), at(95));
         drop(runs);
         drop(lent);

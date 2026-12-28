@@ -40,6 +40,8 @@ talk_sound=crates/talk/src/sound.rs
 paint_colour=crates/paint/src/colour.rs
 paint_scale=crates/paint/src/scale.rs
 chip=crates/helper/src/chip.rs
+chip_hevc=crates/helper/src/chip/hevc.rs
+coded_hevc=crates/coded/src/hevc.rs
 keeper=crates/keeper/src/lib.rs
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
 plant_inexact_pin() { sed -i 's/^proptest = { version = "=/proptest = { version = "/' Cargo.toml; }
@@ -235,7 +237,13 @@ plant_average_rounded_wrong() { sed -i 's/factor: (1_u64 << Self::POINT).div_cei
 plant_subtitles_one_off() { sed -i 's/^        own.map_or(0, |own| own.saturating_add(1))$/        own.unwrap_or(0)/' "$subtitles"; }
 plant_subtitles_named_alike() { sed -i 's/^            Some(own) if count(all.len()) == 1 => own.clone(),$/            Some(own) if count(all.len()) >= 1 => own.clone(),/' "$words"; }
 plant_languages_of_none() { sed -i 's/^    shared.write_all_at(&texts.languages(), 0)?;$/    texts.languages();/' "$helper_main"; }
-plant_chip_believed() { sed -i 's/^            if ours.planes != made.planes {$/            if ours.planes.len() != made.planes.len() {/' "$chip"; }
+plant_chip_believed() { sed -i 's/^            if !D::is_same(&ours, &made) {$/            if D::is_same(\&made, \&ours) \&\& !D::is_same(\&ours, \&made) {/' "$chip"; }
+plant_steps_of_colours_twice() { sed -i 's/^    let colour_steps = \[blue.checked_sub(steps.0)?,/    let colour_steps = [blue,/' "$chip_hevc"; }
+plant_made_of_what_never_was() { sed -i 's/^        self.run.uses(sample).is_none() || self.run.is_sound(sample)$/        self.run.uses(sample).is_none() || !self.run.is_sound(sample) || sample > 0/' "$chip"; }
+plant_gone_before_its_last_use() { sed -i 's/^        (\*sample, all.clone())$/        (*sample, all.iter().copied().filter(|own| own < sample).collect())/' "$chip"; }
+plant_more_lie_than_are_told() { sed -i 's/^        while self.0.len() > most {$/        while self.0.len() > most.saturating_add(1) {/' "$chip"; }
+plant_tiles_that_leave_out() { sed -i 's/ != Some(all) {$/ > Some(all) {/' "$coded_hevc"; }
+plant_only_held_and_used() { sed -i 's/is_some_and(|own| own.is_used)/is_some_and(|own| own.is_used || !own.is_long)/' "$coded_hevc"; }
 plant_chip_asked_again() { sed -i 's/^                    \*self.lent.borrow_mut() = Lent::None;$/                    drop(self.lent.borrow_mut());/' "$chip"; }
 plant_chip_lent_again() { sed -i 's/^                self.no_chip = true;$/                self.no_chip = false;/' "$keeper"; }
 plant_chip_gone_unsaid() { sed -i 's/^            if !is_told \&\& playing.is_alone() {$/            if !is_told \&\& !playing.is_alone() {/' "$helper_main"; }

@@ -7,15 +7,17 @@ use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 use std::rc::Rc;
 
-use capstan_coded::{Choice, Held, Job, Kind, Lines, Order, SURFACES, Slice, Smoothing, Start};
+use capstan_coded::{
+    Choice, Codec, Held, Job, Kind, Lines, Order, SURFACES, Slice, Smoothing, Start,
+};
 use cros_libva::{
     BufferType, Context, Display, H264PicFields, H264SeqFields, IQMatrix, IQMatrixBufferH264,
     Image, Picture, PictureH264, PictureParameter, PictureParameterBufferH264, SliceParameter,
-    SliceParameterBufferH264, Surface, UsageHint, VA_FOURCC_NV12, VA_INVALID_SURFACE,
-    VA_PICTURE_H264_BOTTOM_FIELD, VA_PICTURE_H264_INVALID, VA_PICTURE_H264_LONG_TERM_REFERENCE,
-    VA_PICTURE_H264_SHORT_TERM_REFERENCE, VA_PICTURE_H264_TOP_FIELD, VA_RT_FORMAT_YUV420,
-    VA_SLICE_DATA_FLAG_ALL, VAConfigAttrib, VAConfigAttribType, VAEntrypoint, VAImageFormat,
-    VAProfile,
+    SliceParameterBufferH264, Surface, UsageHint, VA_FOURCC_NV12, VA_FOURCC_P010,
+    VA_INVALID_SURFACE, VA_PICTURE_H264_BOTTOM_FIELD, VA_PICTURE_H264_INVALID,
+    VA_PICTURE_H264_LONG_TERM_REFERENCE, VA_PICTURE_H264_SHORT_TERM_REFERENCE,
+    VA_PICTURE_H264_TOP_FIELD, VA_RT_FORMAT_YUV420, VA_RT_FORMAT_YUV420_10, VA_SLICE_DATA_FLAG_ALL,
+    VAConfigAttrib, VAConfigAttribType, VAEntrypoint, VAImageFormat, VAProfile,
 };
 
 /// Pixels of a macroblock, across and down.
@@ -24,85 +26,108 @@ const BLOCK: u32 = 16;
 /// Quantizers are told as what they are more than this.
 const MIDDLE: i8 = 26;
 
-type Failed = Box<dyn Error>;
+pub(crate) type Failed = Box<dyn Error>;
 
-/// A driver that has started, for pictures of one size.
+/// A driver that has started, for pictures of one kind and size.
 pub(crate) struct Driver {
     context: Rc<Context>,
     surfaces: Vec<Rc<Surface<()>>>,
     format: VAImageFormat,
-    size: (u32, u32),
+    start: Start,
 }
 
 impl Driver {
     pub(crate) fn start(device: &Path, start: Start) -> Result<Self, Failed> {
-        let size = [start.across, start.down].map(|own| u32::from(own).saturating_mul(BLOCK));
-        let [across, down] = size;
+        let [across, down] = [start.width, start.height].map(u32::from);
         let display = Display::open_drm_display(device)?;
-        let format = VAConfigAttrib {
-            type_: VAConfigAttribType::VAConfigAttribRTFormat,
-            value: VA_RT_FORMAT_YUV420,
+        let (profile, stored, image) = match (start.codec, start.is_deep) {
+            (Codec::H264, _) => (VAProfile::VAProfileH264High, VA_RT_FORMAT_YUV420, VA_FOURCC_NV12),
+            (Codec::Hevc, false) => {
+                (VAProfile::VAProfileHEVCMain, VA_RT_FORMAT_YUV420, VA_FOURCC_NV12)
+            }
+            (Codec::Hevc, true) => {
+                (VAProfile::VAProfileHEVCMain10, VA_RT_FORMAT_YUV420_10, VA_FOURCC_P010)
+            }
         };
-        let (profile, how) = (VAProfile::VAProfileH264High, VAEntrypoint::VAEntrypointVLD);
-        let config = display.create_config(vec![format], profile, how)?;
+        let format =
+            VAConfigAttrib { type_: VAConfigAttribType::VAConfigAttribRTFormat, value: stored };
+        let config = display.create_config(vec![format], profile, VAEntrypoint::VAEntrypointVLD)?;
         let use_for = Some(UsageHint::USAGE_HINT_DECODER);
         let all = vec![(); SURFACES.into()];
-        let surfaces =
-            display.create_surfaces(VA_RT_FORMAT_YUV420, None, across, down, use_for, all)?;
+        let surfaces = display.create_surfaces(stored, None, across, down, use_for, all)?;
         let context = display.create_context(&config, across, down, Some(&surfaces), true)?;
         let mut formats = display.query_image_formats()?.into_iter();
-        let format = formats.find(|own| own.fourcc == VA_FOURCC_NV12).ok_or("no such pictures")?;
+        let format = formats.find(|own| own.fourcc == image).ok_or("no such pictures")?;
         let surfaces = surfaces.into_iter().map(Rc::new).collect();
-        Ok(Self { context, surfaces, format, size: (across, down) })
+        Ok(Self { context, surfaces, format, start })
     }
 
-    /// Bytes of a picture: one for each pixel, and two colours for each four.
+    /// Bytes of a picture: a sample for each pixel, and two colours for each four.
     pub(crate) fn length(&self) -> u64 {
-        let pixels = u64::from(self.size.0).saturating_mul(self.size.1.into());
-        pixels.saturating_add(pixels / 2)
+        let pixels = u64::from(self.start.width).saturating_mul(self.start.height.into());
+        pixels.saturating_add(pixels / 2).saturating_mul(if self.start.is_deep { 2 } else { 1 })
     }
 
-    /// Has a picture made, waits for it, and copies it if there is something to copy it to.
-    pub(crate) fn make(&self, job: &Job, coded: &[u8], to: Option<&File>) -> Result<(), Failed> {
-        let size = [job.sequence.across, job.sequence.down];
-        if size.map(|own| u32::from(own).saturating_mul(BLOCK)) != [self.size.0, self.size.1] {
-            return Err("a picture of another size".into());
-        }
-        let surface = Rc::clone(self.surface(job.surface)?);
+    /// Has a picture made of a job as it was sent, waits for it, and copies it if there is something to copy it to.
+    pub(crate) fn make(&self, job: &[u8], coded: &[u8], to: Option<&File>) -> Result<(), Failed> {
+        let length = u32::try_from(coded.len())?;
+        let (surface, told) = match self.start.codec {
+            Codec::H264 => {
+                let job = Job::read(job, length)?;
+                (job.surface, self.h264(&job, coded)?)
+            }
+            Codec::Hevc => {
+                let job = capstan_coded::hevc::Job::read(job, length)?;
+                (job.surface, self.hevc(&job, coded)?)
+            }
+        };
+        let surface = Rc::clone(self.surface(surface)?);
         // The number is for the caller of the binding, and nothing here asks for it.
         let mut picture = Picture::new(0, Rc::clone(&self.context), Rc::clone(&surface));
-        let mut add = |own| -> Result<(), Failed> {
+        for own in told {
             picture.add_buffer(self.context.create_buffer(own)?);
-            Ok(())
-        };
-        let own = PictureParameter::H264(self.picture(job)?);
-        add(BufferType::PictureParameter(own))?;
-        let weights = IQMatrixBufferH264::new(job.parameters.small, job.parameters.large);
-        add(BufferType::IQMatrix(IQMatrix::H264(weights)))?;
-        for own in &job.slices {
-            let told = SliceParameter::H264(self.slice(job, own)?);
-            add(BufferType::SliceParameter(told))?;
-            let (at, length) = (usize::try_from(own.at)?, usize::try_from(own.length)?);
-            let blocks = coded.get(at..).and_then(|own| own.get(..length)).ok_or("no blocks")?;
-            add(BufferType::SliceData(blocks.to_vec()))?;
         }
         drop(picture.begin()?.render()?.end()?);
         surface.sync()?;
         to.map_or(Ok(()), |to| self.copy(&surface, to))
     }
 
-    fn surface(&self, own: u8) -> Result<&Rc<Surface<()>>, Failed> {
+    /// An error where a picture has another size than was said at first, for which there are surfaces.
+    pub(crate) fn fits(&self, width: u32, height: u32) -> Result<(), Failed> {
+        let is_right = [width, height] == [self.start.width, self.start.height].map(u32::from);
+        is_right.then_some(()).ok_or_else(|| "a picture of another size".into())
+    }
+
+    fn h264(&self, job: &Job, coded: &[u8]) -> Result<Vec<BufferType>, Failed> {
+        let [across, down] = [job.sequence.across, job.sequence.down].map(u32::from);
+        self.fits(across.saturating_mul(BLOCK), down.saturating_mul(BLOCK))?;
+        let weights = IQMatrixBufferH264::new(job.parameters.small, job.parameters.large);
+        let mut all = vec![
+            BufferType::PictureParameter(PictureParameter::H264(self.picture(job)?)),
+            BufferType::IQMatrix(IQMatrix::H264(weights)),
+        ];
+        for own in &job.slices {
+            all.push(BufferType::SliceParameter(SliceParameter::H264(self.slice(job, own)?)));
+            all.push(blocks(coded, own.at, own.length)?);
+        }
+        Ok(all)
+    }
+
+    pub(crate) fn surface(&self, own: u8) -> Result<&Rc<Surface<()>>, Failed> {
         self.surfaces.get(usize::from(own)).ok_or_else(|| "no such surface".into())
     }
 
     /// Hands the picture over, without what the driver has between lines.
     fn copy(&self, surface: &Surface<()>, to: &File) -> Result<(), Failed> {
-        let (across, down) = (usize::try_from(self.size.0)?, usize::try_from(self.size.1)?);
+        let size = (u32::from(self.start.width), u32::from(self.start.height));
+        let bytes = if self.start.is_deep { 2 } else { 1 };
+        let across = usize::from(self.start.width).saturating_mul(bytes);
+        let down = usize::from(self.start.height);
         // The picture itself, if the driver shows that: its copy of it takes twice as long to have.
-        let image = Image::derive_from(surface, self.size)
+        let image = Image::derive_from(surface, size)
             .ok()
-            .filter(|own| own.image().format.fourcc == VA_FOURCC_NV12)
-            .map_or_else(|| Image::create_from(surface, self.format, self.size, self.size), Ok)?;
+            .filter(|own| own.image().format.fourcc == self.format.fourcc)
+            .map_or_else(|| Image::create_from(surface, self.format, size, size), Ok)?;
         let (bytes, own) = (image.as_ref(), image.image());
         let mut done = 0_u64;
         for ((at, pitch), lines) in own.offsets.iter().zip(own.pitches).zip([down, down / 2]) {
@@ -267,6 +292,13 @@ impl Driver {
             colours(second, 1),
         ))
     }
+}
+
+/// The coded blocks of a slice, for the driver to have.
+pub(crate) fn blocks(coded: &[u8], at: u32, length: u32) -> Result<BufferType, Failed> {
+    let (at, length) = (usize::try_from(at)?, usize::try_from(length)?);
+    let own = coded.get(at..).and_then(|own| own.get(..length)).ok_or("no blocks")?;
+    Ok(BufferType::SliceData(own.to_vec()))
 }
 
 fn field(own: Lines) -> u32 {

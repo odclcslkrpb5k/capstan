@@ -194,7 +194,9 @@ pub(crate) enum Run {
     #[cfg(feature = "h264")]
     H264(Box<paranoid_h264::Run>),
     #[cfg(feature = "chip")]
-    Chip(Box<ChipRun>),
+    Chip(Box<ChipRun<paranoid_h264::Run>>),
+    #[cfg(all(feature = "chip", feature = "hevc"))]
+    ChipHevc(Box<ChipRun<paranoid_hevc::Run>>),
     #[cfg(feature = "hevc")]
     Hevc(Box<paranoid_hevc::Run>),
 }
@@ -212,6 +214,8 @@ macro_rules! each {
             Self::H264($run) => $does,
             #[cfg(feature = "chip")]
             Self::Chip($run) => $does,
+            #[cfg(all(feature = "chip", feature = "hevc"))]
+            Self::ChipHevc($run) => $does,
             #[cfg(feature = "hevc")]
             Self::Hevc($run) => $does,
         }
@@ -222,15 +226,24 @@ impl Run {
     /// The same, but with what the graphics processor can make of it. `number` is another for each.
     #[cfg(feature = "chip")]
     pub(crate) fn lent(self, chip: &Shared, number: u64, max_pixels: u64) -> Self {
-        if let Self::H264(run) = self {
-            Self::Chip(Box::new(ChipRun::new(run, Rc::clone(chip), number, max_pixels)))
-        } else {
-            self
+        match self {
+            Self::H264(run) => {
+                Self::Chip(Box::new(ChipRun::new(run, Rc::clone(chip), number, max_pixels)))
+            }
+            #[cfg(feature = "hevc")]
+            Self::Hevc(run) => {
+                Self::ChipHevc(Box::new(ChipRun::new(run, Rc::clone(chip), number, max_pixels)))
+            }
+            other => other,
         }
     }
 
     #[cfg(feature = "chip")]
     pub(crate) const fn is_lent(&self) -> bool {
+        #[cfg(feature = "hevc")]
+        if matches!(self, Self::ChipHevc(_)) {
+            return true;
+        }
         matches!(self, Self::Chip(_))
     }
 
@@ -248,6 +261,8 @@ impl Run {
             Self::H264(_) => Some(sample),
             #[cfg(feature = "chip")]
             Self::Chip(_) => Some(sample),
+            #[cfg(all(feature = "chip", feature = "hevc"))]
+            Self::ChipHevc(_) => Some(sample),
             #[cfg(feature = "hevc")]
             Self::Hevc(_) => Some(sample),
         }
@@ -308,6 +323,11 @@ impl Run {
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Shared))
                 .map_err(Why::why),
+            #[cfg(all(feature = "chip", feature = "hevc"))]
+            Self::ChipHevc(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::SharedHevc))
+                .map_err(Why::why),
             #[cfg(feature = "hevc")]
             Self::Hevc(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -354,6 +374,8 @@ pub(crate) enum Picture {
     /// One that is kept too.
     #[cfg(feature = "chip")]
     Shared(Rc<paranoid_h264::Picture>),
+    #[cfg(all(feature = "chip", feature = "hevc"))]
+    SharedHevc(Rc<paranoid_hevc::Picture>),
     #[cfg(feature = "hevc")]
     Hevc(paranoid_hevc::Picture),
 }
@@ -432,6 +454,8 @@ impl Picture {
             Self::H264(own) => of_h264(own, matrix),
             #[cfg(feature = "chip")]
             Self::Shared(own) => of_h264(own, matrix),
+            #[cfg(all(feature = "chip", feature = "hevc"))]
+            Self::SharedHevc(own) => of_hevc(own, matrix),
             #[cfg(feature = "hevc")]
             Self::Hevc(own) => of_hevc(own, matrix),
         }

@@ -3,6 +3,7 @@
 //! and then makes a picture of each job. At any error it ends.
 
 mod driver;
+mod hevc;
 
 use std::error::Error;
 use std::fs;
@@ -14,7 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{self, ExitCode};
 
-use capstan_coded::{Call, Job, Made, Start};
+use capstan_coded::{Call, Made, Start};
 use capstan_confine::{Limits, Reach, lock_in};
 use capstan_talk::take_over;
 
@@ -23,7 +24,7 @@ use driver::Driver;
 /// The first graphics processor, as the system names it where nothing is shown by it, only computed.
 const DEVICE: &str = "/dev/dri/renderD128";
 
-/// Address space: for the driver, and for the pictures that it maps, of which 20 of 4096 by 4096 are 0.5 GB.
+/// Address space: for the driver, and for the pictures that it maps, of which 20 of 4096 by 4096 are 1 GB with 10 bits.
 const MEMORY: u64 = 4 << 30;
 
 fn main() -> ExitCode {
@@ -64,8 +65,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         // Copied, so that nobody changes it after it was looked at.
         fill(&work, &mut read.0, 0, call.job)?;
         fill(&work, &mut read.1, call.job.into(), call.coded)?;
-        let job = Job::read(&read.0, call.coded)?;
-        driver.make(&job, &read.1, call.is_wanted.then_some(&picture))?;
+        driver.make(&read.0, &read.1, call.is_wanted.then_some(&picture))?;
         (&talk).write_all(&Made { number: call.number }.write()?)?;
     }
 }
