@@ -58,6 +58,17 @@ fn a_block_is_what_was_asked_for_and_never_too_loud() {
     assert_eq!(player.helpers(), 1);
 }
 
+/// Not before a block is there that says so.
+#[test]
+fn that_some_of_the_sound_is_missing_is_known() {
+    for (case, wanted) in [("good", false), ("partial", true)] {
+        let mut player = Player::new(case);
+        assert!(!player.listener.is_partial(), "{case}");
+        assert_eq!(player.listener.block(1).unwrap()[..6], heard(1.0), "{case}");
+        assert_eq!(player.listener.is_partial(), wanted, "{case}");
+    }
+}
+
 #[test]
 fn a_helper_for_sound_that_breaks_once_is_replaced_unheard() {
     for case in ["aborts", "hangs", "nonsense", "another_number", "short", "ends_first"] {

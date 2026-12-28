@@ -634,3 +634,8 @@ the slowest one.
 the start. In the three without the format's own noise each was the same to five decimals, and 962 samples off at the most (22 ms); most were less than 50 off. That is the files' doing: the time
 of a packet wanders by up to 28 ms from the samples before it, and after a jump there is nothing else to go by. In the other three the noise is another after a jump, as nothing says where
 it was, so the place could not be told exactly.
+
+**Professional and Lossless,** with eight public files of 22,050 to 96,000 samples a second and two to eight channels, eight jumps within the sound of each. One has nothing that can be decoded.
+In the others 49 jumps came where something is heard: each was at its place to 0.9 ms, and the sound the same to five decimals. Here the decoder says how much of what a packet hands on was begun
+by those before it, so its time can be believed. The three with two channels, one of them Lossless, were also compared with what ffmpeg makes of them, up to their first 1.2 million samples of each
+channel: none was off by 0.0001.

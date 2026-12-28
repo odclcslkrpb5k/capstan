@@ -12,6 +12,7 @@ mod line;
 mod server;
 mod store;
 
+use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -60,6 +61,9 @@ pub trait Source {
     /// # Errors
     /// Why there is no more sound.
     fn block(&mut self, from: u64) -> Result<Vec<f32>, Why>;
+
+    /// Whether some of the sound so far could not be decoded and is missing, though all else is as it should be.
+    fn is_partial(&self) -> bool;
 }
 
 impl Source for Listener {
@@ -69,6 +73,32 @@ impl Source for Listener {
 
     fn block(&mut self, from: u64) -> Result<Vec<f32>, Why> {
         Self::block(self, from)
+    }
+
+    fn is_partial(&self) -> bool {
+        Self::is_partial(self)
+    }
+}
+
+/// Another source, of which it is seen from elsewhere whether it is partial, while it is read.
+struct Watched<'p, S> {
+    own: S,
+    is_partial: &'p Cell<bool>,
+}
+
+impl<S: Source> Source for Watched<'_, S> {
+    fn track(&mut self) -> Result<Track, Why> {
+        self.own.track()
+    }
+
+    fn block(&mut self, from: u64) -> Result<Vec<f32>, Why> {
+        let block = self.own.block(from);
+        self.is_partial.set(self.own.is_partial());
+        block
+    }
+
+    fn is_partial(&self) -> bool {
+        self.is_partial.get()
     }
 }
 
@@ -96,6 +126,8 @@ pub enum News {
     /// Nothing is heard of the run, for now: there is no server, it went away, or its device does not begin. Said once
     /// in a row, and within some seconds, so that nobody has to wait for sound without an end.
     Unheard,
+    /// Some of the sound is stored in a way that nobody has published, and is not heard: once, after it was found.
+    Partial,
     /// There is no sound, or no more. This is the last.
     Over(Why),
 }
@@ -247,12 +279,14 @@ impl Course {
 
 /// Until it is to end. An error is that there is no more sound.
 fn work<S: Source>(
-    mut source: S,
+    source: S,
     want: &Want,
     share: &Share,
     find: &impl Fn() -> Option<PathBuf>,
     hear: &mut impl FnMut(News),
 ) -> Result<(), Why> {
+    let (is_partial, mut is_told) = (Cell::new(false), false);
+    let mut source = Watched { own: source, is_partial: &is_partial };
     let track = source.track()?;
     let rate = track.rate;
     hear(News::Found(track));
@@ -272,6 +306,9 @@ fn work<S: Source>(
                         course.unheard(hear);
                         return None;
                     };
+                    if is_partial.get() && !std::mem::replace(&mut is_told, true) {
+                        hear(News::Partial);
+                    }
                     course.heard(line, hear)
                 };
                 play(server, share, &mut source, rate, sample(from, rate), &mut heard, &|most| {

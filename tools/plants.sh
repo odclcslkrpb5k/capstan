@@ -162,7 +162,7 @@ plant_sound_time_multiplied() { sed -i 's/^    scaled(place, (second.0, 1), (sec
 plant_sound_too_loud_by_its_channels() { sed -i 's/^        let most = left.max(right).max(1.0);$/        let most = left.max(right).min(1.0);/' "$sound"; }
 plant_sound_not_made_harmless() { sed -i 's/ own.clamp(-1.0, 1.0) / own /' "$listener"; }
 plant_sound_believed_unlocked() { sed -i 's/^        if !helper.is_locked_in() {$/        if helper.is_locked_in() \&\& self.its.is_some() {/' "$served"; }
-plant_sound_of_any_number() { sed -i 's/^                if Told::read(told) != Ok(Told::Block { number }) {$/                if number == 0 || Told::read(told).is_err() {/' "$listener"; }
+plant_sound_of_any_number() { sed -i 's/^                    Ok(Told::Block { number: own, is_partial }) if own == number => is_partial,$/                    Ok(Told::Block { number: own, is_partial }) if own >= number => is_partial,/' "$listener"; }
 plant_sound_at_any_rate() { sed -i 's/^        RATES.contains(&rate).then_some(Self(rate))$/        (rate >= *RATES.start()).then_some(Self(rate))/' "$talk_sound"; }
 plant_dependency_without_a_reason() { sed -i '/^| .seccompiler. |/d' docs/dependencies.md; }
 plant_film_ahead_of_its_sound() { sed -i 's/^            self.sound = Sound::Awaited;$/            self.sound = Sound::Unheard;/' "$pace"; }
@@ -272,4 +272,8 @@ plant_far_and_by_our_decoder() { sed -i 's/^        needs.is_some_and(|own| own.
 plant_tones_in_octaves_only() { sed -i 's/^        let part = if self.is_even {$/        let part = if self.is_even \&\& tone < 0.0 {/' crates/graph/src/layout.rs; }
 plant_columns_of_other_scales() { sed -i 's/^        if self.size != size || self.scales != scales {$/        if self.size != size {/' crates/helper/src/drawn.rs; }
 plant_scales_not_chosen() { sed -i 's/^            self.scales = scales;$/            self.scales = other(scales);/' "$player"; }
-plant_first_packet_believed() { sed -i 's/^        let early = if own == 0 \&\& wanders.is_some() { self.early(shown, \&heard) } else { 0 };$/        let early = if own == 0 \&\& wanders.is_none() { self.early(shown, \&heard) } else { 0 };/' "$sound"; }
+plant_first_packet_believed() { sed -i 's/^            None if own == 0 \&\& wanders.is_some() => self.early(shown, \&heard),$/            None if own == 0 \&\& wanders.is_none() => self.early(shown, \&heard),/' "$sound"; }
+plant_partial_unsaid() { sed -i 's/^        self.is_partial |= is_partial;$/        self.is_partial \&= is_partial;/' crates/keeper/src/listener.rs; }
+plant_partial_said_again() { sed -i 's/^                    if is_partial.get() \&\& !std::mem::replace(\&mut is_told, true) {$/                    if is_partial.get() \&\& !std::mem::replace(\&mut is_told, false) {/' crates/sound/src/lib.rs; }
+plant_earlier_frames_forgotten() { sed -i 's/^            Some(own) => i64::try_from(own).unwrap_or(0),$/            Some(own) => i64::try_from(own).unwrap_or(0).signum(),/' "$sound"; }
+plant_begins_anywhere() { sed -i 's/^            is_there \&\& self.voice.begins(\&bytes)$/            is_there || self.voice.begins(\&bytes)/' "$sound"; }

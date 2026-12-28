@@ -209,6 +209,47 @@ fn sound_of_windows_is_where_its_times_have_it() {
     is_the_same_but_for_its_clock("exact.wma", film, &[50_000, 55_555, 61_003, 72_500]);
 }
 
+/// Professional, with frames that say how long they are and without, and Lossless: from the start, and wherever a jump goes. They have 44,100 samples a second and are
+/// silent until the 22,050th. From there to the 66,150th there is a tone, 0.4 as loud as can be: 1000 Hz on the left, 1500 Hz on the right. paranoid-codecs made them.
+#[cfg(feature = "wma")]
+#[test]
+fn sound_of_later_windows_is_where_its_times_have_it() {
+    /// Before this one all has a tone in the shortest of them, whose last frames are not told of.
+    const TOLD: usize = 65_000;
+    let made = |at: usize, side: u16| {
+        let since = f32::from(u16::try_from(at.saturating_sub(22_050)).unwrap()) / 44_100.0;
+        0.4 * (since * std::f32::consts::TAU * f32::from(1000 + 500 * side)).sin()
+    };
+    // How far off it is. The file counts in thousandths of a second, 44 samples: it is heard up to so many early or late, which is one number for all.
+    let off = |own: &[f32], from: usize| {
+        let late = |late: usize| {
+            let two = own.chunks(2).enumerate().take(TOLD - from).skip(44);
+            let off = two.map(|(at, own)| {
+                let at = from + at + 44 - late;
+                (own[0] - made(at, 0)).abs().max((own[1] - made(at, 1)).abs())
+            });
+            off.fold(0.0, f32::max)
+        };
+        (0..=88).map(late).fold(f32::INFINITY, f32::min)
+    };
+    // Professional loses some, and Lossless nothing: what is left there is of this sum. It can be begun with in only three of its 15 packets.
+    for (name, film, most) in [
+        ("pro.wma", include_str!("../films/wma-pro.wma.z.hex"), 0.01),
+        ("untold.wma", include_str!("../films/wma-pro-untold.wma.z.hex"), 0.01),
+        ("lossless.wma", include_str!("../films/wma-lossless.wma.z.hex"), 0.001),
+    ] {
+        let film = Film::new(name, &paranoid_inflate::zlib(&bytes(film), 1 << 20).data);
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(44_100));
+        let whole = off(&all(&mut listener), 0);
+        assert!(whole < most, "{name}: off by {whole}");
+        for from in (1000..60_000).step_by(2950) {
+            let own = off(&listener.block(u64::try_from(from).unwrap()).unwrap(), from);
+            assert!(own < most, "{name} from {from}: off by {own}");
+        }
+    }
+}
+
 /// DV has its sound within the pictures: 1000 waves a second, as loud on both sides.
 #[test]
 fn sound_of_tapes_is_within_their_pictures() {

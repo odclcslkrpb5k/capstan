@@ -89,7 +89,8 @@ fn told() -> impl Strategy<Value = Told> {
     prop_oneof![
         tracks().prop_map(Told::Sound),
         reasons().prop_map(Told::Nothing),
-        any::<u64>().prop_map(|number| Told::Block { number }),
+        (any::<u64>(), any::<bool>())
+            .prop_map(|(number, is_partial)| Told::Block { number, is_partial }),
         (0..=u32::try_from(LONGEST_ABOUT).unwrap()).prop_map(|bytes| Told::About { bytes }),
     ]
 }

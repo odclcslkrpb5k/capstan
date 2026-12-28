@@ -199,6 +199,8 @@ struct Player {
     early: u8,
     volume: Volume,
     hearing: Hearing,
+    /// Whether some of the sound is missing, of the track that is heard.
+    is_partial: bool,
     subtitles: Subtitles,
     /// What the controls say already.
     said: Option<Said>,
@@ -292,6 +294,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             early: 0,
             volume: Volume::default(),
             hearing: Hearing::default(),
+            is_partial: false,
             subtitles: Subtitles::default(),
             said: None,
             buffers,
@@ -561,8 +564,14 @@ impl Player {
 
     /// Lets the controls say what is so, if they do not yet.
     fn set_said(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
-        let said =
-            Said::new(self.pace.is_on(), self.volume, self.hearing, self.track, self.is_alone);
+        let said = Said::new(
+            self.pace.is_on(),
+            self.volume,
+            self.hearing,
+            self.track,
+            self.is_alone,
+            self.is_partial,
+        );
         let Some((window, own)) = self.shown else { return Ok(()) };
         let Some(ui) = program.window(window) else { return Ok(()) };
         if self.said.as_ref() == Some(&said) {
@@ -1042,13 +1051,14 @@ impl Player {
     fn hear_sound(&mut self, program: &mut Program<Message>, news: News) -> Result<(), UiError> {
         let now = Time::now().nanos();
         self.hearing = match news {
-            News::Found(_) | News::Heard { .. } => Hearing::Sound,
+            News::Found(_) | News::Heard { .. } | News::Partial => Hearing::Sound,
             News::Unheard => Hearing::Unheard,
             News::Over(why) => Hearing::None(why),
         };
         match news {
             News::Found(track) => {
                 self.track = Some(track);
+                self.is_partial = false;
                 self.pace.find_sound();
                 match std::mem::take(&mut self.early) {
                     0 => {}
@@ -1057,6 +1067,7 @@ impl Player {
             }
             News::Heard { number, line } => self.pace.hear(number, line),
             News::Unheard => self.pace.hear_nothing(now),
+            News::Partial => self.is_partial = true,
             News::Over(_) => self.pace.end_sound(now),
         }
         // One may have waited for this.

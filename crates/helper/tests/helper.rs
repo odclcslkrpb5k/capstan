@@ -228,7 +228,8 @@ fn a_picture_near_by_says_its_own_time() {
         let (pixels, from, _) = player.picture(number, (64, 48));
         let own = number_of(&pixels);
         assert_eq!(from, begins(own));
-        assert!(own == shown || own == wanted, "{own} for {wanted}");
+        // Where decoding begins, or a later one that was already made ahead: that is nearer. Never one after what is wanted.
+        assert!((shown..=wanted).contains(&own), "{own} for {wanted}");
     }
 }
 

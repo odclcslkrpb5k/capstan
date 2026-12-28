@@ -124,6 +124,8 @@ pub enum Told {
     Block {
         /// The number of the question.
         number: u64,
+        /// Some of the sound so far is stored in a way that nobody has published, and is not in it.
+        is_partial: bool,
     },
     /// The words about a film are where both can see them, in UTF-8.
     About {
@@ -144,7 +146,9 @@ impl Told {
                 &own.language.map_or([0; 3], |own| own.0),
             ]),
             Self::Nothing(reason) => message(&[&[8], &[reason.number()]]),
-            Self::Block { number } => message(&[&[9], &number.to_le_bytes()]),
+            Self::Block { number, is_partial } => {
+                message(&[&[9], &number.to_le_bytes(), &[u8::from(is_partial)]])
+            }
             Self::About { bytes } => message(&[&[10], &bytes.to_le_bytes()]),
         }
     }
@@ -165,7 +169,15 @@ impl Told {
                 Self::Sound(Track { rate, number, count, language })
             }
             8 => Self::Nothing(rest.reason()?),
-            9 => Self::Block { number: rest.u64()? },
+            9 => {
+                let number = rest.u64()?;
+                let is_partial = match rest.byte()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Malformed),
+                };
+                Self::Block { number, is_partial }
+            }
             10 => {
                 let bytes = rest.u32()?;
                 if usize::try_from(bytes).map_or(true, |own| own > LONGEST_ABOUT) {

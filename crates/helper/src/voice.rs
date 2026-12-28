@@ -39,9 +39,14 @@ pub(crate) enum After {
 pub(crate) struct Wma {
     own: paranoid_wma::Decoder,
     rate: u32,
-    channels: usize,
-    /// Samples of a frame.
-    long: usize,
+    /// Where its channels are to be heard.
+    places: Vec<Place>,
+    /// How many samples its packets' times may be off.
+    loose: usize,
+    /// In versions 9 and 10: how many samples before the time of the last packet its sound begins, which the packets before it began.
+    early: Option<usize>,
+    /// Some was stored in a way that nobody has published.
+    is_partial: bool,
 }
 
 pub(crate) enum Voice {
@@ -118,7 +123,9 @@ impl Voice {
                 Some(Self::Adpcm(Box::new(own), said.rate))
             }
             #[cfg(feature = "wma")]
-            b"ms\x01\x60" | b"ms\x01\x61" => Some(Self::Wma(Box::new(Wma::new(track)?))),
+            b"ms\x01\x60" | b"ms\x01\x61" | b"ms\x01\x62" | b"ms\x01\x63" => {
+                Some(Self::Wma(Box::new(Wma::new(track)?)))
+            }
             b"dvc " => Some(Self::Dv),
             b"ms\0\x31" | b"agsm" => {
                 let own = paranoid_gsm::Decoder::new(track.codec).ok()?;
@@ -186,8 +193,35 @@ impl Voice {
     pub(crate) fn wanders(&self) -> Option<usize> {
         match self {
             #[cfg(feature = "wma")]
-            Self::Wma(own) => Some(own.long),
+            Self::Wma(own) => Some(own.loose),
             _ => None,
+        }
+    }
+
+    /// How many samples before its time the last packet's sound begins, if the decoder knows.
+    pub(crate) fn early(&self) -> Option<usize> {
+        match self {
+            #[cfg(feature = "wma")]
+            Self::Wma(own) => own.early,
+            _ => None,
+        }
+    }
+
+    /// Whether decoding can begin with a packet: with all but those of Windows' lossless sound, of which it can with one in some.
+    pub(crate) fn begins(&self, packet: &[u8]) -> bool {
+        match self {
+            #[cfg(feature = "wma")]
+            Self::Wma(own) => own.own.begins(packet),
+            _ => !packet.is_empty(),
+        }
+    }
+
+    /// Whether some of what was decoded so far is missing, as nobody has published how it is stored.
+    pub(crate) fn is_partial(&self) -> bool {
+        match self {
+            #[cfg(feature = "wma")]
+            Self::Wma(own) => own.is_partial,
+            _ => false,
         }
     }
 
@@ -260,7 +294,13 @@ impl Voice {
                 heard.push(small(frame.samples, 1, *rate)?);
             }
             #[cfg(feature = "wma")]
-            Self::Wma(own) => heard.push(own.decode(bytes, after)?),
+            Self::Wma(own) => {
+                let own = own.decode(bytes, after)?;
+                // A packet in which no frame ends has nothing to be heard, so that its time is no place for the next.
+                if !own.all.is_empty() {
+                    heard.push(own);
+                }
+            }
             Self::Dv => heard.extend(dv(bytes)?),
             Self::Plain(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
@@ -313,22 +353,28 @@ impl Wma {
     fn new(track: &Track) -> Option<Self> {
         let format = paranoid_wma::Format::read(track.setup(*b"priv")?)?;
         let own = paranoid_wma::Decoder::new(&format).ok()?;
-        // An encoder begins with two frames of nothing.
-        let long = own.lead().div_euclid(2);
-        Some(Self { own, rate: format.rate, channels: format.channels, long })
+        let is_older = matches!(format.tag, paranoid_wma::FIRST | paranoid_wma::SECOND);
+        let loose = if is_older {
+            // An encoder begins with two frames of nothing.
+            own.lead().div_euclid(2)
+        } else {
+            usize::try_from(format.rate.div_euclid(FRAMES_OF_PRO)).unwrap_or(0)
+        };
+        let places = speakers(own.speakers(), own.channels());
+        let early = (!is_older).then_some(0);
+        Some(Self { own, rate: format.rate, places, loose, early, is_partial: false })
     }
 
     fn decode(&mut self, bytes: &[u8], after: After) -> Result<Heard, Reason> {
-        let places = match self.channels {
-            1 => &[Place::Center][..],
-            count => ORDER.get(..count).ok_or(Reason::Unsupported)?,
-        };
-        let share = Share::new(places, SIDE, SIDE, false);
+        let share = Share::new(&self.places, SIDE, SIDE, false);
         // (A frame whose beginning is missing, as after a jump, is silent and as long as it was.)
         let frame = self.own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+        self.is_partial |= frame.is_partial;
+        self.early = self.early.map(|_| frame.early);
         let mut all = share.mix_all(frame.samples)?;
         if after == After::End {
             let frame = self.own.finish().map_err(|_error| Reason::TooMuch)?;
+            self.is_partial |= frame.is_partial;
             all.append(&mut share.mix_all(frame.samples)?);
         }
         Ok(Heard { rate: self.rate, all, at: None })
@@ -452,6 +498,47 @@ const ORDER: [Place; 8] = [
     Place::SideLeft,
     Place::SideRight,
 ];
+
+/// So many frames of versions 9 and 10 are in a second at least: 2048 samples at 32,000 a second. The times of some packets are up to a frame early.
+#[cfg(feature = "wma")]
+const FRAMES_OF_PRO: u32 = 15;
+
+/// Where Windows has speakers, by the bits of `WAVEFORMATEXTENSIBLE`, from the lowest on.
+#[cfg(feature = "wma")]
+const SPEAKERS: [Place; 18] = [
+    Place::Left,
+    Place::Right,
+    Place::Center,
+    Place::Low,
+    Place::BackLeft,
+    Place::BackRight,
+    Place::LeftOfCenter,
+    Place::RightOfCenter,
+    Place::BackCenter,
+    Place::SideLeft,
+    Place::SideRight,
+    Place::Top,
+    Place::TopFrontLeft,
+    Place::TopFrontCenter,
+    Place::TopFrontRight,
+    // Above the back there is no name for: above the sides is the nearest.
+    Place::TopSideLeft,
+    Place::Top,
+    Place::TopSideRight,
+];
+
+/// Where so many channels are to be heard, by those bits. If they do not say it of each, it is as files have so many mostly.
+#[cfg(feature = "wma")]
+fn speakers(bits: u32, count: usize) -> Vec<Place> {
+    let is_there = |own: u32| bits.checked_shr(own).unwrap_or(0) & 1 == 1;
+    let told = SPEAKERS.iter().zip(0..u32::BITS).filter(|own| is_there(own.1));
+    let told: Vec<_> = told.map(|own| *own.0).collect();
+    if told.len() == count {
+        return told;
+    }
+    let usual = if count == 1 { &[Place::Center][..] } else { &ORDER };
+    usual.iter().copied().chain((0..=u8::MAX).map(further)).take(count).collect()
+}
 
 /// How many packets of Windows Media Audio come before the first that is wanted.
 #[cfg(feature = "wma")]

@@ -138,7 +138,7 @@ fn sound(case: &str, path: &Path, talk: &mut UnixStream, first: bool) -> Done {
     let its = Told::Sound(Track { rate, number, count: number.saturating_add(1), language: None });
     let first = match case {
         "no_film" => Told::Nothing(Reason::NoFilm),
-        "block_first" => Told::Block { number: 1 },
+        "block_first" => Told::Block { number: 1, is_partial: false },
         _ => its,
     };
     talk.write_all(&first.write())?;
@@ -159,7 +159,9 @@ fn sound(case: &str, path: &Path, talk: &mut UnixStream, first: bool) -> Done {
                 shared.write_all_at(&block, 0)?;
                 // Else all is as it should be, so that nothing but the number tells.
                 let more = u64::from(case == "another_number");
-                talk.write_all(&Told::Block { number: number.saturating_add(more) }.write())?;
+                let number = number.saturating_add(more);
+                let is_partial = case == "partial";
+                talk.write_all(&Told::Block { number, is_partial }.write())?;
             }
         }
     }
@@ -232,7 +234,7 @@ fn about(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
         }
         "no_film" => Told::Nothing(Reason::NoFilm).write(),
         "nonsense" => [0xff; LENGTH],
-        "a_block" => Told::Block { number: 1 }.write(),
+        "a_block" => Told::Block { number: 1, is_partial: false }.write(),
         // More than was ever written there.
         "longer_than_it_is" => Told::About { bytes: u32::try_from(LONGEST_ABOUT)? }.write(),
         _ => Told::About { bytes }.write(),

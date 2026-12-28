@@ -35,6 +35,9 @@ const SPREAD: u32 = 12 << 20;
 /// never answers.
 const PACKETS: u32 = 256;
 
+/// So many packets at the most is one looked for that decoding can begin with. In files of Windows' lossless sound it is one of about four.
+const BACK: usize = 64;
+
 /// So often is the index of a long film read on for one packet: 256 KB or more each time, so that it is [`SPREAD`].
 const STEPS: u32 = 48;
 
@@ -183,7 +186,9 @@ impl<'a> Sound<'a> {
             bytes.extend(block.iter().flatten().flat_map(|own| own.to_le_bytes()));
             bytes.resize(BLOCK_BYTES, 0);
             shared.write_all_at(&bytes, 0)?;
-            talk.write_all(&Told::Block { number: asked.number }.write())?;
+            talk.write_all(
+                &Told::Block { number: asked.number, is_partial: self.voice.is_partial() }.write(),
+            )?;
         }
     }
 
@@ -252,7 +257,21 @@ impl<'a> Sound<'a> {
         let own = find(time)?;
         // One more, as a time that was rounded may tell of the one after.
         self.next = own.saturating_sub(lead.packets.saturating_add(1));
+        self.back_to_one_that_begins();
         Ok(())
+    }
+
+    /// From the packet that is next back to one with which decoding can begin. If there is none near, it stays.
+    fn back_to_one_that_begins(&mut self) {
+        let mut bytes = Vec::new();
+        let first = self.next.saturating_sub(BACK);
+        let begins = (first..=self.next).rev().find(|own| {
+            let sample = self.index.film().sample(self.track, *own);
+            let is_there = sample.is_some_and(|own| own.size <= PACKET)
+                && self.index.load(self.track, *own, &mut bytes).is_ok();
+            is_there && self.voice.begins(&bytes)
+        });
+        self.next = begins.unwrap_or(self.next);
     }
 
     /// Where the sound of a packet is, by the time that the film has for it.
@@ -295,7 +314,11 @@ impl<'a> Sound<'a> {
         self.begun.push_back((self.given, Some(shown)));
         self.given = self.given.saturating_add(size);
         let wanders = self.voice.wanders().map(|own| i64::try_from(own).unwrap_or(0));
-        let early = if own == 0 && wanders.is_some() { self.early(shown, &heard) } else { 0 };
+        let early = match self.voice.early() {
+            Some(own) => i64::try_from(own).unwrap_or(0),
+            None if own == 0 && wanders.is_some() => self.early(shown, &heard),
+            None => 0,
+        };
         // Where the next frame would be if nothing said so.
         let mut due = self.end.unwrap_or_else(|| self.place(shown).saturating_sub(early));
         let loose = i64::from(self.rate.get()).saturating_mul(LOOSE).checked_div(1000).unwrap_or(0);

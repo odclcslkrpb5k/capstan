@@ -36,9 +36,13 @@ fn now() -> u64 {
 /// The bits of a half. Whatever is in the 23 lowest makes it a number from there to 1.
 const HALF: u32 = 0x3F00_0000;
 
+/// From this sample on it says that some of it is missing: a minute on.
+const PARTIAL: u64 = 60_000 * PER_MS;
+
 struct Counting {
     /// No more after this sample.
     until: u64,
+    is_partial: bool,
 }
 
 /// What the source says that it is.
@@ -56,7 +60,12 @@ impl Source for Counting {
             return Err(Why::Said(Reason::Damaged));
         }
         let own = |at| [f32::from_bits(HALF | u32::try_from(at).unwrap()); 2];
+        self.is_partial |= from > PARTIAL;
         Ok((from..).take(BLOCK).flat_map(own).collect())
+    }
+
+    fn is_partial(&self) -> bool {
+        self.is_partial
     }
 }
 
@@ -208,7 +217,7 @@ struct Player {
 impl Player {
     fn new(server: &Server, until: u64) -> Self {
         let (say, heard) = channel();
-        let open = move || Ok::<_, io::Error>(Counting { until });
+        let open = move || Ok::<_, io::Error>(Counting { until, is_partial: false });
         let socket = server.socket();
         let find = move || Some(socket.clone());
         let voice = Voice::start(open, find, move |own| say.send(own).unwrap_or(())).unwrap();
@@ -269,6 +278,22 @@ fn what_is_played_is_what_the_film_has_from_there_on() {
         assert!(last.iter().all(|own| before.contains(own)), "run {number}");
         before = wanted..wanted + 5_000 * PER_MS;
     }
+}
+
+/// It is said once, however long it goes on, and not of what is all there.
+#[test]
+fn that_some_of_it_is_missing_is_said_once() {
+    let server = Server::new("partial");
+    let player = Player::new(&server, NO_END);
+    let count = |number, ms| {
+        player.play(number, ms);
+        let mut said = 0;
+        for _ in 0..12 {
+            said += u32::from(player.hear() == News::Partial);
+        }
+        said
+    };
+    assert_eq!([count(1, 1_000), count(2, 90_000), count(3, 91_000)], [0, 1, 0]);
 }
 
 /// A device that nobody hears says of itself when it would be heard. So this is what the server says, and not what an
