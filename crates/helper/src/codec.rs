@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use capstan_paint::{Colour, Fields, Place, Plane, Samples};
-#[cfg(feature = "hevc")]
+#[cfg(any(feature = "h264", feature = "hevc"))]
 use capstan_paint::{Row, Rows};
 use capstan_talk::{LONGEST_SIDE, Reason};
 use paranoid_film::Track;
@@ -319,12 +319,15 @@ impl Run {
 
     /// So many pictures after the one that is asked for may be begun with it, by threads that have nothing else to do.
     pub(crate) fn read_ahead(&mut self, pictures: usize) {
-        #[cfg(feature = "hevc")]
-        if let Self::Hevc(run) = self {
-            run.read_ahead(pictures);
+        match self {
+            #[cfg(feature = "h264")]
+            Self::H264(run) => run.read_ahead(pictures),
+            #[cfg(feature = "hevc")]
+            Self::Hevc(run) => run.read_ahead(pictures),
+            _ => {
+                let _ = pictures;
+            }
         }
-        #[cfg(not(feature = "hevc"))]
-        let _ = (&self, pictures);
     }
 
     /// Reads the headers of the next sample: whether decoding can begin there. None if they are wrong.
@@ -413,8 +416,8 @@ impl Run {
             }
             #[cfg(feature = "h264")]
             Self::H264(run) => run
-                .picture_told(sample, data, stop, worth, each)
-                .map(|own| own.map(Picture::H264))
+                .still(sample, data, stop, worth, each)
+                .map(|own| own.map(|own| Picture::H264(Box::new(StillPlane::all(&own)))))
                 .map_err(Why::why),
             #[cfg(feature = "chip")]
             Self::Chip(run) => run
@@ -482,15 +485,16 @@ pub(crate) enum Picture {
     Vp9(paranoid_vp9::Picture),
     Alone(Arc<Made>),
     #[cfg(feature = "h264")]
-    H264(paranoid_h264::Picture),
+    /// Where it was decoded, so that nothing is copied. The run cannot use its memory again until it is let go of.
+    H264(Box<[StillPlane<paranoid_h264::Still>; 3]>),
     /// One that is kept too.
     #[cfg(feature = "chip")]
     Shared(Arc<paranoid_h264::Picture>),
     #[cfg(all(feature = "chip", feature = "hevc"))]
     SharedHevc(Arc<paranoid_hevc::Picture>),
     #[cfg(feature = "hevc")]
-    /// Where it was decoded, so that nothing is copied. The run cannot use its memory again until it is let go of.
-    Hevc(Box<[StillPlane; 3]>),
+    /// As that one.
+    Hevc(Box<[StillPlane<paranoid_hevc::Still>; 3]>),
     #[cfg(feature = "vc1")]
     Vc1(paranoid_vc1::Picture),
 }
@@ -567,13 +571,13 @@ impl Picture {
             Self::Vp9(own) => of_vp9(own, colour),
             Self::Alone(own) => own.to_paint(colour),
             #[cfg(feature = "h264")]
-            Self::H264(own) => of_h264(own, colour),
+            Self::H264(own) => of_still_h264(own, colour),
             #[cfg(feature = "chip")]
             Self::Shared(own) => of_h264(own, colour),
             #[cfg(all(feature = "chip", feature = "hevc"))]
             Self::SharedHevc(own) => of_hevc(own, colour),
             #[cfg(feature = "hevc")]
-            Self::Hevc(own) => of_still(own, colour),
+            Self::Hevc(own) => of_still_hevc(own, colour),
             #[cfg(feature = "vc1")]
             Self::Vc1(own) => of_vc1(own, colour),
         }
@@ -605,13 +609,13 @@ fn of_vc1(
     })
 }
 
-#[cfg(feature = "h264")]
+/// [`Picture::to_paint`] for a picture of H.264 that was made with the driver.
+#[cfg(feature = "chip")]
 fn of_h264(
     own: &paranoid_h264::Picture,
     colour: impl Fn(Colour) -> Colour,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
-    let info = own.info;
-    let (light, colours) = parts(&own.planes, |own| Plane {
+    let all = parts(&own.planes, |own| Plane {
         width: own.width,
         height: own.height,
         samples: match &own.samples {
@@ -619,6 +623,26 @@ fn of_h264(
             paranoid_h264::Samples::Wide(own) => Samples::Wide(own),
         },
     })?;
+    of_h264_parts(own.info, own.fields, all, colour)
+}
+
+/// The same for one that lies where it was decoded.
+#[cfg(feature = "h264")]
+fn of_still_h264(
+    own: &[StillPlane<paranoid_h264::Still>; 3],
+    colour: impl Fn(Colour) -> Colour,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let (still, all) = StillPlane::parts(own)?;
+    of_h264_parts(still.info, still.fields, all, colour)
+}
+
+#[cfg(feature = "h264")]
+fn of_h264_parts(
+    info: paranoid_h264::Info,
+    fields: Option<paranoid_h264::Lines>,
+    (light, colours): Parts<'_>,
+    colour: impl Fn(Colour) -> Colour,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
     let [depth, other] = info.depths;
     // No film is known to have either: more bits than a master has, or colours of another depth.
     if depth > MOST_BITS || (colours.is_some() && depth != other) {
@@ -635,7 +659,7 @@ fn of_h264(
         // The other places that there are lie nearer to the left one, and are hardly used.
         place: if info.chroma_place == 2 { Place::Corner } else { Place::Left },
         // It says which lines are the earlier ones.
-        fields: match own.fields {
+        fields: match fields {
             None | Some(paranoid_h264::Lines::All) => Fields::One,
             Some(paranoid_h264::Lines::Upper) => Fields::UpperFirst,
             Some(paranoid_h264::Lines::Lower) => Fields::LowerFirst,
@@ -714,44 +738,82 @@ fn of_hevc(
     of_hevc_parts(own.format, all, colour)
 }
 
-/// A plane of a picture of HEVC that lies where it was decoded.
+/// A picture that lies where it was decoded.
+#[cfg(any(feature = "h264", feature = "hevc"))]
+pub(crate) trait Lying: Clone + Sync {
+    fn planes(&self) -> usize;
+    fn size(&self, plane: usize) -> (usize, usize);
+    fn row(&self, plane: usize, number: usize) -> Row<'_>;
+}
+
+/// Both decoders have the same, each with types of its own.
+#[cfg(any(feature = "h264", feature = "hevc"))]
+macro_rules! lying {
+    ($codec:ident) => {
+        impl Lying for $codec::Still {
+            fn planes(&self) -> usize {
+                self.planes()
+            }
+
+            fn size(&self, plane: usize) -> (usize, usize) {
+                self.size(plane)
+            }
+
+            fn row(&self, plane: usize, number: usize) -> Row<'_> {
+                match self.row(plane, number) {
+                    $codec::Row::Narrow(own) => Row::Narrow(own),
+                    $codec::Row::Wide(own) => Row::Wide(own),
+                }
+            }
+        }
+    };
+}
+#[cfg(feature = "h264")]
+lying!(paranoid_h264);
 #[cfg(feature = "hevc")]
+lying!(paranoid_hevc);
+
+/// A plane of one.
+#[cfg(any(feature = "h264", feature = "hevc"))]
 #[derive(Debug)]
-pub(crate) struct StillPlane {
-    still: paranoid_hevc::Still,
+pub(crate) struct StillPlane<S> {
+    still: S,
     plane: usize,
 }
 
-#[cfg(feature = "hevc")]
-impl StillPlane {
+#[cfg(any(feature = "h264", feature = "hevc"))]
+impl<S: Lying + std::fmt::Debug> StillPlane<S> {
     /// All that a picture can have. (The picture is not copied: they share it.)
-    fn all(still: &paranoid_hevc::Still) -> [Self; 3] {
+    fn all(still: &S) -> [Self; 3] {
         [0, 1, 2].map(|plane| Self { still: still.clone(), plane })
+    }
+
+    /// The picture, and those of its planes that there are, to be painted.
+    fn parts(own: &[Self; 3]) -> Result<(&S, Parts<'_>), Reason> {
+        let [Self { still, .. }, ..] = own;
+        let there = own.get(..still.planes()).ok_or(Reason::Damaged)?;
+        let all = parts(there, |own| {
+            let (width, height) = own.still.size(own.plane);
+            Plane { width, height, samples: Samples::Rows(own) }
+        })?;
+        Ok((still, all))
     }
 }
 
-#[cfg(feature = "hevc")]
-impl Rows for StillPlane {
+#[cfg(any(feature = "h264", feature = "hevc"))]
+impl<S: Lying + std::fmt::Debug> Rows for StillPlane<S> {
     fn row(&self, number: usize) -> Row<'_> {
-        match self.still.row(self.plane, number) {
-            paranoid_hevc::Row::Narrow(own) => Row::Narrow(own),
-            paranoid_hevc::Row::Wide(own) => Row::Wide(own),
-        }
+        self.still.row(self.plane, number)
     }
 }
 
 /// [`Picture::to_paint`] for a picture of HEVC that lies where it was decoded.
 #[cfg(feature = "hevc")]
-fn of_still(
-    own: &[StillPlane; 3],
+fn of_still_hevc(
+    own: &[StillPlane<paranoid_hevc::Still>; 3],
     colour: impl Fn(Colour) -> Colour,
 ) -> Result<capstan_paint::Picture<'_>, Reason> {
-    let [StillPlane { still, .. }, ..] = own;
-    let there = own.get(..still.planes()).ok_or(Reason::Damaged)?;
-    let all = parts(there, |own| {
-        let (width, height) = own.still.size(own.plane);
-        Plane { width, height, samples: Samples::Rows(own) }
-    })?;
+    let (still, all) = StillPlane::parts(own)?;
     of_hevc_parts(still.format, all, colour)
 }
 

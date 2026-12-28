@@ -34,6 +34,8 @@ pub(crate) struct Alone {
     /// How many pixels each has. None if its head is wrong.
     pixels: Vec<Option<u64>>,
     kept: Forward<Arc<Made>>,
+    /// The last that was let go of: the next is made in its memory, as to ask the system for so much each time takes milliseconds.
+    old: Option<Arc<Made>>,
 }
 
 impl Alone {
@@ -49,7 +51,7 @@ impl Alone {
     }
 
     fn new(decoder: Decoder, most: u64) -> Self {
-        Self { decoder, pixels: Vec::new(), kept: Forward::new(most) }
+        Self { decoder, pixels: Vec::new(), kept: Forward::new(most), old: None }
     }
 
     /// Reads the head of the next sample. It counts as one, whatever is wrong with it.
@@ -100,14 +102,19 @@ impl Alone {
         let pixels = self.read(data(sample)).map_err(Some)?;
         let made = Arc::new(match &self.decoder {
             Decoder::ProRes(own) => {
-                Made::ProRes(own.picture(data(sample), stop).map_err(Why::why)?)
+                // (Not where it is still being painted.)
+                let room = match self.old.take().and_then(Arc::into_inner) {
+                    Some(Made::ProRes(own)) => Some(own),
+                    _ => None,
+                };
+                Made::ProRes(own.picture_in(data(sample), stop, room).map_err(Why::why)?)
             }
             Decoder::Dv => {
                 let own = paranoid_dv::picture(data(sample)).map_err(|error| Some(why(error)))?;
                 Made::Dv(doubled(own).map_err(Some)?)
             }
         });
-        self.kept.keep(sample, Some((Arc::clone(&made), pixels)), sample, worth);
+        self.old = self.kept.keep(sample, Some((Arc::clone(&made), pixels)), sample, worth);
         Ok(Some(made))
     }
 
@@ -116,7 +123,9 @@ impl Alone {
     }
 
     pub(crate) fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) {
-        self.kept.let_go_by(pixels, worth);
+        let gone = self.kept.let_go_by(pixels, worth);
+        // With less room than it has for itself, others are to have it, and nothing more will be made here soon.
+        self.old = gone.or(self.old.take()).filter(|_| pixels >= self.kept.most());
     }
 
     pub(crate) fn set_max_pixels(&mut self, pixels: u64) {

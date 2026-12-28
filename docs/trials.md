@@ -742,3 +742,21 @@ samples that differ from each to the next, 1920x1080 painted at its own size fro
 - What is darker than two fifths of white paper is within two steps of 255 of what zimg makes of it, in PQ. In HLG zimg takes each colour to the power
   of 1.2 and not the light of the pixel, which BT.2100 calls an approximation; there the numbers are held against the standard's.
 - Not tried: people's opinion of the curve.
+
+## Faster H.264 and ProRes (2026-12-28)
+
+**Question:** what do the faster decoders of paranoid-codecs `115ae65` bring, with H.264 pictures painted from where they were decoded and up to three begun
+ahead, as with HEVC, and each picture of ProRes made in the memory of the last that was let go of?
+
+**Answer: 1.2 to 1.6 times as many pictures of H.264, and 1.5 to 1.9 times as many of ProRes, where the helper for newer processors runs.** An i7-8650U with
+4 threads, no window, load 0.6 at the start and 4.5 at the end, painted 1920x1080, two runs each. Pictures a second; then median / p95 of one in
+milliseconds, in the first run:
+
+| Film | before | now | before | now |
+|---|---|---|---|---|
+| H.264 1080p, 149 pictures | 50, 44 | 80, 59 | 16.1 / 61.2 | 8.9 / 38.9 |
+| H.264 2160p, 299 | 17, 14 | 25, 21 | 49.7 / 117.4 | 31.2 / 85.4 |
+| ProRes 422 HQ 1080p, 99 | 49, 43 | 74, 71 | 20.5 / 25.8 | 13.5 / 19.8 |
+| ProRes 422 HQ 2160p, 59 | 14, 13 | 26, 24 | 63.4 / 104.9 | 38.0 / 60.0 |
+
+The helper for any processor, now: 71, 49; 22, 19; 63, 54; 20, 18. The second run was slower in most cases, before and now alike: the machine gets warm.

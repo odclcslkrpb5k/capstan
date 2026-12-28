@@ -30,17 +30,17 @@ impl<T> Forward<T> {
         self.kept.get(&sample)?.as_ref().map(|own| &own.0)
     }
 
-    /// Keeps one that was made on the way to another, which itself stays whatever it is worth.
+    /// Keeps one that was made on the way to another, which itself stays whatever it is worth. Gives one back that had to go for it.
     pub(crate) fn keep(
         &mut self,
         sample: usize,
         made: Option<(T, u64)>,
         wanted: usize,
         worth: impl Fn(usize) -> u64,
-    ) {
+    ) -> Option<T> {
         self.kept.insert(sample, made);
         let worth = |own| if own == wanted { u64::MAX } else { worth(own) };
-        self.let_go_by(self.most, worth);
+        self.let_go_by(self.most, worth)
     }
 
     /// Which samples on the way to a picture are worth keeping, and so worth more than being made: those that would still be there at its end,
@@ -66,13 +66,19 @@ impl<T> Forward<T> {
         self.kept.values().flatten().fold(0, |all, own| all.saturating_add(own.1))
     }
 
-    /// Lets go of what is worth least, until no more than so many pixels are held.
-    pub(crate) fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) {
+    /// Lets go of what is worth least, until no more than so many pixels are held. Gives the last of it back, whose memory is of use for another.
+    pub(crate) fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) -> Option<T> {
+        let mut gone = None;
         while self.held() > pixels {
             let there = self.kept.iter().filter(|own| own.1.is_some());
-            let Some(least) = there.map(|own| *own.0).min_by_key(|own| worth(*own)) else { return };
-            self.kept.remove(&least);
+            let Some(least) = there.map(|own| *own.0).min_by_key(|own| worth(*own)) else { break };
+            gone = self.kept.remove(&least).flatten().map(|own| own.0);
         }
+        gone
+    }
+
+    pub(crate) const fn most(&self) -> u64 {
+        self.most
     }
 
     pub(crate) fn set_most(&mut self, pixels: u64) {
@@ -113,6 +119,9 @@ mod tests {
             own.keep(sample, Some((sample, 10)), 0, |own| u64::try_from(own).unwrap());
         }
         assert_eq!((own.get(0), own.get(8), own.held()), (Some(&0), Some(&8), 20));
+        // What goes comes back.
+        assert_eq!(own.let_go_by(10, |own| u64::try_from(own).unwrap()), Some(0));
+        own.keep(0, Some((0, 10)), 0, |_| 0);
         // A sample that shows nothing takes no room.
         own.keep(9, None, 9, |_| 0);
         assert_eq!((own.has(9), own.get(9), own.held()), (true, None, 20));

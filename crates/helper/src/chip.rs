@@ -501,7 +501,9 @@ impl<D: Decoder> ChipRun<D> {
                 Done::Shown(own) => {
                     self.kept.keep(sample, Some((Arc::new(own), pixels)), wanted, worth);
                 }
-                Done::None => self.kept.keep(sample, None, wanted, worth),
+                Done::None => {
+                    self.kept.keep(sample, None, wanted, worth);
+                }
                 Done::There => {}
             }
         }
