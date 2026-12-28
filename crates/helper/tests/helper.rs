@@ -804,6 +804,90 @@ fn films_out_of_order_without_times_are_as_exact() {
     }
 }
 
+/// The light of each picture in the order in which they are seen, by the decoder alone.
+#[cfg(feature = "vc1")]
+fn lights(mut run: paranoid_vc1::Run, film: &[u8]) -> Vec<Vec<u8>> {
+    // After the name of the list of samples; each has a name and its length before it, and an even place.
+    let mut at = film.windows(4).position(|own| own == b"movi").unwrap() + 4;
+    let mut samples = Vec::new();
+    while film[at..].starts_with(b"00dc") {
+        let long = u32::from_le_bytes(film[at + 4..at + 8].try_into().unwrap());
+        let long = usize::try_from(long).unwrap();
+        samples.push(&film[at + 8..at + 8 + long]);
+        at += 8 + long.next_multiple_of(2);
+    }
+    for sample in &samples {
+        run.push(sample).unwrap();
+    }
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let mut all = vec![Vec::new(); samples.len()];
+    for sample in 0..samples.len() {
+        // The last one that others are made of has its place at the end.
+        let place = run.place(sample).unwrap_or(samples.len() - 1);
+        let own = run.picture(sample, |own| samples[own], &never).unwrap().unwrap();
+        all[place].clone_from(&own.planes[0].samples);
+    }
+    all
+}
+
+/// Windows Media Video 9 and VC-1, whose settings are what the film's description ends with. The pictures of these two films are chance, so
+/// each is known by its light, and some are stored before others that are seen earlier. The first is there as Windows has it too, whose
+/// times are whole milliseconds, and are those of decoding.
+#[test]
+#[cfg(feature = "vc1")]
+fn films_of_vc1_are_as_exact() {
+    use paranoid_vc1::{Limits, Run};
+    let folder = Folder::new("vc1");
+    let wmv3 = bytes(include_str!("../films/wmv3.avi.hex"));
+    let wvc1 = bytes(include_str!("../films/wvc1.avi.hex"));
+    // Where the description ends with it: after its 40 bytes, in a chunk of its own.
+    let setup = |film: &[u8]| {
+        let at = film.windows(4).position(|own| own == b"strf").unwrap() + 4;
+        let long = usize::from(film[at]);
+        film[at + 44..at + 4 + long].to_vec()
+    };
+    let mut simple = Run::new(Limits::default());
+    simple.setup_simple(&setup(&wmv3), (46, 64)).unwrap();
+    let simple = lights(simple, &wmv3);
+    let mut advanced = Run::new(Limits::default());
+    advanced.setup(&setup(&wvc1)).unwrap();
+    let advanced = lights(advanced, &wvc1);
+    let asf = bytes(include_str!("../films/wmv3.wmv.hex"));
+    let exact: fn(u64) -> u64 = begins;
+    let rounded: fn(u64) -> u64 = |own| (begins(own) + 500_000) / 1_000_000 * 1_000_000;
+    for (name, film, lights, size, begins) in [
+        ("wmv3.avi", wmv3, simple.clone(), (46, 64), exact),
+        ("wmv3.wmv", asf, simple, (46, 64), rounded),
+        ("wvc1.avi", wvc1, advanced, (70, 68), exact),
+    ] {
+        let player = Player::new(&folder.film(name, &film));
+        let length = Offset::from_nanos(begins(u64::try_from(lights.len()).unwrap()));
+        let whole = Size::new(size.0, size.1).unwrap();
+        assert_eq!(player.hear(), Event::Film { size: whole, length, drawn_of: None }, "{name}");
+        let count = lights.len();
+        let wanted =
+            (0..count).chain((0..count).rev()).chain((0..count).map(|own| own * 5 % count));
+        for (number, picture) in (1..).zip(wanted) {
+            let at = begins(u64::try_from(picture).unwrap());
+            player.want(number, at, Which::Exact, size);
+            let (pixels, from, _) = player.picture(number, size);
+            assert_eq!(from, at, "{name}");
+            // How far it is from each: by BT.601, as so small a film has it.
+            let far = |light: &Vec<u8>| -> u64 {
+                let own = pixels.as_chunks::<4>().0.iter().zip(light);
+                own.map(|([blue, green, red, _], light)| {
+                    let own =
+                        114 * u64::from(*blue) + 587 * u64::from(*green) + 299 * u64::from(*red);
+                    (16 + own * 219 / 255_000).abs_diff(u64::from(*light))
+                })
+                .sum()
+            };
+            let least = lights.iter().map(far).min();
+            assert_eq!(Some(far(&lights[picture])), least, "{name}: picture {picture}");
+        }
+    }
+}
+
 /// That a pixel is as these three say it, or nearly.
 fn is_near(pixels: &[u8], at: usize, wanted: [u8; 3]) {
     let own = &pixels[at * 4..at * 4 + 3];

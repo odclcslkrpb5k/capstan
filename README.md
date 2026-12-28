@@ -15,8 +15,8 @@ In priority order, it aims for:
    beginning or at any offset.
 4. **An interface that always answers,** whatever the file, the disk or the decoder is doing.
 
-**Status: begun.** It plays films in MP4, Matroska (`.mkv`, `.webm`), AVI, DV and MPEG's own files (`.mpg`, `.vob`, `.ts`): AV1, VP9, VP8, MPEG-1,
-MPEG-2, MPEG-4 (DivX, Xvid), ProRes and DV, and H.264 and HEVC if built for it, with sound in AC-3, E-AC-3 (Dolby
+**Status: begun.** It plays films in MP4, Matroska (`.mkv`, `.webm`), AVI, Windows Media (`.wmv`), DV and MPEG's own files (`.mpg`, `.vob`, `.ts`): AV1, VP9, VP8, MPEG-1,
+MPEG-2, MPEG-4 (DivX, Xvid), ProRes and DV, and H.264, HEVC and VC-1 (Windows Media Video 9) if built for it, with sound in AC-3, E-AC-3 (Dolby
 Digital), MP2, MP3, Opus, Vorbis, FLAC, ALAC, ADPCM, GSM or not compressed at all, and AAC, DTS (with DTS-HD) and Dolby TrueHD if built for it, and subtitles that are text (SRT, WebVTT, ASS and SSA): `capstan [--at TIME] [--paused] FILE`. A file of sound alone (WAV, AIFF, CAF, AU, FLAC, MP3, AC-3, and AAC and DTS if built for it) is shown as its
 waveform and spectrogram, drawn as measurements, with the numbers of their scales: dB, seconds and Hz. A film plays as
 it is opened, unless `--paused` is given. The space bar plays and stops. Drag the shuttle, or use the keys: left and right for five seconds, `,` and
@@ -33,11 +33,11 @@ built on [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs) and
 `cargo build --release` makes `capstan` and `capstan-helper`, which belong side by side. With `--features capstan-chip/va,capstan-helper/chip` it also makes `capstan-chip`, by which the graphics processor decodes H.264 and HEVC
 where that is too slow without it. `--decode gpu` has it do so from the start, and `--decode cpu` never. That needs libva and libclang to build, and has been tried with Intel's driver only.
 
-H.264, HEVC and AAC are build options, off by default, as they are covered by patents in many countries. So are DTS and TrueHD, which may be. Whether you
+H.264, HEVC and AAC are build options, off by default, as they are covered by patents in many countries. So are DTS, TrueHD and VC-1, which may be. Whether you
 need a licence depends on where you are and what you do with it:
 
 ```sh
-cargo build --release --features capstan-helper/h264,capstan-helper/hevc,capstan-helper/aac,capstan-helper/dts,capstan-helper/truehd
+cargo build --release --features capstan-helper/h264,capstan-helper/hevc,capstan-helper/aac,capstan-helper/dts,capstan-helper/truehd,capstan-helper/vc1
 ```
 
 Then `tools/install` puts it into `~/.local`, with an entry in the desktop's menu; `--prefix DIR` puts it elsewhere, and `--uninstall` removes it.

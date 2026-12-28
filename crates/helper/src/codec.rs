@@ -34,6 +34,11 @@ pub(crate) enum Codec {
     H264,
     #[cfg(feature = "hevc")]
     Hevc,
+    /// Windows Media Video 9 as files have had it, which says little of itself; and its later kind, also on discs.
+    #[cfg(feature = "vc1")]
+    Wmv9,
+    #[cfg(feature = "vc1")]
+    Vc1,
 }
 
 impl Codec {
@@ -54,6 +59,10 @@ impl Codec {
             b"avc1" | b"avc3" => Some(Self::H264),
             #[cfg(feature = "hevc")]
             b"hvc1" | b"hev1" => Some(Self::Hevc),
+            #[cfg(feature = "vc1")]
+            b"wmv3" => Some(Self::Wmv9),
+            #[cfg(feature = "vc1")]
+            b"wvc1" | b"vc-1" => Some(Self::Vc1),
             _ => None,
         }
     }
@@ -66,6 +75,8 @@ impl Codec {
             Self::H264 => true,
             #[cfg(feature = "hevc")]
             Self::Hevc => true,
+            #[cfg(feature = "vc1")]
+            Self::Wmv9 | Self::Vc1 => true,
             Self::Av1 | Self::Mpeg | Self::Vp8 | Self::Vp9 | Self::ProRes | Self::Dv => false,
         }
     }
@@ -81,12 +92,14 @@ impl Codec {
             Self::H264 => 17,
             #[cfg(feature = "hevc")]
             Self::Hevc => 17,
+            #[cfg(feature = "vc1")]
+            Self::Wmv9 | Self::Vc1 => 3,
         }
     }
 
     /// A decoder with what the file says apart from all samples. It holds so many pixels at the most.
     #[cfg_attr(
-        not(any(feature = "h264", feature = "hevc")),
+        not(any(feature = "h264", feature = "hevc", feature = "vc1")),
         expect(clippy::unnecessary_wraps, reason = "the others need nothing more")
     )]
     pub(crate) fn run(
@@ -161,6 +174,23 @@ impl Codec {
                 }
                 Ok(Run::Hevc(Box::new(run)))
             }
+            #[cfg(feature = "vc1")]
+            Self::Wmv9 | Self::Vc1 => {
+                let limits =
+                    paranoid_vc1::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                // It has no use for more than one thread.
+                let mut run = paranoid_vc1::Run::new(limits);
+                match (track.setup(*b"priv"), self) {
+                    (Some(own), Self::Wmv9) => run
+                        .setup_simple(own, track.size)
+                        .map_err(|error| error.why().unwrap_or(Reason::Damaged))?,
+                    // Its samples may say it better, and mostly say it all again.
+                    (Some(own), _) => run.setup(own).unwrap_or_default(),
+                    (None, Self::Wmv9) => return Err(Reason::Damaged),
+                    (None, _) => {}
+                }
+                Ok(Run::Vc1(Box::new(run)))
+            }
         }
     }
 }
@@ -198,6 +228,8 @@ why!(paranoid_prores::Error);
 why!(paranoid_h264::Error);
 #[cfg(feature = "hevc")]
 why!(paranoid_hevc::Error);
+#[cfg(feature = "vc1")]
+why!(paranoid_vc1::Error);
 
 /// What is still to be decoded for a picture.
 #[derive(Debug, Clone, Copy, Default)]
@@ -224,6 +256,8 @@ pub(crate) enum Run {
     ChipHevc(Box<ChipRun<paranoid_hevc::Run>>),
     #[cfg(feature = "hevc")]
     Hevc(Box<paranoid_hevc::Run>),
+    #[cfg(feature = "vc1")]
+    Vc1(Box<paranoid_vc1::Run>),
 }
 
 /// The same for each decoder.
@@ -244,6 +278,8 @@ macro_rules! each {
             Self::ChipHevc($run) => $does,
             #[cfg(feature = "hevc")]
             Self::Hevc($run) => $does,
+            #[cfg(feature = "vc1")]
+            Self::Vc1($run) => $does,
         }
     };
 }
@@ -293,6 +329,8 @@ impl Run {
             Self::ChipHevc(_) => Some(sample),
             #[cfg(feature = "hevc")]
             Self::Hevc(run) => run.place(sample),
+            #[cfg(feature = "vc1")]
+            Self::Vc1(run) => run.place(sample),
         }
     }
 
@@ -375,6 +413,11 @@ impl Run {
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Hevc))
                 .map_err(Why::why),
+            #[cfg(feature = "vc1")]
+            Self::Vc1(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Vc1))
+                .map_err(Why::why),
         };
         made?.ok_or(Some(Reason::Damaged))
     }
@@ -421,6 +464,8 @@ pub(crate) enum Picture {
     SharedHevc(Arc<paranoid_hevc::Picture>),
     #[cfg(feature = "hevc")]
     Hevc(paranoid_hevc::Picture),
+    #[cfg(feature = "vc1")]
+    Vc1(paranoid_vc1::Picture),
 }
 
 impl Picture {
@@ -502,8 +547,35 @@ impl Picture {
             Self::SharedHevc(own) => of_hevc(own, matrix),
             #[cfg(feature = "hevc")]
             Self::Hevc(own) => of_hevc(own, matrix),
+            #[cfg(feature = "vc1")]
+            Self::Vc1(own) => of_vc1(own, matrix),
         }
     }
+}
+
+/// [`Picture::to_paint`] for a picture of VC-1. Some are stored smaller than others of their film, and stretched as they are painted.
+#[cfg(feature = "vc1")]
+fn of_vc1(
+    own: &paranoid_vc1::Picture,
+    matrix: impl Fn(u8) -> u8,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let info = own.info;
+    let (light, colours) = parts(&own.planes, |own| Plane {
+        width: own.width,
+        height: own.height,
+        samples: Samples::Narrow(&own.samples),
+    })?;
+    Ok(capstan_paint::Picture {
+        light,
+        colours,
+        halved: (true, true),
+        depth: 8,
+        // 2 is that it does not say.
+        matrix: matrix(info.colour.map_or(2, |own| own.matrix)),
+        full: info.colour.is_some_and(|own| own.is_full),
+        place: Place::Left,
+        fields: fields(own.motion.is_progressive, own.motion.top_first),
+    })
 }
 
 #[cfg(feature = "h264")]
