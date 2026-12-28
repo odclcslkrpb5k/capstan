@@ -106,6 +106,7 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::ProgramStream => "MPEG program stream, as on discs",
         Container::TransportStream => "MPEG transport stream, as it is broadcast",
         Container::Bare => "pictures alone, in no container",
+        Container::Ogg => "Ogg",
         _ => "another",
     });
     page.row("Type", kind);
@@ -615,7 +616,7 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"alaw" | b"ulaw" => "G.711, a telephone's",
         b"utf8" | b"tx3g" | b"text" => "text",
         b"ass " | b"ssa " => "styled text, SSA or ASS",
-        b"wvtt" => "text, WebVTT",
+        b"wvtt" | b"webv" => "text, WebVTT",
         b"mp4s" => "pictures of text, as DVDs have them",
         b"pgs " => "pictures of text, as Blu-rays have them",
         _ => "not known here",
