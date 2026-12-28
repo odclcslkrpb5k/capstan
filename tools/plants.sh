@@ -243,7 +243,7 @@ plant_subtitles_named_alike() { sed -i 's/^            Some(own) if count(all.le
 plant_languages_of_none() { sed -i 's/^    shared.write_all_at(&texts.languages(), 0)?;$/    texts.languages();/' "$helper_main"; }
 plant_chip_believed() { sed -i 's/^            if !D::is_same(&ours, &made) {$/            if D::is_same(\&made, \&ours) \&\& !D::is_same(\&ours, \&made) {/' "$chip"; }
 plant_steps_of_colours_twice() { sed -i 's/^    let colour_steps = \[blue.checked_sub(steps.0)?,/    let colour_steps = [blue,/' "$chip_hevc"; }
-plant_made_of_what_never_was() { sed -i 's/^        self.run.uses(sample).is_none() || self.run.is_sound(sample)$/        self.run.uses(sample).is_none() || !self.run.is_sound(sample) || sample > 0/' "$chip"; }
+plant_made_of_what_never_was() { sed -i 's/^        self.run.is_sound(sample)$/        self.run.is_sound(sample) || sample > 0/' "$chip"; }
 plant_gone_before_its_last_use() { sed -i 's/^        (\*sample, all.clone())$/        (*sample, all.iter().copied().filter(|own| own < sample).collect())/' "$chip"; }
 plant_more_lie_than_are_told() { sed -i 's/^        while self.0.len() > most {$/        while self.0.len() > most.saturating_add(1) {/' "$chip"; }
 plant_tiles_that_leave_out() { sed -i 's/ != Some(all) {$/ > Some(all) {/' "$coded_hevc"; }
@@ -265,3 +265,4 @@ plant_wave_end_unsaid() { sed -i 's/^                if drawn.known() > told \&\
 plant_more_without_end() { sed -i 's/^                if self.pictured.take().is_some() {$/                if self.pictured.is_some() {/' crates/keeper/src/helper.rs; }
 plant_more_of_any_film() { sed -i 's/Some(Answer::Film { drawn_of: Some(_), .. }))/Some(Answer::Film { .. }))/' crates/keeper/src/helper.rs; }
 plant_sound_in_no_shape() { sed -i 's/^        if self.drawn_of.is_some() { room }/        if self.drawn_of.is_some() { film }/' "$player"; }
+plant_never_made_again() { sed -i 's/^                if is_there(own) \&\& !again.contains(\&own) {$/                if is_there(own) \&\& !again.contains(\&wanted) {/' crates/helper/src/chip.rs; }

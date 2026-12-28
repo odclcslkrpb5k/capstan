@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 54, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 55, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -407,7 +407,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   it. That it does nothing is said beside the controls. How much it gains is in `docs/trials.md`. `auto` is there since 2026-12-28. HEVC goes the same way since 2026-12-28,
   with 8 and 10 bits, and only what a wanted picture is made of is decoded for it, so that a drag does not wait for the rest. All pictures that the driver may need
   later are told to it with each one: it forgets what it knows of any other, and then makes a wrong picture, which only comparing found. Sides over 4096, two depths in
-  one picture and films whose size changes stay with our decoder. While a film plays, the next picture is decoded as this one is painted (2026-12-28), which at 2160p gives up to half as many pictures again. Next: the same choice of pictures for H.264.
+  one picture and films whose size changes stay with our decoder. While a film plays, the next picture is decoded as this one is painted (2026-12-28), which at 2160p gives up to half as many pictures again. H.264 has the same choice of pictures since the same day, and what was made of a picture that is made again is made again too, as a driver knows vectors by places in memory (Eliminate). Films whose frames have their two fields in two samples stay with our decoder.
 
 M0 to M2 need only AV1 and MP4 from paranoid-codecs. M0 needs no container at all.
 

@@ -723,16 +723,71 @@ fn films_of_divx_and_xvid_are_as_exact() {
     }
 }
 
-/// AVI tells no times, and H.264 and HEVC store pictures long before they are seen, over key pictures too.
+/// The same AVI, where only the first sample has the settings of its codec: those of later ones become filler of the same length.
+#[cfg(all(feature = "h264", feature = "hevc"))]
+fn set_once(film: &[u8], kind: fn(u8) -> Unit, filler: u8) -> Vec<u8> {
+    let mut film = film.to_vec();
+    let find = |name: &[u8]| film.windows(4).position(|own| own == name).unwrap();
+    let (from, until) = (find(b"movi"), find(b"idx1"));
+    let begin = [0, 0, 1];
+    let units: Vec<_> = (from..until).filter(|at| film[*at..].starts_with(&begin)).collect();
+    let (mut is_later, mut count) = (false, 0);
+    for at in units.into_iter().map(|at| at + begin.len()) {
+        match kind(film[at]) {
+            Unit::Settings if is_later => {
+                film[at] = filler;
+                count += 1;
+            }
+            Unit::Slice => is_later = true,
+            Unit::Settings | Unit::Other => {}
+        }
+    }
+    assert!(count > 0, "no later settings");
+    film
+}
+
+/// What a part of a sample is, by its first byte.
+#[cfg(all(feature = "h264", feature = "hevc"))]
+enum Unit {
+    Settings,
+    Slice,
+    Other,
+}
+
+/// AVI tells no times, and H.264 and HEVC store pictures long before they are seen, over key pictures too. Some have their settings only once.
 #[test]
 #[cfg(all(feature = "h264", feature = "hevc"))]
 fn films_out_of_order_without_times_are_as_exact() {
     let folder = Folder::new("untimed");
+    let h264 = bytes(include_str!("../films/h264-open.avi.hex"));
+    let hevc = bytes(include_str!("../films/hevc-open.avi.hex"));
+    // ITU-T H.264, table 7-1: 7 and 8 are settings, 12 is filler.
+    let h264_once = set_once(
+        &h264,
+        |own| match own & 31 {
+            7 | 8 => Unit::Settings,
+            1..=5 => Unit::Slice,
+            _ => Unit::Other,
+        },
+        12,
+    );
+    // ITU-T H.265, table 7-1: 32 to 34 are settings, 38 is filler.
+    let hevc_once = set_once(
+        &hevc,
+        |own| match own >> 1 {
+            32..=34 => Unit::Settings,
+            0..=31 => Unit::Slice,
+            _ => Unit::Other,
+        },
+        38 << 1,
+    );
     for (name, film) in [
-        ("h264.avi", include_str!("../films/h264-open.avi.hex")),
-        ("hevc.avi", include_str!("../films/hevc-open.avi.hex")),
+        ("h264.avi", h264),
+        ("hevc.avi", hevc),
+        ("h264-once.avi", h264_once),
+        ("hevc-once.avi", hevc_once),
     ] {
-        let player = Player::new(&folder.film(name, &bytes(film)));
+        let player = Player::new(&folder.film(name, &film));
         let size = Size::new(64, 48).unwrap();
         assert_eq!(
             player.hear(),

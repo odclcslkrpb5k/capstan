@@ -22,18 +22,24 @@ pub(super) fn work(
     data: &[u8],
     room: &mut Room<'_>,
 ) -> Result<Option<Work<Picture>>, Cannot> {
+    let uses: Vec<_> = run.uses(sample).collect();
     let all = run.coded(sample, data).map_err(|_error| Cannot)?;
     let Some(first) = all.first() else { return Ok(None) };
+    // One field alone, whose frame goes on in the next sample: the two would need one surface, and be shown as one.
+    if all.len() == 1 && first.lines != Lines::All {
+        return Err(Cannot);
+    }
     let own = first.sequence;
     let [across, down] = [own.across, own.down].map(|own| own.saturating_mul(SIDE));
     let part = Part::new((across, down), own.crop)?;
     let short = |own: u32| u16::try_from(own).map_err(|_too_large| Cannot);
     let (width, height) = (short(across)?, short(down)?);
-    let surface =
-        room.take((sample, 0), first.held.iter().filter_map(|own| own.sample), MOST_HELD)?;
+    // The second field of a frame can be made of the first, which is told with the others.
+    let most = if all.len() > 1 { MOST_HELD.saturating_sub(1) } else { MOST_HELD };
+    let surface = room.take((sample, orders(&all)), uses.into_iter(), most)?;
     let mut jobs = Vec::new();
     for own in &all {
-        let job = job(own, room, surface).ok_or(Cannot)?;
+        let job = job(own, room, (sample, surface)).ok_or(Cannot)?;
         jobs.push(job.write().map_err(|_malformed| Cannot)?);
     }
     Ok(Some(Work {
@@ -50,15 +56,7 @@ fn picture(all: &[Coded<'_>], part: Part) -> Result<Picture, Cannot> {
     let own = first.sequence;
     let side = |own: usize| u32::try_from(own).map_err(|_too_large| Cannot);
     let (width, height) = (side(part.width)?, side(part.height)?);
-    // Of a field only its own time counts.
-    let mut order = first.order;
-    if let Some(second) = all.get(1) {
-        match second.lines {
-            Lines::Upper => order[0] = second.order[0],
-            Lines::Lower => order[1] = second.order[1],
-            Lines::All => {}
-        }
-    }
+    let order = orders(all);
     let is_apart = first.lines != Lines::All || order[0] != order[1];
     let earlier = if order[0] <= order[1] { Lines::Upper } else { Lines::Lower };
     Ok(Picture {
@@ -79,18 +77,36 @@ fn picture(all: &[Coded<'_>], part: Part) -> Result<Picture, Cannot> {
     })
 }
 
+/// When both fields of a frame are shown.
+fn orders(all: &[Coded<'_>]) -> [i32; 2] {
+    // Of a field only its own time counts.
+    let mut order = all.first().map_or([0; 2], |own| own.order);
+    if let Some(second) = all.get(1) {
+        match second.lines {
+            Lines::Upper => order[0] = second.order[0],
+            Lines::Lower => order[1] = second.order[1],
+            Lines::All => {}
+        }
+    }
+    order
+}
+
 /// None where a film has what such processors do not take, or what cannot be.
-fn job(own: &Coded<'_>, surfaces: &Room<'_>, surface: u8) -> Option<Job> {
+fn job(own: &Coded<'_>, room: &Room<'_>, (sample, surface): (usize, u8)) -> Option<Job> {
     let first = own.slices.first().filter(|_| own.is_whole)?;
     let one = own.sequence;
     // Pictures of 8 bits, with a colour for each four pixels.
     if one.chroma != 1 || one.is_apart || one.depths != [8; 2] {
         return None;
     }
-    // Of those that are missing, or were made elsewhere, the driver has none.
-    let there = own.held.iter().filter_map(|own| Some((own, surfaces.of(own.sample?)?)));
-    let there: Vec<_> = there.collect();
-    let held = there.iter().map(|(own, surface)| held(own, *surface)).collect::<Option<_>>()?;
+    // All that lie somewhere are told, whether this one or its film has a use for them now or not: the driver forgets what it knows of others. Of
+    // those that the film holds and that are not there it has none.
+    let of = |sample: usize| own.held.iter().find(|own| own.sample == Some(sample));
+    let itself = of(sample).map(|own| (Some(own), surface, own.order));
+    let others =
+        room.others(sample).map(|(own, surface, order)| (own.and_then(of), surface, order));
+    let there: Vec<_> = others.chain(itself).collect();
+    let held = there.iter().map(held).collect::<Option<_>>()?;
     let slices = own.slices.iter().map(|own| slice(own, &there)).collect::<Option<_>>()?;
     let (order, order_bits) = match one.order {
         paranoid_h264::Order::Told { bits } => (Order::Told, bits),
@@ -176,7 +192,12 @@ fn lines(own: Lines) -> coded::Lines {
     }
 }
 
-fn held(own: &Kept, surface: u8) -> Option<Held> {
+/// One that lies in a surface: as the film holds it, if it does.
+type There<'a> = (Option<&'a Kept>, u8, [i32; 2]);
+
+fn held((own, surface, order): &There<'_>) -> Option<Held> {
+    let (surface, order) = (*surface, *order);
+    let Some(own) = own else { return Some(Held { surface, order, ..Held::default() }) };
     let is_long = own.long != 0;
     let number = if is_long { own.place } else { own.number };
     let lines = match own.short | own.long {
@@ -187,7 +208,7 @@ fn held(own: &Kept, surface: u8) -> Option<Held> {
     Some(Held { surface, number: number.try_into().ok()?, lines, is_long, order: own.order })
 }
 
-fn slice(own: &CodedSlice<'_>, there: &[(&Kept, u8)]) -> Option<Slice> {
+fn slice(own: &CodedSlice<'_>, there: &[There<'_>]) -> Option<Slice> {
     /// Bits of the byte that says what a unit is.
     const KIND: usize = 8;
     let header = &own.header;
@@ -201,7 +222,9 @@ fn slice(own: &CodedSlice<'_>, there: &[(&Kept, u8)]) -> Option<Slice> {
     let [first, second] = array::from_fn(|which| {
         let list = own.lists.get(which)?.iter().enumerate();
         list.map(|(place, from)| {
-            let held = there.iter().position(|own| own.0.sample == Some(from.sample))?;
+            let held = there
+                .iter()
+                .position(|own| own.0.is_some_and(|own| own.sample == Some(from.sample)))?;
             let weights = match &header.balance {
                 Some(own) => own.all.get(which)?.get(place)?.map(|(by, more)| [by, more]),
                 None => [[0; 2]; 3],

@@ -32,7 +32,7 @@ pub(super) fn work(
     };
     let one = own.sequence;
     let part = Part::new(one.size, one.hidden)?;
-    let surface = room.take((sample, own.order), uses.into_iter(), MOST_HELD)?;
+    let surface = room.take((sample, [own.order; 2]), uses.into_iter(), MOST_HELD)?;
     let job = job(&own, room, (sample, surface)).ok_or(Cannot)?;
     let start = Start {
         codec: Codec::Hevc,
@@ -62,11 +62,11 @@ fn job(own: &Coded<'_>, room: &Room<'_>, (sample, surface): (usize, u8)) -> Opti
     }
     // All that lie somewhere are told, whether this one or its film has a use for them now or not.
     let there: Vec<_> = room.others(sample).collect();
-    let held = |(sample, surface, order): &(Option<usize>, u8, i32)| {
+    let held = |(sample, surface, order): &(Option<usize>, u8, [i32; 2])| {
         let said = own.held.iter().find(|own| sample.is_some() && own.sample == *sample);
         Held {
             surface: *surface,
-            order: *order,
+            order: order[0],
             is_long: said.is_some_and(|own| own.is_long),
             is_used: said.is_some_and(|own| own.is_used),
         }
@@ -230,7 +230,7 @@ fn upwards(side: usize) -> impl Iterator<Item = usize> {
 /// `up`: how many bits samples have more than usual; and what the picture's settings add to the steps of colours.
 fn slice(
     own: &CodedSlice,
-    there: &[(Option<usize>, u8, i32)],
+    there: &[(Option<usize>, u8, [i32; 2])],
     (up, steps): (u8, (i8, i8)),
 ) -> Option<Slice> {
     let header = &own.header;

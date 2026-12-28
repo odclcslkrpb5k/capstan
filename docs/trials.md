@@ -582,3 +582,28 @@ only took them away.
 Other work ran at times, so the files cannot be compared with each other. The first version made 48 pictures a second, and a drag through an hour showed 11 in 8 seconds. What
 helped: one transform for both sides, one logarithm for each row and not for each tone, columns on all threads, a wave that is only drawn anew when more of it is known, what was decoded
 kept on both sides of what is seen, and in a drag no more than 8 ms for new columns.
+
+## H.264 by the graphics processor, only what is needed (2026-12-28)
+
+**Question:** can it make H.264 pictures out of turn, each from only those that it is made of, as it does with HEVC?
+
+**Answer: yes, with one more rule.** The first version was right in order and wrong after jumps, in 3 of 8 films made for this. With temporal direct prediction a picture takes its vectors from
+another one, and the driver knows what those point to by a place in memory. If that picture is given up and made again, it has another place. So whatever was made of an earlier one of it is
+made again too (Eliminate: nothing that is stale is held). After that all 8 were the same, and each of the 138 official streams did as before.
+
+**The same streams showed an older fault,** in what was on main before: 5 of them were not the same, all with frames whose two fields are in two samples. Such films are now left to our
+decoder (Engineer). So of 138 streams 99 are the same to the bit, also with 100 jumps between two places, 36 are refused, and 3 were not tried: this trial cannot cut two of them, and one is no
+stream. It is run by hand, as the gate has no graphics processor; the rule itself has a test and a planted bug there.
+
+**What it brings,** the desktop with an i7-6700T (Intel HD Graphics 530, four threads, load 2 to 5), H.264 painted at 1920x1080, before and after by turns, two runs each:
+
+| | 1080p before | after | 2160p before | after |
+|---|---|---|---|---|
+| exact jump, median of 5, ms | 315, 333 | 124, 138 | 587, 911 | 469, 463 |
+| different pictures in a drag over all | 171, 171 | 216, 230 | 43, 44 | 88, 84 |
+| the same over ten seconds | 199, 180 | 225, 223 | 42, 48 | 80, 86 |
+| how far a drag's picture is from the pointer, median, ms of film | 481, 484 | 264, 218 | 427, 414 | 246, 256 |
+| played, pictures a second | 52, 53 | 71, 85 | 43, 45 | 43, 44 |
+
+Nothing changed for near jumps. The start at an offset looked slower at 2160p with 5 each, so it was tried again, 24 each by turns: medians of 8 were 1130, 1203 and 1300 ms before, and 1582, 1270
+and 1135 after, so no difference is seen. (The first picture is our decoder's, as before.)

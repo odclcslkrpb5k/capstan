@@ -1,13 +1,11 @@
-//! Pictures of samples in a row from something that only goes forward, such as a graphics processor: what is made on the way is kept, so that
-//! nobody has to go back for it as long as there is room.
+//! Pictures of samples in a row from something that makes them on the way to others, such as a graphics processor: they are kept, so that nobody
+//! has to go back for them as long as there is room.
 
 #[cfg(any(feature = "chip", test))]
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 #[cfg(any(feature = "chip", test))]
 use std::collections::BTreeSet;
-#[cfg(any(feature = "chip", test))]
-use std::ops::RangeInclusive;
 
 /// The pictures that are kept, by the numbers of their samples.
 #[derive(Debug)]
@@ -82,59 +80,9 @@ impl<T> Forward<T> {
     }
 }
 
-/// The samples to go through for a picture, where the next one that can be made is `next`. Before that nothing can be made but by
-/// beginning again, at the first sample.
-#[cfg(any(feature = "chip", test))]
-pub(crate) fn way(next: Option<usize>, wanted: usize) -> RangeInclusive<usize> {
-    next.filter(|own| *own <= wanted).unwrap_or(0)..=wanted
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Goes to a picture as the chip would, and says which were made. Each is worth more the nearer it is to `at`.
-    fn go(
-        own: &mut Forward<usize>,
-        next: &mut Option<usize>,
-        wanted: usize,
-        at: usize,
-    ) -> Vec<usize> {
-        if own.has(wanted) {
-            return Vec::new();
-        }
-        let gone: Vec<_> = way(*next, wanted).collect();
-        for sample in &gone {
-            own.keep(*sample, Some((*sample, 10)), wanted, |own| {
-                !u64::try_from(own.abs_diff(at).max(1)).unwrap()
-            });
-            *next = sample.checked_add(1);
-        }
-        assert_eq!(own.get(wanted), Some(&wanted));
-        gone
-    }
-
-    #[test]
-    fn it_goes_on_from_where_it_is_and_back_to_the_beginning() {
-        let (mut own, mut next) = (Forward::new(1000), None);
-        assert_eq!(go(&mut own, &mut next, 3, 3), [0, 1, 2, 3]);
-        assert_eq!(go(&mut own, &mut next, 5, 5), [4, 5]);
-        assert_eq!(go(&mut own, &mut next, 2, 2), []);
-        // The chip went elsewhere meanwhile. What is kept needs no chip.
-        next = None;
-        assert!(own.has(4));
-        assert_eq!(go(&mut own, &mut next, 6, 6), [0, 1, 2, 3, 4, 5, 6]);
-    }
-
-    #[test]
-    fn a_drag_back_begins_again_only_once_what_was_kept_is_used_up() {
-        let (mut own, mut next) = (Forward::new(200), None);
-        go(&mut own, &mut next, 99, 99);
-        assert_eq!(own.held(), 200);
-        let begun = (0..100).rev().filter(|at| !go(&mut own, &mut next, *at, *at).is_empty());
-        // Twenty have room, and those on both sides of the pointer are worth the same: so ten are had each time, and 80 are to be had.
-        assert_eq!(begun.count(), 8);
-    }
 
     #[test]
     fn only_what_stays_is_worth_having() {

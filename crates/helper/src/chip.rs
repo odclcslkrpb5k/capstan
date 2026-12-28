@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use capstan_coded::{Call, Made, SURFACES, Start};
 
-use crate::forward::{self, Forward};
+use crate::forward::Forward;
 
 /// It cannot, whatever the reason: nobody can do more about any than decode the film here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,9 +86,8 @@ pub(crate) trait Decoder {
         data: &[u8],
         room: &mut Room<'_>,
     ) -> Result<Option<Work<Self::Picture>>, Cannot>;
-    /// What the picture of a sample is made of. None if nobody says so: then samples are made one after another. Empty too where
-    /// something of it is missing, as [`Self::is_sound`] says.
-    fn uses(&self, sample: usize) -> Option<Vec<usize>>;
+    /// What the picture of a sample is made of. Something may be missing of it, as [`Self::is_sound`] says.
+    fn uses(&self, sample: usize) -> Vec<usize>;
     /// All that it is made of is there.
     fn is_sound(&self, sample: usize) -> bool;
     /// Puts planes into a picture: each with its width and height.
@@ -98,7 +97,7 @@ pub(crate) trait Decoder {
 
 /// Both decoders have the same, each with types of its own.
 macro_rules! decoder {
-    ($codec:ident, $read:expr, $uses:expr) => {
+    ($codec:ident, $read:expr) => {
         impl Decoder for $codec::Run {
             type Picture = $codec::Picture;
             type Error = $codec::Error;
@@ -159,8 +158,8 @@ macro_rules! decoder {
                 $read(self, sample, data, room)
             }
 
-            fn uses(&self, sample: usize) -> Option<Vec<usize>> {
-                $uses(self, sample)
+            fn uses(&self, sample: usize) -> Vec<usize> {
+                self.uses(sample).collect()
             }
 
             fn is_sound(&self, sample: usize) -> bool {
@@ -186,9 +185,9 @@ macro_rules! decoder {
     };
 }
 
-decoder!(paranoid_h264, h264::work, |_: &Self, _| None);
+decoder!(paranoid_h264, h264::work);
 #[cfg(feature = "hevc")]
-decoder!(paranoid_hevc, hevc::work, |own: &Self, sample| Some(own.uses(sample).collect()));
+decoder!(paranoid_hevc, hevc::work);
 
 /// A picture that lies in a surface.
 #[derive(Debug, Clone, Copy)]
@@ -196,14 +195,14 @@ struct Lies {
     /// Its run and its sample.
     own: (u64, usize),
     surface: u8,
-    /// When it is shown, as its codec counts.
-    order: i32,
+    /// When each of its fields is shown, as its codec counts.
+    order: [i32; 2],
 }
 
 /// All pictures that lie in surfaces. What was of use last is at the end.
 ///
 /// With each picture a driver is told which others are held, and may forget what it knows of any other, such as its vectors. So no more are here
-/// than can be told, and a codec whose pictures are made out of turn tells them all.
+/// than can be told, and all are told: pictures are made out of turn.
 #[derive(Debug, Default)]
 pub(crate) struct Surfaces(Vec<Lies>);
 
@@ -215,7 +214,7 @@ impl Surfaces {
     /// One for a picture, beside no more than so many others. For it those go that were of no use for longest and are not to stay.
     fn take(
         &mut self,
-        (own, order): ((u64, usize), i32),
+        (own, order): ((u64, usize), [i32; 2]),
         most: usize,
         stays: impl Fn((u64, usize)) -> bool,
     ) -> Option<u8> {
@@ -244,13 +243,13 @@ pub(crate) struct Room<'a> {
 }
 
 impl Room<'_> {
+    #[cfg(test)]
     fn of(&self, sample: usize) -> Option<u8> {
         self.surfaces.of((self.run, sample))
     }
 
     /// All that lie somewhere, but for one sample's own: each sample, if it is of this run, with its surface and its order.
-    #[cfg(feature = "hevc")]
-    fn others(&self, sample: usize) -> impl Iterator<Item = (Option<usize>, u8, i32)> {
+    fn others(&self, sample: usize) -> impl Iterator<Item = (Option<usize>, u8, [i32; 2])> {
         let others = self.surfaces.0.iter().filter(move |own| own.own != (self.run, sample));
         others.map(|own| ((own.own.0 == self.run).then_some(own.own.1), own.surface, own.order))
     }
@@ -258,7 +257,7 @@ impl Room<'_> {
     /// One for a sample with its order, that is made of these, beside no more than so many others.
     fn take(
         &mut self,
-        (sample, order): (usize, i32),
+        (sample, order): (usize, [i32; 2]),
         held: impl Iterator<Item = usize>,
         most: usize,
     ) -> Result<u8, Cannot> {
@@ -360,19 +359,11 @@ pub(crate) enum Lent {
     /// The program is there. It is told how large pictures are once that is known.
     /// It is not asked for the first picture, which our decoder has sooner than the driver has started (`is_first`).
     Offered { talk: UnixStream, work: File, picture: File, is_first: bool },
-    /// The run that it is at, and that run's next sample, for those that are made one after another; and whether a picture of it was as ours.
-    Running { chip: Chip, at: Option<(u64, usize)>, is_checked: bool },
+    /// And whether a picture of it was as ours.
+    Running { chip: Chip, is_checked: bool },
 }
 
 impl Lent {
-    /// The next sample that it can make of a run, if it is at that.
-    fn next(&self, run: u64) -> Option<usize> {
-        match self {
-            Self::Running { at: Some((own, next)), .. } if *own == run => Some(*next),
-            Self::None | Self::Offered { .. } | Self::Running { .. } => None,
-        }
-    }
-
     /// Whether a picture of a run is there, for others to be made of it.
     fn has(&self, own: (u64, usize)) -> bool {
         match self {
@@ -404,24 +395,12 @@ impl<D: Decoder> ChipRun<D> {
     /// Whether the processor is asked for a sample. What a picture is made of may be missing, as after a film was entered in the middle: such
     /// ones our decoder makes as well as can be.
     fn is_for_it(&self, sample: usize) -> bool {
-        self.run.uses(sample).is_none() || self.run.is_sound(sample)
+        self.run.is_sound(sample)
     }
 
     /// The samples to be made for a picture, in this order: those that it is made of and that are not there, and itself.
     fn way(&self, lent: &Lent, wanted: usize) -> BTreeSet<usize> {
-        let mut way = BTreeSet::from([wanted]);
-        let mut rest = vec![wanted];
-        while let Some(own) = rest.pop() {
-            let Some(uses) = self.run.uses(own) else {
-                return forward::way(lent.next(self.number), wanted).collect();
-            };
-            for own in uses {
-                if !lent.has((self.number, own)) && way.insert(own) {
-                    rest.push(own);
-                }
-            }
-        }
-        way
+        way(wanted, |own| self.run.uses(own), |own| lent.has((self.number, own)))
     }
 
     pub(crate) fn push(&mut self, data: &[u8]) -> Result<Said, D::Error> {
@@ -505,7 +484,7 @@ impl<D: Decoder> ChipRun<D> {
         let lent = Rc::clone(&self.lent);
         let mut lent = lent.borrow_mut();
         let way = self.way(&lent, wanted);
-        let needed = needed(&way, |own| self.run.uses(own).unwrap_or_default());
+        let needed = needed(&way, |own| self.run.uses(own));
         let pixels = self.run.pixels(wanted);
         let worthy = self.kept.worthy(&way, pixels, worth);
         for (done, (sample, needed)) in needed.into_iter().enumerate() {
@@ -533,7 +512,6 @@ impl<D: Decoder> ChipRun<D> {
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
     ) -> Result<Done<D::Picture>, Option<Cannot>> {
-        let next = Some((self.number, sample.saturating_add(1)));
         let mut fresh = Surfaces::default();
         let surfaces = match lent {
             Lent::Running { chip, .. } => &mut chip.surfaces,
@@ -541,25 +519,25 @@ impl<D: Decoder> ChipRun<D> {
         };
         let mut room = Room { surfaces, run: self.number, needed };
         let Some(work) = self.run.read(sample, data(sample), &mut room)? else {
-            if let Lent::Running { at, .. } = lent {
-                *at = next;
-            }
             return Ok(Done::None);
         };
+        // What was made of an earlier one of this sample is no longer right for others, as [`way`] says.
+        room.surfaces
+            .0
+            .retain(|own| own.own.0 != self.number || !self.run.uses(own.own.1).contains(&sample));
         if !matches!(lent, Lent::Running { .. }) {
             let Lent::Offered { talk, work: memory, picture, .. } = std::mem::take(lent) else {
                 return Err(Some(Cannot));
             };
             let chip = Chip::start(talk, memory, picture, work.start, fresh)?;
-            *lent = Lent::Running { chip, at: None, is_checked: false };
+            *lent = Lent::Running { chip, is_checked: false };
         }
-        let Lent::Running { chip, at, is_checked } = lent else { return Err(Some(Cannot)) };
+        let Lent::Running { chip, is_checked } = lent else { return Err(Some(Cannot)) };
         let is_wanted = is_wanted || !*is_checked;
         if chip.start != work.start {
             return Err(Some(Cannot));
         }
         chip.picture(&work.jobs, data(sample), is_wanted)?;
-        *at = next;
         if !is_wanted {
             return Ok(Done::There);
         }
@@ -569,8 +547,7 @@ impl<D: Decoder> ChipRun<D> {
         if !*is_checked {
             let ours = match self.run.picture_told(sample, data, stop, |_| 0, |_| ()) {
                 Err(error) if D::is_stopped(&error) => {
-                    // Nothing is wrong. It is looked at with the next one, from a beginning.
-                    *at = None;
+                    // Nothing is wrong. It is looked at with the next one.
                     return Err(None);
                 }
                 own => own.ok().flatten().ok_or(Cannot)?,
@@ -581,6 +558,36 @@ impl<D: Decoder> ChipRun<D> {
             *is_checked = true;
         }
         Ok(Done::Shown(made))
+    }
+}
+
+/// The samples to be made for a picture. What is there stays as it is, but where something that it was made of is made again: of H.264 a driver
+/// knows by its place in memory what the vectors of a picture point to, and the new one has another place.
+fn way(
+    wanted: usize,
+    uses: impl Fn(usize) -> Vec<usize>,
+    is_there: impl Fn(usize) -> bool,
+) -> BTreeSet<usize> {
+    let mut again = BTreeSet::new();
+    loop {
+        let (mut way, mut there) = (BTreeSet::from([wanted]), BTreeSet::new());
+        let mut rest = vec![wanted];
+        while let Some(own) = rest.pop() {
+            for own in uses(own) {
+                if is_there(own) && !again.contains(&own) {
+                    there.insert(own);
+                } else if way.insert(own) {
+                    rest.push(own);
+                }
+            }
+        }
+        let known = again.len();
+        again
+            .extend(there.into_iter().filter(|own| uses(*own).iter().any(|own| way.contains(own))));
+        // Each time there are more of them, of the few that there are.
+        if again.len() == known {
+            return way;
+        }
     }
 }
 
@@ -706,18 +713,37 @@ mod tests {
         for sample in 0..=MOST {
             let mut room = Room { surfaces: &mut own, run: 0, needed: &nothing };
             // Each is made of the first one.
-            assert!(room.take((sample, 0), [0].into_iter(), MOST).is_ok());
+            assert!(room.take((sample, [0; 2]), [0].into_iter(), MOST).is_ok());
         }
         let needed = BTreeSet::from([1]);
         let mut room = Room { surfaces: &mut own, run: 0, needed: &needed };
-        assert!(room.take((5, 0), [0].into_iter(), MOST).is_ok());
+        assert!(room.take((5, [0; 2]), [0].into_iter(), MOST).is_ok());
         let there: Vec<_> = (0..6).map(|sample| room.of(sample).is_some()).collect();
         assert_eq!(there, [true, true, false, true, true, true]);
         // The same sample of another run is another picture.
         assert_eq!(Room { surfaces: &mut own, run: 1, needed: &nothing }.of(0), None);
         let all: BTreeSet<_> = (0..6).collect();
         let mut room = Room { surfaces: &mut own, run: 0, needed: &all };
-        assert_eq!(room.take((6, 0), [].into_iter(), MOST), Err(Cannot));
+        assert_eq!(room.take((6, [0; 2]), [].into_iter(), MOST), Err(Cannot));
+    }
+
+    /// 4 is made of 0, and 2 of both. If 0 is made again, so is 4; and what has nothing to do with it stays.
+    #[test]
+    fn what_was_made_of_another_one_is_made_again() {
+        let uses = |own: usize| match own {
+            1 => vec![0],
+            4 => vec![0, 1],
+            2 | 3 => vec![0, 4],
+            6 => vec![4, 5],
+            _ => Vec::new(),
+        };
+        let way =
+            |wanted, there: &[usize]| Vec::from_iter(way(wanted, uses, |own| there.contains(&own)));
+        assert_eq!(way(2, &[0, 1, 4]), [2]);
+        assert_eq!(way(2, &[4]), [0, 1, 2, 4]);
+        assert_eq!(way(2, &[1, 4]), [0, 1, 2, 4]);
+        assert_eq!(way(6, &[4]), [5, 6]);
+        assert_eq!(way(6, &[]), [0, 1, 4, 5, 6]);
     }
 
     /// Where 10 is there already, 9 and 11 are still to be made: 10 has to stay while 9 is made.
