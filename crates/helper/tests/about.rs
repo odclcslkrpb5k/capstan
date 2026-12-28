@@ -127,6 +127,22 @@ fn how_pictures_are_coded_and_how_light_they_are_is_told() {
     assert!(encoder.1.contains("x265") && encoder.1.contains(" cll=1000,400"), "{encoder:?}");
 }
 
+/// A tape has no head of its own: its first picture says all.
+#[test]
+fn a_tape_says_what_its_pictures_say() {
+    let film = paranoid_inflate::zlib(&bytes(include_str!("../films/ntsc.dv.z.hex")), 1 << 20).data;
+    let text = told("ntsc.dv", &film).unwrap();
+    has(&text, "", &[("Type", "DV, as it comes from a tape")]);
+    let own = [
+        ("Format", "DV (dvc)"),
+        ("Size", "720 × 480"),
+        ("Samples of colour", "4:1:1, one for each four pixels side by side"),
+        ("Shape of the picture", "16:9"),
+        ("Time code at the beginning", "00:00:00:00"),
+    ];
+    has(&text, "Picture", &own);
+}
+
 #[test]
 fn what_is_no_film_or_not_there_has_a_reason() {
     assert_eq!(told("nothing", b"nothing at all"), Err(Why::Said(Reason::NoFilm)));

@@ -185,6 +185,26 @@ fn sound_of_old_films_is_where_they_have_it() {
     }
 }
 
+/// DV has its sound within the pictures: 1000 waves a second, as loud on both sides.
+#[test]
+fn sound_of_tapes_is_within_their_pictures() {
+    for (name, film) in [
+        ("pal.dv", include_str!("../films/pal.dv.z.hex")),
+        ("ntsc.dv", include_str!("../films/ntsc.dv.z.hex")),
+    ] {
+        let film = Film::new(name, &paranoid_inflate::zlib(&bytes(film), 1 << 20).data);
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(48_000));
+        let heard = all(&mut listener);
+        for at in [0, 1] {
+            let own = side(&heard, at);
+            assert!((0.08..0.13).contains(&loudest(&own[..7000])), "{}", loudest(&own));
+            let ups = own[..7200].windows(2).filter(|own| own[0] < 0.0 && own[1] >= 0.0).count();
+            assert!((149..=150).contains(&ups), "{name}: {ups}");
+        }
+    }
+}
+
 const OLD: [&str; 3] = [
     include_str!("../films/adpcm-ima.mov.hex"),
     include_str!("../films/adpcm-ima.avi.hex"),

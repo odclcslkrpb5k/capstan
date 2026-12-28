@@ -74,8 +74,9 @@ impl Player {
 
     /// The pixels of a picture, its times, and nothing else heard before it.
     fn picture(&self, number: u64, size: (u32, u32)) -> (Vec<u8>, u64, u64) {
-        let Event::Shown { number: shown, from, until, .. } = self.hear() else {
-            panic!("no picture")
+        let heard = self.hear();
+        let Event::Shown { number: shown, from, until, .. } = heard else {
+            panic!("no picture: {heard:?}")
         };
         assert_eq!(shown, number);
         let mut pixels = vec![0; usize::try_from(size.0 * size.1 * 4).unwrap()];
@@ -710,6 +711,112 @@ fn films_of_divx_and_xvid_are_as_exact() {
             };
             assert_eq!((from, until), wanted, "{name}");
         }
+    }
+}
+
+/// AVI tells no times, and H.264 and HEVC store pictures long before they are seen, over key pictures too.
+#[test]
+#[cfg(all(feature = "h264", feature = "hevc"))]
+fn films_out_of_order_without_times_are_as_exact() {
+    let folder = Folder::new("untimed");
+    for (name, film) in [
+        ("h264.avi", include_str!("../films/h264-open.avi.hex")),
+        ("hevc.avi", include_str!("../films/hevc-open.avi.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let size = Size::new(64, 48).unwrap();
+        assert_eq!(player.hear(), Event::Film { size, length: Offset::from_nanos(begins(60)) });
+        let some = [21, 17, 19, 20, 18, 41, 39, 37, 59, 0, 58, 38];
+        let wanted = some.into_iter().chain(0..60).chain((0..60).rev());
+        for (number, picture) in (1..).zip(wanted) {
+            player.want(number, begins(picture), Which::Exact, (64, 48));
+            let (pixels, from, until) = player.picture(number, (64, 48));
+            assert_eq!(number_of(&pixels), picture, "{name}");
+            assert_eq!((from, until), (begins(picture), begins(picture + 1)), "{name}");
+        }
+    }
+}
+
+/// That a pixel is as these three say it, or nearly.
+fn is_near(pixels: &[u8], at: usize, wanted: [u8; 3]) {
+    let own = &pixels[at * 4..at * 4 + 3];
+    assert!(own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 3), "{own:?} for {wanted:?}");
+}
+
+/// How bright 8 bits of a film are on a screen.
+fn on_screen(light: u64) -> u8 {
+    u8::try_from(((light - 16) * 255).div_euclid(219)).unwrap()
+}
+
+/// What cameras and studios record: each picture stands alone. Each has another grey, and any comes at its time, also one after a drag.
+#[test]
+fn films_of_prores_are_as_exact() {
+    let folder = Folder::new("prores");
+    for (name, film) in [
+        ("whole.mov", include_str!("../films/prores.mov.hex")),
+        ("fields.mov", include_str!("../films/prores-fields.mov.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let size = Size::new(96, 64).unwrap();
+        // Ten pictures of 40 ms.
+        let long = Offset::from_nanos(400_000_000);
+        assert_eq!(player.hear(), Event::Film { size, length: long });
+        let wanted = [3, 9, 0, 5].into_iter().chain((0..10).rev());
+        for (number, picture) in (1..).zip(wanted) {
+            let which = if number % 2 == 0 { Which::Near } else { Which::Exact };
+            player.want(number, picture * 40_000_000, which, (96, 64));
+            let (pixels, from, _) = player.picture(number, (96, 64));
+            assert_eq!(from, picture * 40_000_000, "{name}");
+            is_near(&pixels, 32 * 96 + 48, [on_screen(40 + 16 * picture); 3]);
+        }
+    }
+}
+
+/// With a colour for each pixel, 12 bits, and how much is seen through it, which nobody asks for.
+#[test]
+fn prores_with_all_colours_has_them_in_their_places() {
+    let folder = Folder::new("prores-full");
+    let film = bytes(include_str!("../films/prores-full.mov.hex"));
+    let player = Player::new(&folder.film("full.mov", &film));
+    player.hear();
+    player.want(1, 0, Which::Exact, (96, 64));
+    let (pixels, ..) = player.picture(1, (96, 64));
+    // Dark and light, side by side; less blue above, and more of it below.
+    for (x, y, is_light, is_blue) in
+        [(20, 12, false, false), (70, 12, true, false), (20, 50, false, true), (70, 50, true, true)]
+    {
+        let at = (y * 96 + x) * 4;
+        let [blue, green, red] = [0, 1, 2].map(|own| pixels[at + own]);
+        assert_eq!(green > 128, is_light, "{x}, {y}");
+        assert_eq!(blue > red, is_blue, "{x}, {y}: {blue} {green} {red}");
+    }
+}
+
+/// Tapes: how large a picture is seen is told by its own first blocks, and the colours of those with 30 pictures a second lie four pixels apart.
+#[test]
+fn films_of_tapes_are_as_exact() {
+    let folder = Folder::new("tapes");
+    let film = |own| paranoid_inflate::zlib(&bytes(own), 1 << 20).data;
+    let pal = film(include_str!("../films/pal.dv.z.hex"));
+    let player = Player::new(&folder.film("pal.dv", &pal));
+    // 4 by 3 are 704 of its 720 columns.
+    let (size, length) = (Size::new(785, 576).unwrap(), Offset::from_nanos(200_000_000));
+    assert_eq!(player.hear(), Event::Film { size, length });
+    for (number, picture) in (1..).zip([4, 0, 2, 3, 1]) {
+        player.want(number, picture * 40_000_000, Which::Exact, (72, 57));
+        let (pixels, from, _) = player.picture(number, (72, 57));
+        assert_eq!(from, picture * 40_000_000);
+        is_near(&pixels, 28 * 72 + 36, [on_screen(40 + 40 * picture); 3]);
+    }
+    let ntsc = film(include_str!("../films/ntsc.dv.z.hex"));
+    let player = Player::new(&folder.film("ntsc.dv", &ntsc));
+    let Event::Film { size, .. } = player.hear() else { panic!("no film") };
+    assert_eq!(size, Size::new(872, 480).unwrap());
+    // Its third, of light 120, blue 90 and red 170, by BT.601.
+    player.want(1, 70_000_000, Which::Exact, (87, 48));
+    let (pixels, ..) = player.picture(1, (87, 48));
+    for at in [24 * 87 + 1, 24 * 87 + 43, 24 * 87 + 85] {
+        is_near(&pixels, at, [44, 102, 188]);
     }
 }
 

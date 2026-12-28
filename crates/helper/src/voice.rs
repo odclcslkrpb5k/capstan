@@ -39,6 +39,8 @@ pub(crate) enum Voice {
     /// Differences of samples, of so many channels at a rate; and the voice of the first telephones without wires.
     Adpcm(Box<paranoid_adpcm::Decoder>, u32),
     Gsm(Box<paranoid_gsm::Decoder>, u32),
+    /// What is within the pictures of DV.
+    Dv,
     /// Plain samples, with what the film says of how many there are in a second. Those of discs say it themselves.
     Plain(Box<paranoid_pcm::Decoder>, u32),
     #[cfg(feature = "aac")]
@@ -92,6 +94,7 @@ impl Voice {
                 let own = paranoid_adpcm::Decoder::new(track.codec, said.channels, setup).ok()?;
                 Some(Self::Adpcm(Box::new(own), said.rate))
             }
+            b"dvc " => Some(Self::Dv),
             b"ms\0\x31" | b"agsm" => {
                 let own = paranoid_gsm::Decoder::new(track.codec).ok()?;
                 Some(Self::Gsm(Box::new(own), track.sound?.rate))
@@ -120,7 +123,7 @@ impl Voice {
             Self::Opus(_) => return Lead { packets: 0, samples: LEAD_OF_OPUS },
             Self::Vorbis(_) => LEAD_OF_VORBIS,
             // Each packet has all that it needs.
-            Self::Flac(_) | Self::Alac(_) | Self::Plain(..) | Self::Adpcm(..) => 0,
+            Self::Flac(_) | Self::Alac(_) | Self::Plain(..) | Self::Adpcm(..) | Self::Dv => 0,
             Self::Gsm(..) => LEAD_OF_GSM,
             #[cfg(feature = "aac")]
             Self::Aac(_) | Self::AacStream(_) => LEAD,
@@ -141,7 +144,7 @@ impl Voice {
             Self::Plain(own, _) => own.reset(),
             Self::Adpcm(own, _) => own.reset(),
             Self::Gsm(own, _) => own.reset(),
-            Self::Flac(_) | Self::Alac(_) => {}
+            Self::Flac(_) | Self::Alac(_) | Self::Dv => {}
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
             #[cfg(feature = "aac")]
@@ -217,6 +220,7 @@ impl Voice {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 heard.push(small(frame.samples, 1, *rate)?);
             }
+            Self::Dv => heard.extend(dv(bytes)?),
             Self::Plain(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 let places: Vec<_> = frame.places.iter().map(|own| of_plain(*own)).collect();
@@ -328,12 +332,31 @@ const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 /// there. A packet has 160 samples or 320.
 const LEAD_OF_GSM: usize = 25;
 
+/// The sound of a frame of DV, if it has any. Four channels are two pairs: what was recorded, and what was added later.
+fn dv(bytes: &[u8]) -> Result<Option<Heard>, Reason> {
+    let own = match paranoid_dv::sound(bytes) {
+        Ok(own) => own,
+        Err(paranoid_dv::Error::OutOfMemory) => return Err(Reason::TooMuch),
+        Err(_) => return Err(Reason::Damaged),
+    };
+    let Some(own) = own else { return Ok(None) };
+    let places: Vec<_> =
+        [Place::Left, Place::Right].into_iter().cycle().take(own.channels).collect();
+    of_words(&own.samples, if own.channels == 1 { &[Place::Center] } else { &places }, own.rate)
+        .map(Some)
+}
+
 /// Samples of 16 bits, of channels in the order that files of Windows have them in.
 fn small(samples: &[i16], channels: usize, rate: u32) -> Result<Heard, Reason> {
     let places = match channels {
         1 => &[Place::Center][..],
         _ => ORDER.get(..channels).ok_or(Reason::Unsupported)?,
     };
+    of_words(samples, places, rate)
+}
+
+/// Samples of 16 bits, of channels at these places.
+fn of_words(samples: &[i16], places: &[Place], rate: u32) -> Result<Heard, Reason> {
     let mut all = Vec::new();
     all.try_reserve_exact(samples.len()).map_err(|_error| Reason::TooMuch)?;
     all.extend(samples.iter().map(|own| f32::from(*own) / 32_768.0));

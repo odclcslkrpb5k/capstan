@@ -72,21 +72,34 @@ impl Order {
     ) -> usize {
         let Some(own) = self.group(first, make) else { return place };
         let wanted = place.saturating_sub(first);
-        // It is the one stored after the place, or one before. The one after tells which.
-        while own.run.len() <= wanted.saturating_add(1) && own.read(&next) {}
-        let until = own.run.len().min(wanted.saturating_add(2));
-        let near = || (until.saturating_sub(FAR)..until).rev();
-        let found = near().find(|at| own.run.place(*at) == Some(wanted));
-        // Where the film ends, nothing tells where its last ones are.
-        let found = found.or_else(|| near().find(|at| own.run.place(*at).is_none()));
+        // Which it is may only be told by many that are stored after it.
+        let mut found = own.find(Some(wanted), wanted);
+        while found.is_none() && own.run.len() <= wanted.saturating_add(FAR) {
+            let is_more = own.read(&next);
+            found = own.find(Some(wanted), wanted);
+            if !is_more {
+                break;
+            }
+        }
+        // Where the film ends, some decoders do not tell where its last ones are.
+        let found = found.or_else(|| own.find(None, wanted));
         first.saturating_add(found.unwrap_or(wanted))
     }
 }
 
 impl Group {
+    /// The last one that is told to be seen at a place, or that has none, not far from another.
+    fn find(&self, place: Option<usize>, near: usize) -> Option<usize> {
+        let from = near.saturating_sub(FAR);
+        (from..self.run.len()).rev().find(|at| self.run.place(*at) == place)
+    }
+
     /// Reads the head of one more.
     fn read(&mut self, next: &impl Fn(usize) -> Option<Vec<u8>>) -> bool {
-        let Some(bytes) = next(self.first.saturating_add(self.run.len())) else { return false };
+        let Some(bytes) = next(self.first.saturating_add(self.run.len())) else {
+            self.run.end();
+            return false;
+        };
         let before = self.run.len();
         self.run.push(&bytes);
         self.run.len() > before

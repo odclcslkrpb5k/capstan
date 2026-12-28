@@ -10,6 +10,7 @@ use std::fs::File;
 use capstan_talk::{LONGEST_ABOUT, Reason};
 use paranoid_film::{About, Chroma, Colour, Container, Film, Key, Kind, Note, Sound, Track, Value};
 
+use crate::codec::Codec;
 use crate::index::{Index, Most};
 
 /// A film that has no table is gone through up to this size, which takes a second or two. Of a larger one the beginning has to do: this is
@@ -108,6 +109,7 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::Bare => "pictures alone, in no container",
         Container::Ogg => "Ogg",
         Container::Avi => "AVI",
+        Container::Dv => "DV, as it comes from a tape",
         Container::Wav => "WAV",
         Container::Aiff => "AIFF",
         Container::Caf => "Core Audio (CAF)",
@@ -155,6 +157,9 @@ fn of_track(page: &mut Page, index: &Index<'_>, number: usize, track: &Track) {
             first.clear();
         }
         of_coding(page, track, &first);
+        if Codec::of(track.codec) == Some(Codec::Dv) {
+            of_tape(page, &first);
+        }
     }
     if let Some(own) = track.sound {
         of_sound(page, own, is_exact(track.codec));
@@ -242,6 +247,30 @@ fn of_coding(page: &mut Page, track: &Track, first: &[u8]) {
     }
     if let Ok(Some(own)) = track.encoder(first) {
         page.row("Encoder's settings", &own);
+    }
+}
+
+/// What the first picture of DV says of itself.
+fn of_tape(page: &mut Page, first: &[u8]) {
+    let Ok(own) = paranoid_dv::info(first) else { return };
+    let chroma = match own.sampling {
+        paranoid_dv::Sampling::Four11 => "4:1:1, one for each four pixels side by side",
+        paranoid_dv::Sampling::Four20 => "4:2:0, one for each four pixels",
+        paranoid_dv::Sampling::Four22 => "4:2:2, one for each two pixels side by side",
+    };
+    page.row("Samples of colour", chroma);
+    page.row("Shape of the picture", if own.is_wide { "16:9" } else { "4:3" });
+    if let Some(own) = own.recorded {
+        let time = own.time.map_or_else(String::new, |(hours, minutes, seconds)| {
+            format!(" {hours:02}:{minutes:02}:{seconds:02}")
+        });
+        let day = format!("{:04}-{:02}-{:02}", own.year, own.month, own.day);
+        page.row("Recorded", &format!("{day}{time}, by the camera's clock"));
+    }
+    if let Some(own) = own.time_code {
+        let mark = if own.is_drop { ';' } else { ':' };
+        let time = format!("{:02}:{:02}:{:02}", own.hours, own.minutes, own.seconds);
+        page.row("Time code at the beginning", &format!("{time}{mark}{:02}", own.frames));
     }
 }
 
@@ -605,6 +634,7 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"mpgv" => "MPEG-1 or MPEG-2",
         b"mp4v" => "MPEG-4 Part 2",
         b"jpeg" | b"mjpg" | b"mjpa" | b"mjpb" => "Motion JPEG",
+        b"dvc " | b"dvcp" | b"dvpp" | b"dv5n" | b"dv5p" | b"dv50" => "DV",
         b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => "Apple ProRes",
         b"ffv1" => "FFV1",
         b"theo" => "Theora",

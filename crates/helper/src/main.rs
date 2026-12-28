@@ -6,13 +6,13 @@
 //! a byte, and then answers until the player goes away: `docs/plan.md`, section 3.
 
 mod about;
+mod alone;
 #[cfg(feature = "chip")]
 mod chip;
 mod codec;
 #[cfg(test)]
 mod drag;
 mod film;
-#[cfg(feature = "chip")]
 mod forward;
 mod index;
 mod order;

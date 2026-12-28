@@ -35,6 +35,8 @@ paranoid-h264 = { workspace = true, optional = true }
 paranoid-hevc = { workspace = true, optional = true }
 paranoid-flac.workspace = true
 paranoid-gsm.workspace = true
+paranoid-dv.workspace = true
+paranoid-prores.workspace = true
 paranoid-mpa.workspace = true
 paranoid-truehd = { workspace = true, optional = true }
 paranoid-vorbis.workspace = true
@@ -47,6 +49,7 @@ paranoid-subtitles.workspace = true
 paranoid-vp9.workspace = true
 
 [dev-dependencies]
+paranoid-inflate.workspace = true
 capstan-keeper.workspace = true
 rustix.workspace = true
 

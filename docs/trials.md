@@ -528,3 +528,19 @@ So it is worse in two things: the slowest of five near seeks, and a drag at 1080
 
 **A driver forgets what it is not told of.** Pictures made out of turn were wrong at first in 51 of the streams: a picture that is held for later has to be named with
 each one in between, or what the driver knows of its motion is lost.
+
+## ProRes (2026-12-28)
+
+**Question:** is it fast enough to play, and to drag through?
+
+**Answer: to drag through, yes; to play, 1080p with up to 25 pictures a second, and not 2160p.** A desktop with an i7-6700T, 4 of its 8 threads, other programs at work, load 4.4 to 4.9.
+Films of 6 s made for this, ProRes 422 HQ with much noise: 454 Mbit/s at 1080p with 60 pictures a second, and 919 at 2160p with 30. Painted at 1920x1080; `measure`, one run each, median and p95 in ms:
+
+| | 1080p | 2160p |
+|---|---|---|
+| Pictures a second, on | 27.1 | 9.8 |
+| The next picture (n 299 and 149) | 36.4, 40.4 | 98.7, 129.8 |
+| Exact seek (n 5) | 39.7, 44.7 | 144.9, 162.0 |
+| A new picture in a drag over all (n 146 and 70) | 56.1, 81.1 | 119.9, 141.4 |
+
+Each picture stands alone, so an exact seek takes no longer than the next picture at 1080p. Playing would gain from decoding the next one while this one is painted, which is not done yet.

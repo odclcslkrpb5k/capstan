@@ -1,8 +1,12 @@
 //! Pictures of samples in a row from something that only goes forward, such as a graphics processor: what is made on the way is kept, so that
 //! nobody has to go back for it as long as there is room.
 
+#[cfg(any(feature = "chip", test))]
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(any(feature = "chip", test))]
+use std::collections::BTreeSet;
+#[cfg(any(feature = "chip", test))]
 use std::ops::RangeInclusive;
 
 /// The pictures that are kept, by the numbers of their samples.
@@ -43,6 +47,7 @@ impl<T> Forward<T> {
 
     /// Which samples on the way to a picture are worth keeping, and so worth more than being made: those that would still be there at its end,
     /// as each has so many pixels. The wanted one always is.
+    #[cfg(any(feature = "chip", test))]
     pub(crate) fn worthy(
         &self,
         way: &BTreeSet<usize>,
@@ -79,6 +84,7 @@ impl<T> Forward<T> {
 
 /// The samples to go through for a picture, where the next one that can be made is `next`. Before that nothing can be made but by
 /// beginning again, at the first sample.
+#[cfg(any(feature = "chip", test))]
 pub(crate) fn way(next: Option<usize>, wanted: usize) -> RangeInclusive<usize> {
     next.filter(|own| *own <= wanted).unwrap_or(0)..=wanted
 }

@@ -132,7 +132,11 @@ plant_farther_one_offered() { sed -i 's/wish.at >= halfway(from, \*own));/wish.a
 plant_fingers_as_fast_as_a_wheel() { sed -i 's/^const BY_FINGERS: i64 = 1_000_000_000 \/ 180;$/const BY_FINGERS: i64 = 5_000_000_000 \/ 120;/' "$player"; }
 plant_shift_not_slower() { sed -i 's/^const SLOWER: i64 = 10;$/const SLOWER: i64 = 1;/' "$player"; }
 plant_wheel_not_heard() { sed -i 's/^                let at = self.seeker.at().nanos().saturating_add_signed(far);$/                let at = self.seeker.at().nanos().saturating_add_signed(far.min(0));/' "$player"; }
-plant_vp8_in_the_newer_colours() { sed -i 's/^const BT601: u8 = 6;$/const BT601: u8 = 1;/' "$codec"; }
+plant_colours_of_tapes_left_apart() { sed -i 's/^    if own.info.sampling != paranoid_dv/    if own.info.sampling == paranoid_dv/' crates/helper/src/alone.rs; }
+plant_wide_tapes_as_narrow() { sed -i 's/^        (480, true) => (40, 33),$/        (480, true) => (30, 33),/' crates/helper/src/alone.rs; }
+plant_all_colours_as_half() { sed -i 's/^                    halved: (!info.is_full, false),$/                    halved: (true, false),/' crates/helper/src/alone.rs; }
+plant_only_the_next_looked_at() { sed -i 's/ \&\& own.run.len() <= wanted.saturating_add(FAR) {$/ \&\& own.run.len() <= wanted.saturating_add(1) {/' crates/helper/src/order.rs; }
+plant_vp8_in_the_newer_colours() { sed -i 's/^pub(crate) const BT601: u8 = 6;$/pub(crate) const BT601: u8 = 1;/' "$codec"; }
 plant_vp9_unknown() { sed -i 's/^            b"vp09" | b"vp90" => Some(Self::Vp9),$/            b"vp90" => Some(Self::Vp9),/' "$codec"; }
 plant_strip_waits_for_the_end() { sed -i 's/^            slot.is_drag = wish.is_some_and(|own| own.which == Which::Near);$/            slot.is_drag = wish.is_some();/' "$wishes"; }
 plant_turned_the_wrong_way() { sed -i 's/^        self.turn = self.turn.turned(is_back);$/        self.turn = self.turn.turned(!is_back);/' "$player"; }
@@ -251,5 +255,5 @@ plant_truehd_begins_too_late() { sed -i 's/^            Self::TrueHd(_) => paran
 plant_one_hitch_is_slow() { sed -i 's/^const IN_A_ROW: u32 = 2;$/const IN_A_ROW: u32 = 1;/' crates/helper/src/slow.rs; }
 plant_driver_never_waits() { sed -i 's/^        self.when == When::Slow \&\& !self.is_started()$/        self.when == When::AtOnce \&\& !self.is_started()/' crates/keeper/src/chip.rs; }
 plant_slow_unsaid() { sed -i 's/^                if held.is_some()$/                if held.is_none()/' "$helper_main"; }
-plant_counted_as_stored() { sed -i 's/^        let order = (own.is_counted \&\& codec == Codec::Mpeg4)/        let order = (own.is_edited \&\& codec == Codec::Mpeg4)/' "$film"; }
+plant_counted_as_stored() { sed -i 's/^        let order = (own.is_counted \&\& codec.is_out_of_order())/        let order = (own.is_edited \&\& codec.is_out_of_order())/' "$film"; }
 plant_counted_led_pictures() { sed -i 's/^            while self.order.is_some() \&\& first > 0/            while self.order.is_none() \&\& first > 0/' "$film"; }

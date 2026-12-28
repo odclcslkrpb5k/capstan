@@ -1,7 +1,6 @@
 //! The decoders that there are, as one: what the rest of the helper knows of a codec.
 
 use std::num::NonZeroUsize;
-#[cfg(feature = "chip")]
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 
@@ -9,12 +8,13 @@ use capstan_paint::{Fields, Place, Plane, Samples};
 use capstan_talk::{LONGEST_SIDE, Reason};
 use paranoid_film::Track;
 
+use crate::alone::{Alone, Made};
 #[cfg(feature = "chip")]
 use crate::chip::{ChipRun, Shared};
 
 /// The most work for one picture, in about a nanosecond each: ten minutes on one thread. A wish that
 /// replaces this one ends it sooner.
-const WORK: u64 = 600_000_000_000;
+pub(crate) const WORK: u64 = 600_000_000_000;
 
 /// Which decoder a film needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,8 @@ pub(crate) enum Codec {
     Mpeg4,
     Vp8,
     Vp9,
+    ProRes,
+    Dv,
     #[cfg(feature = "h264")]
     H264,
     #[cfg(feature = "hevc")]
@@ -43,11 +45,26 @@ impl Codec {
             // As Matroska has them, or MP4; and as IVF does.
             b"vp08" | b"vp80" => Some(Self::Vp8),
             b"vp09" | b"vp90" => Some(Self::Vp9),
+            b"apco" | b"apcs" | b"apcn" | b"apch" | b"ap4h" | b"ap4x" => Some(Self::ProRes),
+            // One for tapes at home, and others for those of studios. What each is, its pictures say.
+            b"dvc " | b"dvcp" | b"dvpp" | b"dv5n" | b"dv5p" | b"dv50" => Some(Self::Dv),
             #[cfg(feature = "h264")]
             b"avc1" | b"avc3" => Some(Self::H264),
             #[cfg(feature = "hevc")]
             b"hvc1" | b"hev1" => Some(Self::Hevc),
             _ => None,
+        }
+    }
+
+    /// Whether some pictures are stored before others that are seen earlier, in films that tell no times too.
+    pub(crate) fn is_out_of_order(self) -> bool {
+        match self {
+            Self::Mpeg4 => true,
+            #[cfg(feature = "h264")]
+            Self::H264 => true,
+            #[cfg(feature = "hevc")]
+            Self::Hevc => true,
+            Self::Av1 | Self::Mpeg | Self::Vp8 | Self::Vp9 | Self::ProRes | Self::Dv => false,
         }
     }
 
@@ -57,6 +74,7 @@ impl Codec {
             Self::Av1 => 9,
             Self::Mpeg | Self::Mpeg4 => 3,
             Self::Vp8 | Self::Vp9 => 4,
+            Self::ProRes | Self::Dv => 1,
             #[cfg(feature = "h264")]
             Self::H264 => 17,
             #[cfg(feature = "hevc")]
@@ -109,6 +127,8 @@ impl Codec {
                     paranoid_vp9::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
                 Ok(Run::Vp9(Box::new(paranoid_vp9::Run::new(limits).on_threads(threads))))
             }
+            Self::ProRes => Ok(Run::Alone(Box::new(Alone::prores(max_pixels, threads)))),
+            Self::Dv => Ok(Run::Alone(Box::new(Alone::dv(max_pixels)))),
             #[cfg(feature = "h264")]
             Self::H264 => {
                 let limits =
@@ -144,7 +164,7 @@ impl Codec {
 }
 
 /// Errors of all decoders, as what the player is told. None is that the picture is wanted no more.
-trait Why {
+pub(crate) trait Why {
     fn why(self) -> Option<Reason>;
 }
 
@@ -171,6 +191,7 @@ why!(paranoid_mpeg2::Error);
 why!(paranoid_mpeg4::Error);
 why!(paranoid_vp8::Error);
 why!(paranoid_vp9::Error);
+why!(paranoid_prores::Error);
 #[cfg(feature = "h264")]
 why!(paranoid_h264::Error);
 #[cfg(feature = "hevc")]
@@ -191,6 +212,8 @@ pub(crate) enum Run {
     Mpeg4(Box<paranoid_mpeg4::Run>),
     Vp8(Box<paranoid_vp8::Run>),
     Vp9(Box<paranoid_vp9::Run>),
+    /// Those whose pictures each stand alone.
+    Alone(Box<Alone>),
     #[cfg(feature = "h264")]
     H264(Box<paranoid_h264::Run>),
     #[cfg(feature = "chip")]
@@ -210,6 +233,7 @@ macro_rules! each {
             Self::Mpeg4($run) => $does,
             Self::Vp8($run) => $does,
             Self::Vp9($run) => $does,
+            Self::Alone($run) => $does,
             #[cfg(feature = "h264")]
             Self::H264($run) => $does,
             #[cfg(feature = "chip")]
@@ -252,19 +276,32 @@ impl Run {
         each!(self, run => run.push(data).ok().map(|said| said.begins))
     }
 
-    /// As which of all samples one is seen, where the film has no times: `paranoid_mpeg4::Run::place`. The others are taken as they are stored.
+    /// As which of all samples one is seen, where the film has no times: `place` of its decoder. The others are taken as they are stored.
     pub(crate) fn place(&self, sample: usize) -> Option<usize> {
         match self {
             Self::Mpeg4(run) => run.place(sample),
-            Self::Av1(_) | Self::Mpeg(_) | Self::Vp8(_) | Self::Vp9(_) => Some(sample),
+            Self::Av1(_) | Self::Mpeg(_) | Self::Vp8(_) | Self::Vp9(_) | Self::Alone(_) => {
+                Some(sample)
+            }
             #[cfg(feature = "h264")]
-            Self::H264(_) => Some(sample),
+            Self::H264(run) => run.place(sample),
             #[cfg(feature = "chip")]
             Self::Chip(_) => Some(sample),
             #[cfg(all(feature = "chip", feature = "hevc"))]
             Self::ChipHevc(_) => Some(sample),
             #[cfg(feature = "hevc")]
-            Self::Hevc(_) => Some(sample),
+            Self::Hevc(run) => run.place(sample),
+        }
+    }
+
+    /// Says that no more samples come: then all places are known.
+    pub(crate) fn end(&mut self) {
+        match self {
+            #[cfg(feature = "h264")]
+            Self::H264(run) => run.end(),
+            #[cfg(feature = "hevc")]
+            Self::Hevc(run) => run.end(),
+            _ => {}
         }
     }
 
@@ -313,6 +350,9 @@ impl Run {
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Vp9))
                 .map_err(Why::why),
+            Self::Alone(run) => {
+                run.picture_told(sample, data, stop, worth, each).map(|own| own.map(Picture::Alone))
+            }
             #[cfg(feature = "h264")]
             Self::H264(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -354,7 +394,7 @@ impl Run {
 }
 
 /// Which lines of a picture come first, if they are not all of one time.
-const fn fields(is_progressive: bool, top_first: bool) -> Fields {
+pub(crate) const fn fields(is_progressive: bool, top_first: bool) -> Fields {
     match (is_progressive, top_first) {
         (true, _) => Fields::One,
         (false, true) => Fields::UpperFirst,
@@ -369,6 +409,7 @@ pub(crate) enum Picture {
     Mpeg4(paranoid_mpeg4::Picture),
     Vp8(paranoid_vp8::Picture),
     Vp9(paranoid_vp9::Picture),
+    Alone(Rc<Made>),
     #[cfg(feature = "h264")]
     H264(paranoid_h264::Picture),
     /// One that is kept too.
@@ -450,6 +491,7 @@ impl Picture {
             }
             Self::Vp8(own) => of_vp8(own, matrix),
             Self::Vp9(own) => of_vp9(own, matrix),
+            Self::Alone(own) => own.to_paint(matrix),
             #[cfg(feature = "h264")]
             Self::H264(own) => of_h264(own, matrix),
             #[cfg(feature = "chip")]
@@ -588,16 +630,16 @@ fn of_hevc(
 }
 
 /// The number for how BT.601 mixes colours, as ITU-T H.273 has them.
-const BT601: u8 = 6;
+pub(crate) const BT601: u8 = 6;
 
 /// The most bits of a sample that can be painted.
 #[cfg(feature = "h264")]
 const MOST_BITS: u8 = 12;
 
 /// Light, and two colours if there are any.
-type Parts<'a> = (Plane<'a>, Option<[Plane<'a>; 2]>);
+pub(crate) type Parts<'a> = (Plane<'a>, Option<[Plane<'a>; 2]>);
 
-fn parts<L>(layers: &[L], plane: impl Fn(&L) -> Plane<'_>) -> Result<Parts<'_>, Reason> {
+pub(crate) fn parts<L>(layers: &[L], plane: impl Fn(&L) -> Plane<'_>) -> Result<Parts<'_>, Reason> {
     match layers {
         [light] => Ok((plane(light), None)),
         [light, blue, red] => Ok((plane(light), Some([plane(blue), plane(red)]))),

@@ -13,6 +13,7 @@ use capstan_talk::{Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use paranoid_film::{Kind, Sample, Shown, Track};
 
+use crate::alone;
 #[cfg(feature = "chip")]
 use crate::chip::{Lent, Shared};
 use crate::codec::{Codec, Picture, Run};
@@ -214,7 +215,9 @@ impl<'a> Film<'a> {
         let matrix = own.colour.and_then(|own| u8::try_from(own.matrix).ok());
         let look = Look { turn, matrix };
         let (second, shown) = (own.second, (own.starts, own.ends));
-        let order = (own.is_counted && codec == Codec::Mpeg4).then(RefCell::default);
+        let order = (own.is_counted && codec.is_out_of_order()).then(RefCell::default);
+        let is_shapeless = codec == Codec::Dv && own.pixel == (1, 1);
+        let of_file = own.size;
         let mut own = Self {
             index,
             track,
@@ -233,6 +236,13 @@ impl<'a> Film<'a> {
             chip: Default::default(),
         };
         own.end = own.find_end().map_err(|reason| reason.unwrap_or(Reason::Damaged))?;
+        if is_shapeless {
+            // DV says it in its pictures, and mostly nobody else does.
+            let mut first = Vec::new();
+            own.load(0, &mut first)?;
+            let pixel = alone::shape(&first).unwrap_or((1, 1));
+            own.size = seen(of_file, pixel, turn).ok_or(Reason::TooMuch)?;
+        }
         // What is wrong with the film as a whole is said at once, and not of each picture.
         own.new_run()?;
         Ok(own)
