@@ -26,14 +26,14 @@ jobs:
           docker compose run --build --rm check
           docker compose run --rm supply-chain
 
-  # All of them, a part in each job: one takes over a minute. With 46 in each, a job came to its limit (2026-12-27); add parts as they grow.
+  # All of them, a part in each job: one takes over a minute. With 46 in each, a job came to its limit (2026-12-27), and with 30 to 57 minutes (2026-12-28); add parts as they grow.
   planted-bugs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,3 +47,7 @@ jobs:
           export HOST_UID=$(id -u) HOST_GID=$(id -g)
           mapfile -t names < <(grep -E '^[a-z0-9_]+[|]' tools/plants.txt | cut -d'|' -f1 | awk -v part="$PART" -v parts="$PARTS" 'NR % parts == part')
           docker compose run --build --rm prove-checks prove-checks "${names[@]}"
+      # What prove-checks names as its log is gone with the machine.
+      - name: The ends of the logs of what failed
+        if: failure()
+        run: find .cache/plants -name '*.log' -printf '%T@ %p\n' | sort -n | tail -n 3 | cut -d' ' -f2- | xargs -r tail -n 60
