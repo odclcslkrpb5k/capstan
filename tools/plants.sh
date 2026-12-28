@@ -283,3 +283,6 @@ plant_loudness_hides_the_wave() { sed -i 's/^        let is_loud = self.end >= L
 plant_end_of_windows_lost() { sed -i 's/^            all.append(\&mut share.mix_all(frame.samples)?);$/            all.append(\&mut share.mix_all(frame.samples)?.drain(..0).collect());/' "$codecs_of_sound"; }
 plant_gap_in_a_voice_ignored() { sed -i 's/^            paranoid_wma::VOICE => None,$/            paranoid_wma::VOICE => Some(480),/' "$codecs_of_sound"; }
 plant_voice_of_phones_unprepared() { sed -i 's/^            Self::Amr(_) => LEAD_OF_AMR,$/            Self::Amr(_) => LEAD_OF_AMR \/ 9,/' "$codecs_of_sound"; }
+plant_newer_helper_unused() { sed -i 's/^    if is_newer \&\& newer.is_file() { newer }/    if is_newer \&\& newer.is_dir() { newer }/' "$player"; }
+plant_newer_helper_not_installed() { sed -i 's/^  more+=(".newer")$/  :/' tools/install; }
+plant_old_helper_installed() { sed -i 's/ -ot \(.*capstan-helper \]\]\)/ -ef \1/' tools/install; }

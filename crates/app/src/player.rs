@@ -33,6 +33,8 @@ use crate::words;
 
 /// The program that reads films, beside this one.
 const HELPER: &str = "capstan-helper";
+/// The same program, built for processors of x86-64-v3. It decodes and paints faster there, and could not run on others.
+const NEWER_HELPER: &str = "capstan-helper-v3";
 /// The program that has the driver of the graphics processor. It lies beside the helper where the player was built with it.
 const CHIP: &str = "capstan-chip";
 
@@ -324,7 +326,28 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
 }
 
 fn helper() -> io::Result<PathBuf> {
-    Ok(env::current_exe()?.with_file_name(HELPER))
+    Ok(helper_beside(&env::current_exe()?, is_newer()))
+}
+
+/// The helper beside this program that suits the processor, of those that were installed.
+fn helper_beside(own: &Path, is_newer: bool) -> PathBuf {
+    let newer = own.with_file_name(NEWER_HELPER);
+    if is_newer && newer.is_file() { newer } else { own.with_file_name(HELPER) }
+}
+
+/// Whether the processor, and the system on it, can do all that programs for x86-64-v3 use.
+fn is_newer() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    let can = is_x86_feature_detected!("avx2")
+        && is_x86_feature_detected!("bmi1")
+        && is_x86_feature_detected!("bmi2")
+        && is_x86_feature_detected!("f16c")
+        && is_x86_feature_detected!("fma")
+        && is_x86_feature_detected!("lzcnt")
+        && is_x86_feature_detected!("movbe");
+    #[cfg(not(target_arch = "x86_64"))]
+    let can = false;
+    can
 }
 
 /// The buffers for the helper, in the order of their numbers.
@@ -1259,6 +1282,19 @@ mod tests {
         assert_eq!(of(Decode::Cpu), None);
         assert_eq!(of(Decode::Auto), Some(("/a/capstan-chip".into(), When::Slow)));
         assert_eq!(of(Decode::Gpu), Some(("/a/capstan-chip".into(), When::AtOnce)));
+    }
+
+    /// The one for newer processors only where there is such a processor, and only if it was installed.
+    #[test]
+    fn the_helper_suits_the_processor() {
+        let folder = env::temp_dir().join(format!("capstan-helpers-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let own = folder.join("capstan");
+        let name = |is_newer| helper_beside(&own, is_newer).file_name().unwrap().to_owned();
+        assert_eq!([name(true), name(false)], [HELPER, HELPER]);
+        std::fs::write(folder.join(NEWER_HELPER), "").unwrap();
+        assert_eq!([name(true), name(false)], [NEWER_HELPER, HELPER]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// A swipe of an inch, in the many small parts that a touchpad sends it in; and a step of a wheel.

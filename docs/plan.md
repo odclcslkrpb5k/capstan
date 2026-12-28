@@ -101,6 +101,10 @@ capstan (player)                               capstan-helper (one for pictures,
 - **The helper** (`crates/helper`) says what the film is, then answers one wish at a time. A thread
   listens for the next one, which stops the decoder within a frame. A panic over one picture is
   contained, and costs that picture only (Engineer).
+- **There may be a second build of the helper,** `capstan-helper-v3`, for processors of x86-64-v3 ([trials](trials.md)): the same source, 14 to 25% faster. The player starts it
+  where the processor can run it and it is installed, and the other one everywhere else. One program that chooses inside would need `unsafe` (Eliminate). `tools/newer`
+  builds it and runs all tests of the helper with it. It never lies beside a player that was only built, but in a folder that `tools/install` takes it from, and one older than the
+  other helper is left out: so two that do not fit are never a pair (Engineer). Panics are counted in the first build alone, as the source is the same.
 - **Sound has a helper of its own,** the same program, told so. A picture that takes seconds cannot
   keep sound waiting, and a decoder that breaks costs one of the two (Eliminate). The film is opened and
   its index read twice, which is paid after the first picture. It can have 512 MiB of address space.

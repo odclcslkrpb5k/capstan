@@ -42,9 +42,11 @@ step "format" cargo fmt --all --check
 step "clippy" clippy
 step "dependencies" tools/deny
 step "release build" cargo build --workspace --release --all-features --locked
-step "installing" tools/test-install
 step "tests" cargo nextest run --workspace --all-features --locked --no-fail-fast
 step "test floor" rust-checks test-floor --workspace --all-features
+# After the tests, as each planted bug waits for all the steps before the one that finds it.
+step "helper for newer processors" tools/newer --all-features
+step "installing" tools/test-install
 step "without build options" tools/without-options
 # After the tests: a planted bug often adds or removes a panic, and would stop here before its test.
 step "panic sites" panic-sites --check

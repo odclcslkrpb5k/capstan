@@ -29,6 +29,7 @@ grep -qxF "Exec=$root/bin/capstan -- %f" "$entry" || fail "the desktop entry doe
 [[ -f $root/share/icons/hicolor/scalable/apps/capstan.svg ]] || fail "no icon"
 beside=$(dirname "$(readlink -f "$root/bin/capstan")")
 cmp -s "$built/capstan-chip" "$beside/capstan-chip" || fail "the program for the graphics processor is not beside the player"
+cmp -s "$built/newer/capstan-helper-v3" "$beside/capstan-helper-v3" || fail "the helper for newer processors is not beside the player"
 [[ ! -e $prefix/home ]] || fail "something was written outside the folder"
 
 # The player finds its helper through the link.
@@ -47,7 +48,7 @@ helper_runs() {
   while IFS= read -r own; do
     name=""
     if [[ -n $own ]]; then IFS= read -r -d '' name 2>/dev/null <"/proc/$own/cmdline" || true; fi
-    if [[ $name == "$root"/lib/capstan/*/capstan-helper ]]; then return 0; fi
+    if [[ $name == "$root"/lib/capstan/*/capstan-helper?(-v3) ]]; then return 0; fi
   done < <(tr ' ' '\n' <<<"$children")
   return 1
 }
@@ -62,8 +63,13 @@ for own in 2 3; do
   mkdir "$prefix/$own"
   cp "$built/capstan" "$built/capstan-helper" "$prefix/$own/"
   printf '%s' "$own" >>"$prefix/$own/capstan"
+  # One that was built before the others does not fit them.
+  mkdir "$prefix/$own/newer"
+  cp "$built/newer/capstan-helper-v3" "$prefix/$own/newer/"
+  touch -d @1 "$prefix/$own/newer/capstan-helper-v3"
   to_install "$prefix/$own"
   cmp -s "$prefix/$own/capstan" "$root/bin/capstan" || fail "version $own did not take over"
+  [[ ! -e $(dirname "$(readlink -f "$root/bin/capstan")")/capstan-helper-v3 ]] || fail "an old helper came with version $own"
   [[ $(pairs) == 2 ]] || fail "after version $own there are $(pairs) versions, not 2"
   if [[ $own == 2 && ! -x $root/bin/$first ]]; then fail "the version before was taken from those that run it"; fi
 done

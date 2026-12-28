@@ -643,3 +643,29 @@ channel: none was off by 0.0001.
 **Voice,** with two public files of 8,000 samples a second, eight and seven jumps within their speech: each was at its place to 4 ms, and at least 99.5% the same (a voice is made from its own past, so
 that it is never the same to the bit). In one of the two, all music is stored in a way that nobody has published: it is silent, and the controls say so. Its packets' times are right to the sample
 within speech, so they are followed from 5 ms on; those of Professional are 8 to 20 ms off now and then in 10 of 28 public files, and are followed only where a frame is missing.
+
+## A helper for newer processors (2026-12-28)
+
+**Question:** Rust builds for every x86-64 processor since 2003. What is gained by a second helper built for x86-64-v3, which has twice as wide registers and is met in most
+processors from 2013 (Intel) and 2015 (AMD) on?
+
+**Answer: painting takes a quarter to a half of the time, and films play 14 to 25% faster.** The same source; nothing was written for it.
+
+Painting alone, `speed 15`, 1920x1080 on 4 threads, a desktop with an i7-6700T, median / p95 in ms, two runs each by turns; other work began during the second:
+
+| | any processor | x86-64-v3 |
+|---|---|---|
+| from 1080p, 8 bits | 6.2 / 6.2, 9.8 / 11.6 | 1.4 / 1.5, 4.0 / 5.0 |
+| from 1080p, 16 bits | 5.9 / 6.0, 9.7 / 12.9 | 4.0 / 5.0, 3.6 / 7.4 |
+| from 2160p, 8 bits | 9.7 / 10.9, 21.7 / 32.3 | 3.5 / 4.8, 13.0 / 17.6 |
+
+Playing HEVC of 60 pictures a second, as fast as they come: `measure`, painted at 1920x1080, a laptop with an i7-8650U, 4 threads, load 0.3 to 2.7, no window, two runs each by turns. Both
+with an HEVC decoder that was still being worked on, and begins three pictures ahead. Pictures a second, and ms to the next picture, median / p95:
+
+| | any processor | | x86-64-v3 | |
+|---|---|---|---|---|
+| 1080p, 10 bits | 58, 46 | 11.5 / 48, 15.2 / 61 | 66, 57 | 9.5 / 50, 11.1 / 55 |
+| 2160p, 8 bits | 28, 27 | 20.6 / 102, 21.3 / 105 | 34, 32 | 16.3 / 88, 16.3 / 95 |
+| 2160p, 10 bits | 25, 24 | 25.3 / 108, 25.6 / 113 | 28, 28 | 21.1 / 100, 20.9 / 100 |
+
+A program picks between ways to do a thing by itself only with `unsafe`, which is forbidden here. So it is a second program, and the player picks (plan, section 3).

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Builds the helper once more, for processors of x86-64-v3 (Intel from 2013 and AMD from 2015 on, most of them), for tools/install to put
+# beside the other. The player starts it where the processor can run it (docs/plan.md, section 3). Then the helper's tests, all of
+# them, with that build as it is used: optimised. Arguments go to cargo, as `--all-features`: the same as for the release build.
+{
+set -euo pipefail
+IFS=$'\n\t'
+
+cd "$(dirname "$0")/.."
+built=${CARGO_TARGET_DIR:-$PWD/.cache/target}
+# A folder of its own: with other flags cargo would build everything anew in the one of the gate, each time.
+export CARGO_TARGET_DIR=$built/newer RUSTFLAGS="-C target-cpu=x86-64-v3"
+cargo build --package capstan-helper --release --locked "$@"
+# Not beside the player in there: the next `cargo build` would make a player that does not fit it.
+mkdir -p "$built/release/newer"
+install -m 755 "$CARGO_TARGET_DIR/release/capstan-helper" "$built/release/newer/capstan-helper-v3"
+# What x86-64-v3 is, as Linux names it. `abm` is there for lzcnt.
+for own in avx avx2 bmi1 bmi2 f16c fma movbe abm; do
+  if ! grep -m1 '^flags' /proc/cpuinfo | grep -qw "$own"; then
+    printf 'built, and not tested: this processor has no %s\n' "$own"
+    exit 0
+  fi
+done
+cargo nextest run --package capstan-helper --release --locked --no-fail-fast "$@"
+exit
+}

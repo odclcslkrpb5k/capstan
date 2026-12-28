@@ -40,7 +40,9 @@ need a licence depends on where you are and what you do with it:
 cargo build --release --features capstan-helper/h264,capstan-helper/hevc,capstan-helper/aac,capstan-helper/dts,capstan-helper/truehd,capstan-helper/vc1,capstan-helper/wma,capstan-helper/amr
 ```
 
-Then `tools/install` puts it into `~/.local`, with an entry in the desktop's menu; `--prefix DIR` puts it elsewhere, and `--uninstall` removes it.
+`tools/newer` with the same `--features capstan-helper/...` (without the `cargo build --release`) builds the helper once more, for processors from about 2015 on, where it is faster.
+
+Then `tools/install` puts it all into `~/.local`, with an entry in the desktop's menu; `--prefix DIR` puts it elsewhere, and `--uninstall` removes it.
 It takes the programs from `.cache/target/release`, where the gate below leaves them (built with all options), or from the folder that
 `CAPSTAN_PREBUILT` names, as `CAPSTAN_PREBUILT=target/release`.
 
