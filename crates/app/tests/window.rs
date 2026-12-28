@@ -421,6 +421,12 @@ mod window {
                 let own = screen.pixel(window, width - 3, height * 3 / 40);
                 own.starts_with(&[235, 195, 130]).then_some(())
             });
+            // Tones are named at the left, above the controls, where nothing is heard yet: letters are light, and no color.
+            wait_for("a number", || {
+                let near = (3..20).flat_map(|x| (height / 4..height / 2).map(move |y| (x, y)));
+                let mut seen = near.map(|(x, y)| screen.pixel(window, x, y));
+                seen.any(|own| own.iter().all(|own| *own > 150)).then_some(())
+            });
         }
     }
 

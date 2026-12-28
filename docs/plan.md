@@ -1,6 +1,6 @@
 # Plan
 
-Status: draft 55, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
+Status: draft 56, 2026-12-28. Films in MP4 can be dragged through and played, with sound: AV1 and AC-3, and
 as build options H.264, HEVC and AAC. Numbers marked *target* are proposals until M0 has measured what is possible.
 
 ## 1. Goals and how each is judged
@@ -395,7 +395,9 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   - What is not known is left empty and never guessed: the wave of a long file while it is gone through, and what a drag has no time for. A picture with
     gaps passes for the one before, so the player asks again once the pointer rests (Engineer).
   - The helper says that there is more to see; the keeper passes that on once for each picture, and only of files that are drawn (Engineer).
-  - Next: numbers at the scales, which the player will write, as the helper has no fonts (the toolkit is asked for it); a choice of scales.
+  - The numbers at the scales are the player's, as the helper has no fonts: `crates/app/src/scales.rs` asks `crates/graph` where each belongs, so what is drawn
+    and what is written follow one rule (Eliminate). What would lie over another is left out by the toolkit, the ends last.
+  - Next: a choice of scales (Hz in even steps too, and how many seconds are seen).
 - **M6, hardware.** Section 7, beginning with a trial: does the driver work under a filter at all,
   and which calls does it need? It can begin as soon as H.264 exists, before M5 is done. **The trial is done
   (2026-12-27, `docs/trials.md`), and the answer is yes:** all 225 pictures of H.264 are ours to the bit, the driver needs 10 kinds of `ioctl` once it has started,

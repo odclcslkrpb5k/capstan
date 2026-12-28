@@ -5,6 +5,7 @@ mod args;
 mod loud;
 mod pace;
 mod player;
+mod scales;
 mod seek;
 mod subtitles;
 mod words;

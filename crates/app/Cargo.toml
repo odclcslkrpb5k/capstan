@@ -8,6 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+capstan-graph.workspace = true
 capstan-keeper.workspace = true
 capstan-sound.workspace = true
 capstan-talk.workspace = true

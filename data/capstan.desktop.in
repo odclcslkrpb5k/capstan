@@ -2,12 +2,12 @@
 Type=Application
 Name=Capstan
 GenericName=Video Player
-Comment=Play films, and go to any picture of them at once
+Comment=Play films and sound, and go to any moment of them at once
 Exec=@BIN@ -- %f
 TryExec=@BIN@
 Icon=capstan
 StartupWMClass=capstan
 Terminal=false
 Categories=AudioVideo;Video;Player;
-Keywords=video;film;movie;player;
-MimeType=video/mp4;video/quicktime;video/x-matroska;video/webm;video/mpeg;video/mp2t;video/x-msvideo;video/vnd.avi;video/dv;
+Keywords=video;film;movie;player;audio;sound;spectrogram;waveform;
+MimeType=video/mp4;video/quicktime;video/x-matroska;video/webm;video/mpeg;video/mp2t;video/x-msvideo;video/vnd.avi;video/dv;audio/x-wav;audio/vnd.wave;audio/x-aiff;audio/x-caf;audio/basic;audio/flac;audio/mpeg;audio/ac3;audio/mp4;audio/x-matroska;audio/webm;

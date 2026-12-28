@@ -19,13 +19,14 @@ use capstan_time::Offset;
 use paranoid_ui::{
     App, Buffer, Buffers, Button, Dropdown, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key,
     Label, Moment, MouseButton, Options, Panel, Program, Rect, Row, Showing, Shuttle, Shuttling,
-    Size, Stills, Surface, Time, Ui, UiError, Window, WindowId, run,
+    Size, Stills, Surface, SurfaceLabel, Time, Ui, UiError, Window, WindowId, run,
 };
 
 use crate::about::{self, Facts};
 use crate::args::{Decode, Request};
 use crate::loud::{Hearing, MOST, Said, Volume};
 use crate::pace::Pace;
+use crate::scales::{self, Mark};
 use crate::seek::{Asked, Came, Seeker, View, Way};
 use crate::subtitles::{self, Subtitles};
 use crate::words;
@@ -206,6 +207,8 @@ struct Player {
     film: Option<Size>,
     /// If it has no pictures, and what is seen is drawn from its sound, of so many samples a second: as large as the room, whatever its shape.
     drawn_of: Option<Rate>,
+    /// The size of what is drawn that has its numbers.
+    scaled: Option<Size>,
     turn: Quarters,
     /// How much room the window has for pictures, once there is one.
     room: Option<Size>,
@@ -293,6 +296,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
             seeker: Seeker::new(request.at),
             film: None,
             drawn_of: None,
+            scaled: None,
             turn: Quarters::default(),
             room: None,
             asked: None,
@@ -832,7 +836,19 @@ impl Player {
         }
         self.want();
         let Some(ui) = program.window(window) else { return Ok(()) };
+        let size = picture.size;
         ui.show_film(own.surface, picture)?;
+        if let Some(rate) = self.drawn_of
+            && self.scaled.replace(size) != Some(size)
+        {
+            let size = theirs(size).map_or((1, 1), |own| (own.width(), own.height()));
+            let label = |own: Mark| {
+                let ((across, down), (right, low)) = (own.place, own.pivot);
+                SurfaceLabel::new(own.text, across, down).pivot(right, low)
+            };
+            let labels = scales::marks(size, rate).into_iter().map(label);
+            ui.set_labels(own.surface, labels.collect())?;
+        }
         self.coming = Some((picture.buffer, from));
         self.set_controls(program)
     }

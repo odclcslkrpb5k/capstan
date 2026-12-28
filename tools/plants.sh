@@ -266,3 +266,4 @@ plant_more_without_end() { sed -i 's/^                if self.pictured.take().is
 plant_more_of_any_film() { sed -i 's/Some(Answer::Film { drawn_of: Some(_), .. }))/Some(Answer::Film { .. }))/' crates/keeper/src/helper.rs; }
 plant_sound_in_no_shape() { sed -i 's/^        if self.drawn_of.is_some() { room }/        if self.drawn_of.is_some() { film }/' "$player"; }
 plant_never_made_again() { sed -i 's/^                if is_there(own) \&\& !again.contains(\&own) {$/                if is_there(own) \&\& !again.contains(\&wanted) {/' crates/helper/src/chip.rs; }
+plant_scales_without_numbers() { sed -i 's/^            ui.set_labels(own.surface, labels.collect())?;$/            ui.set_labels(own.surface, labels.take(0).collect())?;/' "$player"; }
