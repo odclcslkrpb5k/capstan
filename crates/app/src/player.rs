@@ -49,8 +49,8 @@ const LATE: Duration = Duration::from_millis(250);
 /// A window for a film that cannot be shown.
 const NO_FILM: Size = Size::new(640, 360);
 
-/// The least that a window shows, so that the controls have room.
-const LEAST: Size = Size::new(320, 180);
+/// The least that a window shows, so that the controls have room: with a slider and subtitles their row is some 430 wide.
+const LEAST: Size = Size::new(440, 180);
 
 /// The controls go with the pointer, after this long without a movement.
 const REST: Duration = Duration::from_secs(2);
@@ -375,8 +375,9 @@ fn key(own: Key) -> Option<Message> {
 /// The slider for the volume is so wide at the least: with it, the row still fits in the smallest window.
 const NARROW: i32 = 50;
 
-/// And that for subtitles. What is too long for it is cut, and shown whole in the list.
-const CHOICE: i32 = 110;
+/// And that for subtitles: "Subtitles off" in a font whose letters are all 8 pixels wide needs 134 with its arrow. What is too long for it is
+/// cut, and shown whole in the list.
+const CHOICE: i32 = 150;
 
 /// And so wide at the most, which is enough to set it to a hundredth or two.
 const WIDE: i32 = 150;

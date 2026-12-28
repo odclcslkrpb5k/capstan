@@ -307,7 +307,8 @@ mod window {
         let screen = Screen::new("wheel.ivf", &bytes(GREYS), &["--paused"]);
         let (window, _) = screen.window();
         see_picture(&screen, window, 0);
-        screen.point(window, 200, 100);
+        // Above the controls: a wheel over the slider for the volume is its own.
+        screen.point(window, 200, 40);
         let (up, down) = WHEEL;
         screen.click(down);
         see_picture(&screen, window, 59);
