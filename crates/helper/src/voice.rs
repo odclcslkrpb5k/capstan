@@ -41,8 +41,8 @@ pub(crate) struct Wma {
     rate: u32,
     /// Where its channels are to be heard.
     places: Vec<Place>,
-    /// How many samples its packets' times may be off.
-    loose: usize,
+    /// How many samples its packets' times may be off, if they are.
+    loose: Option<usize>,
     /// In versions 9 and 10: how many samples before the time of the last packet its sound begins, which the packets before it began.
     early: Option<usize>,
     /// Some was stored in a way that nobody has published.
@@ -123,7 +123,7 @@ impl Voice {
                 Some(Self::Adpcm(Box::new(own), said.rate))
             }
             #[cfg(feature = "wma")]
-            b"ms\x01\x60" | b"ms\x01\x61" | b"ms\x01\x62" | b"ms\x01\x63" => {
+            b"ms\x00\x0A" | b"ms\x01\x60" | b"ms\x01\x61" | b"ms\x01\x62" | b"ms\x01\x63" => {
                 Some(Self::Wma(Box::new(Wma::new(track)?)))
             }
             b"dvc " => Some(Self::Dv),
@@ -193,7 +193,7 @@ impl Voice {
     pub(crate) fn wanders(&self) -> Option<usize> {
         match self {
             #[cfg(feature = "wma")]
-            Self::Wma(own) => Some(own.loose),
+            Self::Wma(own) => own.loose,
             _ => None,
         }
     }
@@ -354,11 +354,12 @@ impl Wma {
         let format = paranoid_wma::Format::read(track.setup(*b"priv")?)?;
         let own = paranoid_wma::Decoder::new(&format).ok()?;
         let is_older = matches!(format.tag, paranoid_wma::FIRST | paranoid_wma::SECOND);
-        let loose = if is_older {
+        let loose = match format.tag {
+            // Its times are right, and what is beside them for long is beside the picture.
+            paranoid_wma::VOICE => None,
             // An encoder begins with two frames of nothing.
-            own.lead().div_euclid(2)
-        } else {
-            usize::try_from(format.rate.div_euclid(FRAMES_OF_PRO)).unwrap_or(0)
+            _ if is_older => Some(own.lead().div_euclid(2)),
+            _ => usize::try_from(format.rate.div_euclid(FRAMES_OF_PRO)).ok(),
         };
         let places = speakers(own.speakers(), own.channels());
         let early = (!is_older).then_some(0);
@@ -499,7 +500,7 @@ const ORDER: [Place; 8] = [
     Place::SideRight,
 ];
 
-/// So many frames of versions 9 and 10 are in a second at least: 2048 samples at 32,000 a second. The times of some packets are up to a frame early.
+/// So many frames of versions 9 and 10 are in a second at least: 2048 samples at 32,000 a second. In 10 of 28 public files some packets' times are 8 to 20 ms off.
 #[cfg(feature = "wma")]
 const FRAMES_OF_PRO: u32 = 15;
 

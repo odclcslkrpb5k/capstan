@@ -250,6 +250,42 @@ fn sound_of_later_windows_is_where_its_times_have_it() {
     }
 }
 
+/// Voice, which has 8,000 samples a second and cannot store a tone: very quiet noise, and a buzz that is first louder than 0.05 at sample 8,210, by paranoid-codecs, which
+/// made it. After a jump a voice is not the same to the bit, as it is made from its own past, but it begins where it did.
+#[cfg(feature = "wma")]
+#[test]
+fn a_voice_of_windows_is_where_its_times_have_it() {
+    const BEGINS: usize = 8210;
+    let film = bytes(include_str!("../films/wma-voice.wma.z.hex"));
+    let film = Film::new("voice.wma", &paranoid_inflate::zlib(&film, 1 << 20).data);
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| own.rate.get()), Ok(8000));
+    let own = side(&all(&mut listener), 0);
+    let begins = |own: &[f32]| own.iter().position(|own| own.abs() > 0.05).unwrap();
+    // The file counts in thousandths of a second: 8 samples.
+    assert!(begins(&own).abs_diff(BEGINS) <= 8, "begins at {}", begins(&own));
+    // The noise goes on to the end, which the decoder only hands on once it is told that nothing follows.
+    let end = own.iter().rposition(|own| *own != 0.0).unwrap();
+    assert!((23_900..24_010).contains(&end), "ends at {end}");
+    for from in (4200..8200).step_by(500) {
+        let block = listener.block(u64::try_from(from).unwrap()).unwrap();
+        let begins = from + begins(&side(&block, 0));
+        assert!(begins.abs_diff(BEGINS) <= 8, "from {from}: begins at {begins}");
+    }
+    let ends = |own: &[f32]| own.iter().rposition(|own| own.abs() > 0.05).unwrap();
+    // The same, but from the fourth packet on it is 30 ms later, by its times: that is not taken for their being off.
+    let film = bytes(include_str!("../films/wma-voice-gap.wma.z.hex"));
+    let film = Film::new("gap.wma", &paranoid_inflate::zlib(&film, 1 << 20).data);
+    let late = ends(&side(&all(&mut film.listen()), 0)) - ends(&own);
+    assert!(late.abs_diff(240) <= 8, "{late} samples later");
+    // It ends where it did, when it was come to from a packet that is not the first.
+    for from in (13_500..16_000).step_by(500) {
+        let block = listener.block(u64::try_from(from).unwrap()).unwrap();
+        let ends = (from + ends(&side(&block, 0)), ends(&own));
+        assert!(ends.0.abs_diff(ends.1) <= 8, "from {from}: ends at {ends:?}");
+    }
+}
+
 /// DV has its sound within the pictures: 1000 waves a second, as loud on both sides.
 #[test]
 fn sound_of_tapes_is_within_their_pictures() {

@@ -639,3 +639,7 @@ it was, so the place could not be told exactly.
 In the others 49 jumps came where something is heard: each was at its place to 0.9 ms, and the sound the same to five decimals. Here the decoder says how much of what a packet hands on was begun
 by those before it, so its time can be believed. The three with two channels, one of them Lossless, were also compared with what ffmpeg makes of them, up to their first 1.2 million samples of each
 channel: none was off by 0.0001.
+
+**Voice,** with two public files of 8,000 samples a second, eight and seven jumps within their speech: each was at its place to 4 ms, and at least 99.5% the same (a voice is made from its own past, so
+that it is never the same to the bit). In one of the two, all music is stored in a way that nobody has published: it is silent, and the controls say so. Its packets' times are right to the sample
+within speech, so they are followed from 5 ms on; those of Professional are 8 to 20 ms off now and then in 10 of 28 public files, and are followed only where a frame is missing.
