@@ -44,7 +44,7 @@ paranoid-vp8 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev =
 paranoid-subtitles = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "14becda7bf2fe595e6f0ce87b1f95d529b165ce8" }
 paranoid-vp9 = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "14becda7bf2fe595e6f0ce87b1f95d529b165ce8", features = ["threads"] }
 # Windows.
-paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "1a1ffddab745f2f59b0dc06af499c57cda49fa80" }
+paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "9396d65d913a5cea33aeddd77f9606a0a4f808e9" }
 # The sound server, PipeWire or PulseAudio, over its socket.
 pulseaudio = "=0.3.2"
 # System calls as safe functions.

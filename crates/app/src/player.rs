@@ -394,9 +394,10 @@ fn key(own: Key) -> Option<Message> {
 /// The slider for the volume is so wide at the least: with it, the row still fits in the smallest window.
 const NARROW: i32 = 50;
 
-/// And that for subtitles: "Subtitles off" in a font whose letters are all 8 pixels wide needs 134 with its arrow. What is too long for it is
-/// cut, and shown whole in the list.
-const CHOICE: i32 = 150;
+/// The list of subtitles is as wide as the widest of its names in the user's own font, but no wider than this: a film can call them what
+/// it likes, and the row has to have room for the rest. "Subtitles off" needs 134 where all letters are 8 pixels wide. What is too long
+/// is cut, and shown whole in the list.
+const CHOICE: i32 = 200;
 
 /// And so wide at the most, which is enough to set it to a hundredth or two.
 const WIDE: i32 = 150;
@@ -436,9 +437,11 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     ui.set_tip(track, "Next sound track")?;
     ui.set_visible(track, false)?;
     let texts = Dropdown::new(Vec::new())
+        .fitting(CHOICE)
         .on_change(|keys| Message::Subtitles(Texts::Choose(keys.first().copied().unwrap_or(0))));
-    let texts = ui.add_view(row, texts, Size::new(CHOICE, 0))?;
-    ui.limit_width(texts, CHOICE)?;
+    let texts = ui.add_view(row, texts, Size::new(0, 0))?;
+    // No more than it needs: a dropdown takes a share of what is left otherwise.
+    ui.limit_width(texts, 0)?;
     ui.set_visible(texts, false)?;
     let clock = ui.add_expanding(row, Label::new(words::clock(Offset::default())))?;
     let shuttle = Shuttle::new(0).on_move(Message::Shuttle).on_stills(Message::Stills);
