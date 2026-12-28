@@ -286,6 +286,38 @@ fn a_voice_of_windows_is_where_its_times_have_it() {
     }
 }
 
+/// AMR of phones, narrow and wide: nothing for a second, a buzz for one, and nothing again. Where the buzz is first louder than 200 of 32,768, and from where on there is
+/// silence, is told by paranoid-codecs, which made them. After a jump it is as good as the same.
+#[cfg(feature = "amr")]
+#[test]
+fn a_voice_of_phones_is_where_it_was_said() {
+    const HEARD: f32 = 200.0 / 32_768.0;
+    for (name, film, rate, wanted) in [
+        ("narrow.amr", include_str!("../films/narrow.amr.hex"), 8000, 8044),
+        ("wide.amr", include_str!("../films/wide.amr.hex"), 16_000, 16_124),
+    ] {
+        let film = Film::new(name, &bytes(film));
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(rate));
+        let own = side(&all(&mut listener), 0);
+        let begins = |own: &[f32]| own.iter().position(|own| own.abs() > HEARD).unwrap();
+        assert_eq!(begins(&own), wanted, "{name}");
+        let second = usize::try_from(rate).unwrap();
+        assert!(own[second * 12 / 5..].iter().all(|own| *own == 0.0), "{name}: no silence");
+        // From before the buzz, and from within it.
+        let mut from = |at: usize| side(&listener.block(u64::try_from(at).unwrap()).unwrap(), 0);
+        let near = second * 9 / 10;
+        assert_eq!(near + begins(&from(near)), wanted, "{name}");
+        let within = second * 3 / 2;
+        let (long, block) = (second / 4, from(within));
+        let there = &own[within..within + long];
+        let off: f32 = block.iter().zip(there).map(|(one, two)| (one - two).powi(2)).sum();
+        let loud: f32 = there.iter().map(|own| own.powi(2)).sum();
+        // 40 dB below it. (With nothing before what is wanted, it is 19.)
+        assert!(loud > 0.0 && off < loud / 10_000.0, "{name}: {off} of {loud}");
+    }
+}
+
 /// DV has its sound within the pictures: 1000 waves a second, as loud on both sides.
 #[test]
 fn sound_of_tapes_is_within_their_pictures() {

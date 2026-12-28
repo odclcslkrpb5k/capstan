@@ -21,6 +21,7 @@ hevc = ["dep:paranoid-hevc", "paranoid-film/hevc"]
 vc1 = ["dep:paranoid-vc1"]
 # Its sound, Windows Media Audio.
 wma = ["dep:paranoid-wma"]
+amr = ["dep:paranoid-amr"]
 
 [dependencies]
 capstan-coded = { workspace = true, optional = true }
@@ -46,6 +47,7 @@ paranoid-mpa.workspace = true
 paranoid-truehd = { workspace = true, optional = true }
 paranoid-vorbis.workspace = true
 paranoid-wma = { workspace = true, optional = true }
+paranoid-amr = { workspace = true, optional = true }
 paranoid-mpeg2.workspace = true
 paranoid-mpeg4.workspace = true
 paranoid-opus.workspace = true

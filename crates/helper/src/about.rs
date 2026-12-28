@@ -649,6 +649,9 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"mpga" => "MP2 or MP3",
         // The numbers that Windows has for them.
         b"ms\x01\x60" | b"ms\x01\x61" => "Windows Media Audio",
+        b"ms\x00\x0A" => "Windows Media Audio Voice",
+        b"samr" => "AMR, narrow",
+        b"sawb" => "AMR, wide",
         b"ms\x01\x62" => "Windows Media Audio Professional",
         b"ms\x01\x63" => "Windows Media Audio, lossless",
         b"opus" => "Opus",

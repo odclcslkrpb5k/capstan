@@ -282,3 +282,4 @@ plant_wave_in_pieces() { sed -i 's/^        let from = |own: u32| own.checked_su
 plant_loudness_hides_the_wave() { sed -i 's/^        let is_loud = self.end >= LOUD/        let is_loud = self.end <= LOUD/' crates/helper/src/drawn.rs; }
 plant_end_of_windows_lost() { sed -i 's/^            all.append(\&mut share.mix_all(frame.samples)?);$/            drop(share.mix_all(frame.samples)?);/' "$codecs_of_sound"; }
 plant_gap_in_a_voice_ignored() { sed -i 's/^            paranoid_wma::VOICE => None,$/            paranoid_wma::VOICE => Some(480),/' "$codecs_of_sound"; }
+plant_voice_of_phones_unprepared() { sed -i 's/^            Self::Amr(_) => LEAD_OF_AMR,$/            Self::Amr(_) => LEAD_OF_AMR.min(0),/' "$codecs_of_sound"; }

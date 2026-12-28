@@ -65,6 +65,8 @@ pub(crate) enum Voice {
     /// Differences of samples, of so many channels at a rate; and the voice of the first telephones without wires.
     Adpcm(Box<paranoid_adpcm::Decoder>, u32),
     Gsm(Box<paranoid_gsm::Decoder>, u32),
+    #[cfg(feature = "amr")]
+    Amr(Box<paranoid_amr::Decoder>),
     #[cfg(feature = "wma")]
     Wma(Box<Wma>),
     /// What is within the pictures of DV.
@@ -122,6 +124,10 @@ impl Voice {
                 let own = paranoid_adpcm::Decoder::new(track.codec, said.channels, setup).ok()?;
                 Some(Self::Adpcm(Box::new(own), said.rate))
             }
+            #[cfg(feature = "amr")]
+            b"samr" | b"sawb" => {
+                Some(Self::Amr(Box::new(paranoid_amr::Decoder::new(track.codec).ok()?)))
+            }
             #[cfg(feature = "wma")]
             b"ms\x00\x0A" | b"ms\x01\x60" | b"ms\x01\x61" | b"ms\x01\x62" | b"ms\x01\x63" => {
                 Some(Self::Wma(Box::new(Wma::new(track)?)))
@@ -157,6 +163,8 @@ impl Voice {
             // Each packet has all that it needs.
             Self::Flac(_) | Self::Alac(_) | Self::Plain(..) | Self::Adpcm(..) | Self::Dv => 0,
             Self::Gsm(..) => LEAD_OF_GSM,
+            #[cfg(feature = "amr")]
+            Self::Amr(_) => LEAD_OF_AMR,
             #[cfg(feature = "wma")]
             Self::Wma(_) => LEAD_OF_WMA,
             #[cfg(feature = "aac")]
@@ -178,6 +186,8 @@ impl Voice {
             Self::Plain(own, _) => own.reset(),
             Self::Adpcm(own, _) => own.reset(),
             Self::Gsm(own, _) => own.reset(),
+            #[cfg(feature = "amr")]
+            Self::Amr(own) => own.reset(),
             #[cfg(feature = "wma")]
             Self::Wma(own) => own.own.reset(),
             Self::Flac(_) | Self::Alac(_) | Self::Dv => {}
@@ -293,6 +303,8 @@ impl Voice {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 heard.push(small(frame.samples, 1, *rate)?);
             }
+            #[cfg(feature = "amr")]
+            Self::Amr(own) => heard.push(amr(own, bytes)?),
             #[cfg(feature = "wma")]
             Self::Wma(own) => {
                 let own = own.decode(bytes, after)?;
@@ -382,6 +394,13 @@ impl Wma {
     }
 }
 
+#[cfg(feature = "amr")]
+fn amr(own: &mut paranoid_amr::Decoder, bytes: &[u8]) -> Result<Heard, Reason> {
+    let rate = own.rate();
+    let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+    small(frame.samples, 1, rate)
+}
+
 #[cfg(feature = "dts")]
 fn dts(own: &mut paranoid_dts::Decoder, bytes: &[u8], ends: bool) -> Result<Vec<Heard>, Reason> {
     let mut heard = Vec::new();
@@ -455,6 +474,12 @@ const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 /// How many packets of GSM come before the first that is wanted: a voice is made of what was heard up to 120 samples ago, and its filters go on from
 /// there. A packet has 160 samples or 320.
 const LEAD_OF_GSM: usize = 25;
+
+/// How many packets of AMR come before the first that is wanted: a voice is made of what was heard before, and mostly 30 dB closer to it by then.
+#[cfg(feature = "amr")]
+const LEAD_OF_AMR: usize = 8;
+#[cfg(feature = "amr")]
+const _: () = assert!(paranoid_amr::LEAD == 8, "it needs so many");
 
 /// The sound of a frame of DV, if it has any. Four channels are two pairs: what was recorded, and what was added later.
 fn dv(bytes: &[u8]) -> Result<Option<Heard>, Reason> {
