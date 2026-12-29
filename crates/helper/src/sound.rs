@@ -15,6 +15,7 @@ use paranoid_ac3::Place;
 use paranoid_film::{Kind, Track};
 
 use crate::contained;
+use crate::halves::Halves;
 use crate::index::{Index, Most};
 use crate::voice::{After, Heard, Voice};
 
@@ -81,6 +82,8 @@ pub(crate) struct Sound<'a> {
     /// The first place that is heard, and the first after the film if the file says.
     heard: (i64, Option<i64>),
     voice: Voice,
+    /// Between that and [`Sound::rate`].
+    halves: Halves,
     /// The packet that is decoded next.
     next: usize,
     /// Where what was decoded last ends. None where nothing was that goes before.
@@ -121,8 +124,12 @@ impl<'a> Sound<'a> {
         let (second, starts, ends) = (own.second, own.starts, own.ends);
         let language = own.language.and_then(Language::new);
         let said = own.sound.map_or(0, |own| own.rate);
-        let rate = first_rate(&index, track, &mut voice).or(Rate::new(said));
-        let rate = rate.ok_or(Reason::Unsupported)?;
+        let rate = first_rate(&index, track, &mut voice).filter(|own| Halves::new(*own).is_some());
+        let (halves, rate) = Halves::new(rate.unwrap_or(said)).ok_or(Reason::Unsupported)?;
+        if matches!(voice, Voice::Pieces(_)) && halves.from() != rate.get() {
+            // Of those nobody has files.
+            return Err(Reason::Unsupported);
+        }
         let its = capstan_talk::Track { rate, number, count, language };
         let heard = (place(starts, second, rate), ends.map(|own| place(own, second, rate)));
         // In nanoseconds.
@@ -138,6 +145,7 @@ impl<'a> Sound<'a> {
             late,
             heard,
             voice,
+            halves,
             next: 0,
             end: None,
             given: 0,
@@ -242,11 +250,16 @@ impl<'a> Sound<'a> {
     /// Begins anew, some packets before a place: a decoder needs those for the first that is wanted.
     fn go(&mut self, from: i64) -> Result<(), Reason> {
         self.voice.reset();
+        self.halves.reset();
         (self.given, self.begun) = (0, VecDeque::new());
         self.ready.clear();
         self.end = None;
         let lead = self.voice.lead();
-        let time = time(from.saturating_sub(lead.samples.into()), self.second, self.rate);
+        let time = time(
+            from.saturating_sub(lead.samples.saturating_add(self.halves.lead()).into()),
+            self.second,
+            self.rate,
+        );
         let is_long = self.index.is_long();
         let mut find = |time| {
             let found = self.index.find(self.track, time, &AtomicBool::new(false), &|| ());
@@ -361,6 +374,9 @@ impl<'a> Sound<'a> {
             None if own == 0 && wanders.is_some() => self.early(shown, &heard),
             None => 0,
         };
+        let early = early.saturating_add(self.halves.late());
+        let film = self.index.film();
+        let is_last = film.is_whole() && self.next >= film.count(self.track);
         // Where the next frame would be if nothing said so.
         let mut due = self.end.unwrap_or_else(|| self.place(shown).saturating_sub(early));
         let loose = i64::from(self.rate.get()).saturating_mul(LOOSE).checked_div(1000).unwrap_or(0);
@@ -370,9 +386,10 @@ impl<'a> Sound<'a> {
                 due = self.place(shown).saturating_sub(early);
             }
             // Sound at another rate would be too high or too low, and has no place here.
-            if rate != self.rate.get() {
+            if rate != self.halves.from() {
                 continue;
             }
+            let all = self.halves.go(all, is_last)?;
             let from = self.end.filter(|end| end.abs_diff(due) <= loose.unsigned_abs());
             let piece = Piece { from: from.unwrap_or(due), all };
             due = piece.end();
@@ -437,13 +454,13 @@ fn packet(
 }
 
 /// Samples a second, by the first frames. None where they do not tell.
-fn first_rate(index: &Index<'_>, track: usize, voice: &mut Voice) -> Option<Rate> {
+fn first_rate(index: &Index<'_>, track: usize, voice: &mut Voice) -> Option<u32> {
     if matches!(voice, Voice::Pieces(_)) {
         // Its files say it, and its frames are long.
         return None;
     }
     let packets = (0..FIRST).map_while(|own| packet(index, track, own, voice).ok()?);
-    Rate::new(packets.flat_map(|own| own.heard).map(|own| own.rate).max()?)
+    packets.flat_map(|own| own.heard).map(|own| own.rate).max()
 }
 
 /// How much of each channel goes to the left and to the right.

@@ -105,6 +105,8 @@ pub(crate) enum Voice {
     /// The voices of Flash, for one ear, at a rate.
     Nellymoser(Box<paranoid_nellymoser::Decoder>, u32),
     Speex(Box<paranoid_speex::Decoder>),
+    /// Sound of one bit a sample, as on SACDs: for speakers at these places, at a rate.
+    Dsd(Box<paranoid_dsd::Decoder>, &'static [Place], u32),
     #[cfg(feature = "amr")]
     Amr(Box<paranoid_amr::Decoder>),
     #[cfg(feature = "wma")]
@@ -146,21 +148,7 @@ impl Voice {
                 let own = paranoid_flac::Decoder::new(track.setup(*b"dfLa")?).ok()?;
                 Some(Self::Flac(Box::new(own)))
             }
-            b"TTA1" => {
-                let own =
-                    track.setup(*b"priv").and_then(|own| paranoid_tta::Decoder::new(own).ok());
-                // Matroska may have no more than what it says of every sound.
-                let own = own.or_else(|| {
-                    let own = track.sound?;
-                    let info = paranoid_tta::Info {
-                        channels: usize::try_from(own.channels).ok()?,
-                        rate: own.rate,
-                        depth: own.bits,
-                    };
-                    paranoid_tta::Decoder::of(info).ok()
-                });
-                Some(Self::Tta(Box::new(own?)))
-            }
+            b"TTA1" => Some(Self::Tta(Box::new(true_audio(track)?))),
             b"MAC " => {
                 let own = paranoid_ape::Decoder::new(track.setup(*b"priv")?).ok()?;
                 Some(Self::Pieces(Pieces::new(Slow::Monkey(Box::new(own)))))
@@ -202,6 +190,7 @@ impl Voice {
             b"ms\x00\x0A" | b"ms\x01\x60" | b"ms\x01\x61" | b"ms\x01\x62" | b"ms\x01\x63" => {
                 Some(Self::Wma(Box::new(Wma::new(track)?)))
             }
+            b"DSD " | b"DST " => one_bit(track),
             b"spex" => {
                 let own = match track.setup(*b"priv") {
                     Some(own) => paranoid_speex::Decoder::new(own).ok()?,
@@ -254,6 +243,7 @@ impl Voice {
             Self::Nellymoser(..) => LEAD_OF_NELLYMOSER,
             Self::Gsm(..) => LEAD_OF_GSM,
             Self::Speex(_) => LEAD_OF_SPEEX,
+            Self::Dsd(..) => LEAD_OF_DSD,
             #[cfg(feature = "amr")]
             Self::Amr(_) => LEAD_OF_AMR,
             #[cfg(feature = "wma")]
@@ -278,6 +268,7 @@ impl Voice {
             Self::Adpcm(own, _) => own.reset(),
             Self::Gsm(own, _) => own.reset(),
             Self::Speex(own) => own.reset(),
+            Self::Dsd(own, ..) => own.reset(),
             #[cfg(feature = "amr")]
             Self::Amr(own) => own.reset(),
             #[cfg(feature = "wma")]
@@ -406,6 +397,12 @@ impl Voice {
                 heard.push(small(frame.samples, frame.channels, *rate)?);
             }
             Self::Speex(own) => heard.push(speex(own, bytes)?),
+            Self::Dsd(own, places, rate) => {
+                let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+                let samples = parts(frame.samples, 24)?;
+                let all = Share::new(places, SIDE, SIDE, false).mix_all(&samples)?;
+                heard.push(Heard { rate: *rate, all, at: None });
+            }
             Self::Nellymoser(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 let all = Share::new(one_or_two(1), SIDE, SIDE, false).mix_all(frame.samples)?;
@@ -573,6 +570,10 @@ const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 const LEAD_OF_SPEEX: usize = 50;
 const _: () = assert!(paranoid_speex::LEAD == 50, "it needs so many");
 
+/// How many packets of DSD: a sample is made of the seven bytes before it as well.
+const LEAD_OF_DSD: usize = 1;
+const _: () = assert!(paranoid_dsd::LEAD == 1, "it needs so many");
+
 /// How many packets of Musepack: of version 7 its levels are told as differences, and up to so many frames may pass until all were told anew; and one of
 /// version 8 is heard together with the one before.
 const LEAD_OF_SEVEN: usize = 32;
@@ -601,6 +602,28 @@ fn alac(own: &mut paranoid_alac::Decoder, bytes: &[u8]) -> Result<Heard, Reason>
     let samples = parts(frame.samples, depth)?;
     let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
     Ok(Heard { rate, all, at: None })
+}
+
+fn true_audio(track: &Track) -> Option<paranoid_tta::Decoder> {
+    let own = track.setup(*b"priv").and_then(|own| paranoid_tta::Decoder::new(own).ok());
+    // Matroska may have no more than what it says of every sound.
+    own.or_else(|| {
+        let own = track.sound?;
+        let info = paranoid_tta::Info {
+            channels: usize::try_from(own.channels).ok()?,
+            rate: own.rate,
+            depth: own.bits,
+        };
+        paranoid_tta::Decoder::of(info).ok()
+    })
+}
+
+fn one_bit(track: &Track) -> Option<Voice> {
+    use paranoid_dsd::Form::{Packed, Plain};
+    let said = track.sound?;
+    let form = if track.codec == *b"DST " { Packed } else { Plain };
+    let own = paranoid_dsd::Decoder::new(form, said.channels, said.rate).ok()?;
+    Some(Voice::Dsd(Box::new(own), of_disc(said.channels), said.rate))
 }
 
 /// A frame of TTA.
@@ -745,6 +768,19 @@ fn speex(own: &mut paranoid_speex::Decoder, bytes: &[u8]) -> Result<Heard, Reaso
     Ok(Heard { rate, all, at: None })
 }
 
+/// Where the channels of DSD are, by how many there are (DSDIFF 1.5, 3.2.2, and Sony's DSF 1.01).
+fn of_disc(channels: u32) -> &'static [Place] {
+    use Place::{BackLeft, BackRight, Center, Left, Low, Right};
+    match channels {
+        1 => &[Center],
+        2 => &[Left, Right],
+        3 => &[Left, Right, Center],
+        4 => &[Left, Right, BackLeft, BackRight],
+        5 => &[Left, Right, Center, BackLeft, BackRight],
+        _ => &[Left, Right, Center, Low, BackLeft, BackRight],
+    }
+}
+
 /// Where the channels are of what never has more than two.
 fn one_or_two(channels: usize) -> &'static [Place] {
     if channels == 1 { &[Place::Center] } else { &[Place::Left, Place::Right] }
@@ -835,14 +871,16 @@ const _: () = assert!(paranoid_vorbis::LEAD == 1, "it needs so many");
 #[cfg(feature = "dts")]
 const LEAD_OF_DTS: usize = paranoid_dts::Decoder::LEAD;
 
-/// Whole numbers of so many bits as parts of the loudest there is, which is 1.
+/// Whole numbers of so many bits as parts of the loudest there is, which is 1. One that is beyond them is the loudest: it would come out on the other side.
 fn parts(own: &[i32], depth: u32) -> Result<Vec<f32>, Reason> {
     let up = 32_u32.checked_sub(depth).filter(|own| *own < 32).ok_or(Reason::Damaged)?;
+    let (least, most) = (i32::MIN.wrapping_shr(up), i32::MAX.wrapping_shr(up));
     let mut all = Vec::new();
     all.try_reserve_exact(own.len()).map_err(|_error| Reason::TooMuch)?;
     all.extend(own.iter().map(|own| {
         // As two halves, of which a float has every value: so it is rounded once, where they are added.
-        let [first, second, third, fourth] = own.wrapping_shl(up).to_be_bytes();
+        let [first, second, third, fourth] =
+            (*own).clamp(least, most).wrapping_shl(up).to_be_bytes();
         let high = f32::from(i16::from_be_bytes([first, second])) / 32_768.0;
         let low = f32::from(u16::from_be_bytes([third, fourth])) / 32_768.0 / 65_536.0;
         high + low
@@ -937,6 +975,10 @@ mod tests {
             assert_eq!(own[3].to_bits(), 0.5_f32.to_bits(), "{depth}");
             assert!(own[4] < 0.0 && own[4] >= -1.0 / 128.0, "{depth}: {}", own[4]);
         }
+        // A decoder may give more than it says: that is as loud as can be, and on its own side.
+        let beyond = parts(&[8_388_608, 12_000_000, -8_388_609, i32::MIN], 24).unwrap();
+        assert!(beyond[..2].iter().all(|own| *own > 0.99), "{beyond:?}");
+        assert_eq!(beyond[2..], [-1.0, -1.0]);
         assert_eq!(parts(&[1], 0), Err(Reason::Damaged));
         assert_eq!(parts(&[1], 33), Err(Reason::Damaged));
     }

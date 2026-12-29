@@ -181,7 +181,7 @@ plant_half_a_moment_of_sound() { sed -i 's/^        Poll::Ready(count.saturating
 plant_sound_left_out_not_counted() { sed -i 's/^        (heard >= self.after).then(.*$/        (heard >= self.after).then_some(heard)/' "$store"; }
 plant_aac_always_on() { sed -i 's/^aac = \["dep:paranoid-aac"\]$/default = ["aac"]\n&/' crates/helper/Cargo.toml; }
 plant_aac_begins_too_late() { sed -i 's/^const LEAD: usize = 12;$/const LEAD: usize = 1;/' "$codecs_of_sound"; }
-plant_rate_as_the_file_says() { sed -i 's/&mut voice).or(Rate::new(said));$/\&mut voice).and(Rate::new(said));/' "$sound"; }
+plant_rate_as_the_file_says() { sed -i 's/Halves::new(rate.unwrap_or(said))/Halves::new(rate.map_or(said, |_| said))/' "$sound"; }
 plant_two_programmes_as_one() { sed -i 's/^            return Self((0..places.len()).map(own).collect());$/            return Self((0..1).map(own).collect());/' "$sound"; }
 plant_sides_swapped() { sed -i 's/^\( \{16\}let places: Vec<_> = frame.places.iter()\)\(.map(|own| of_aac(\*own)).collect();\)$/\1.rev()\2/' "$codecs_of_sound"; }
 plant_too_little_in_hand() { sed -i 's/^pub(crate) const BUFFER: Duration = Duration::from_millis(400);$/pub(crate) const BUFFER: Duration = Duration::from_millis(100);/' "$server"; }
@@ -316,7 +316,7 @@ plant_emphasis_of_another_curve() { sed -i 's/pole: 0.6268, zero: 0.1897 /pole: 
 plant_theora_not_known() { sed -i 's/^            b"theo" => Some(Self::Theora),$/            b"thea" => Some(Self::Theora),/' "$codec"; }
 plant_theora_beside_its_colours() { sed -i 's/(own.width < light.width, own.height < light.height)/(own.width > light.width, own.height > light.height)/' "$codec"; }
 plant_dts_express_not_known() { sed -i 's/b"dtsc" | b"dtse" | b"dtsh" | b"dtsl" => {/b"dtsc" | b"dtsf" | b"dtsh" | b"dtsl" => {/' crates/helper/src/voice.rs; }
-plant_tta_not_known() { sed -i 's/^            b"TTA1" => {$/            b"TTA2" => {/' crates/helper/src/voice.rs; }
+plant_tta_not_known() { sed -i 's/^            b"TTA1" => Some/            b"TTA2" => Some/' crates/helper/src/voice.rs; }
 plant_wavpack_of_matroska_not_told_apart() { sed -i 's/if bytes.starts_with(b"wvpk") {/if bytes.len() > 1 {/' crates/helper/src/voice.rs; }
 plant_monkey_passed_not_counted() { sed -i 's/^                passed = end;/                passed = 0;/' crates/helper/src/voice.rs; }
 plant_monkey_last_frame_too_long() { sed -i 's/|own| own.saturating_sub(shown))/|own| own.saturating_add(shown).saturating_add(1))/' crates/helper/src/sound.rs; }
@@ -332,3 +332,8 @@ plant_flash_taken_for_a_telephone() { sed -i 's/paranoid_mpeg4::Run::flash(limit
 plant_flash_voice_not_known() { sed -i 's/Decoder::plain(paranoid_speex::Band::Wide, false)/Decoder::plain(paranoid_speex::Band::Narrow, false)/' crates/helper/src/voice.rs; }
 plant_musepack_seven_not_made_ready() { sed -i 's/^const LEAD_OF_SEVEN: usize = 32;/const LEAD_OF_SEVEN: usize = 1;/' crates/helper/src/voice.rs; }
 plant_long_packet_not_heard() { sed -i 's/^const LONG_PACKET: u32 = 32 << 20;/const LONG_PACKET: u32 = 2 << 20;/' crates/helper/src/sound.rs; }
+plant_too_loud_comes_out_on_the_other_side() { sed -i 's/i32::MAX.wrapping_shr(up))/i32::MAX.wrapping_shr(up.min(1)))/' crates/helper/src/voice.rs; }
+plant_halves_later_than_they_belong() { sed -i 's/early.saturating_add(self.halves.late())/early.saturating_sub(self.halves.late())/' crates/helper/src/sound.rs; }
+plant_halves_end_too_early() { sed -i 's/self.halves.go(all, is_last)/self.halves.go(all, is_last \&\& early < 0)/' crates/helper/src/sound.rs; }
+plant_halves_let_all_tones_through() { sed -i 's/^const SOFT: f64 = 8.0;/const SOFT: f64 = 1.0;/' crates/helper/src/halves.rs; }
+plant_packed_disc_taken_for_plain() { sed -i 's/if track.codec == \*b"DST "/if track.codec == *b"DST_"/' crates/helper/src/voice.rs; }

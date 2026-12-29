@@ -122,6 +122,8 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::Tta => "TTA (True Audio)",
         Container::Ape => "Monkey's Audio",
         Container::Musepack => "Musepack",
+        Container::Dsf => "DSF, as of SACDs",
+        Container::Dsdiff => "DSDIFF, as of SACDs",
         Container::Pgs => "subtitles of a Blu-ray, alone",
         _ => "another",
     });
@@ -351,7 +353,9 @@ fn of_sound(page: &mut Page, own: Sound, is_exact: bool) {
         own => own.to_string(),
     };
     page.row("Channels", &channels);
-    page.row("Sample rate", &format!("{} Hz", grouped(own.rate.into())));
+    // (Of one bit, eight count as one sample, so that a rate is of bytes.)
+    let each = if own.bits == 1 { 8 } else { 1 };
+    page.row("Sample rate", &format!("{} Hz", grouped(u64::from(own.rate).saturating_mul(each))));
     if own.bits > 0 && is_exact {
         page.row("Bits of a sample", &own.bits.to_string());
     }
@@ -641,7 +645,10 @@ fn letters<const COUNT: usize>(own: [u8; COUNT]) -> String {
 fn is_exact(own: [u8; 4]) -> bool {
     let name = codec(own);
     name.starts_with("plain")
-        || matches!(&own, b"fLaC" | b"alac" | b"mlpa" | b"wvpk" | b"TTA1" | b"MAC ")
+        || matches!(
+            &own,
+            b"fLaC" | b"alac" | b"mlpa" | b"wvpk" | b"TTA1" | b"MAC " | b"DSD " | b"DST "
+        )
 }
 
 /// The names that people have for codecs.
@@ -685,6 +692,8 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"ms\x01\x63" => "Windows Media Audio, lossless",
         b"opus" => "Opus",
         b"spex" => "Speex",
+        b"dsd " => "DSD, not compressed",
+        b"dst " => "DST, which is DSD, lossless",
         b"mpc7" => "Musepack, version 7",
         b"mpc8" => "Musepack, version 8",
         b"nell" => "Nellymoser Asao",

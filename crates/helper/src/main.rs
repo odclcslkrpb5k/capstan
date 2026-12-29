@@ -16,6 +16,7 @@ mod drawn;
 mod emphasis;
 mod film;
 mod forward;
+mod halves;
 mod index;
 mod order;
 mod slow;

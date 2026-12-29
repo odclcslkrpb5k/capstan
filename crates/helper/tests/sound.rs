@@ -861,3 +861,161 @@ fn musepack_is_as_its_own_program_has_it() {
         }
     }
 }
+
+/// Bits a second of an SACD.
+const FAST: u32 = 2_822_400;
+
+/// A quarter of a second of nothing, one of the tone, and one of nothing, as an SACD has it: a bit is 1 more often the louder it is.
+fn one_bit(loud: f64) -> Vec<u8> {
+    let (mut first, mut second, mut last) = (0.0, 0.0, 1.0);
+    let bit = |at: u32| {
+        let is_there = (FAST / 4..FAST / 2).contains(&at);
+        let turn = (f64::from(at) / f64::from(FAST) * 1000.0 * std::f64::consts::TAU).sin();
+        first += if is_there { loud * turn } else { 0.0 } - last;
+        second += first - last;
+        last = if second >= 0.0 { 1.0 } else { -1.0 };
+        u8::from(last > 0.0)
+    };
+    let all: Vec<_> = (0..FAST / 4 * 3).map(bit).collect();
+    all.chunks(8).map(|own| own.iter().fold(0, |sum, own| sum << 1 | own)).collect()
+}
+
+fn chunk(name: [u8; 4], own: &[u8]) -> Vec<u8> {
+    let long = u64::try_from(own.len()).unwrap().to_be_bytes();
+    let odd = vec![0; own.len() % 2];
+    [&name[..], &long, own, &odd].concat()
+}
+
+/// A DSDIFF of two channels, not packed (`DSD `) or packed (`DST `).
+fn of_disc(name: [u8; 4], sound: &[u8]) -> Vec<u8> {
+    let told = [
+        b"SND ".to_vec(),
+        chunk(*b"FS  ", &FAST.to_be_bytes()),
+        chunk(*b"CHNL", b"\0\x02SLFTSRGT"),
+        chunk(*b"CMPR", &[&name[..], b"\0"].concat()),
+    ];
+    let own = [
+        b"DSD ".to_vec(),
+        chunk(*b"FVER", &[1, 5, 0, 0]),
+        chunk(*b"PROP", &told.concat()),
+        chunk(name, sound),
+    ];
+    chunk(*b"FRM8", &own.concat())
+}
+
+/// Sony's file of the same: blocks of 4096 bytes of one channel, each of whose bytes has its first bit last.
+fn of_sony(sides: &[Vec<u8>; 2]) -> Vec<u8> {
+    let [left, right] = sides;
+    let mut sound = Vec::new();
+    for (left, right) in left.chunks(4096).zip(right.chunks(4096)) {
+        for own in [left, right] {
+            sound.extend(own.iter().map(|own| own.reverse_bits()));
+            sound.resize(sound.len().next_multiple_of(4096), 0);
+        }
+    }
+    let long = |own: usize| u64::try_from(own).unwrap().to_le_bytes();
+    let mut film =
+        [b"DSD ", &long(28)[..], &long(92 + sound.len()), &long(0), b"fmt ", &long(52)].concat();
+    film.extend([1, 0, 2, 2, FAST, 1].iter().flat_map(|own: &u32| own.to_le_bytes()));
+    film.extend(
+        [
+            &long(left.len() * 8)[..],
+            &4096_u32.to_le_bytes(),
+            &[0; 4],
+            b"data",
+            &long(12 + sound.len()),
+            &sound,
+        ]
+        .concat(),
+    );
+    film
+}
+
+/// The same sound as numbers of 16 bits, with more of them than any player is given.
+fn very_fast(rate: u32) -> Vec<u8> {
+    let mut sound = Vec::new();
+    for at in 0..rate / 4 * 3 {
+        let is_there = (rate / 4..rate / 2).contains(&at);
+        let turn = (f64::from(at) / f64::from(rate) * 1000.0 * std::f64::consts::TAU).sin();
+        for loud in [0.25, 0.125] {
+            let own = if is_there { loud * turn } else { 0.0 };
+            #[expect(clippy::cast_possible_truncation, clippy::as_conversions, reason = "small")]
+            sound.push((own * 32_767.0).round() as i16);
+        }
+    }
+    wave(rate, &sound)
+}
+
+/// A WAV of two channels.
+fn wave(rate: u32, sound: &[i16]) -> Vec<u8> {
+    let sound: Vec<_> = sound.iter().flat_map(|own| own.to_le_bytes()).collect();
+    let four = |own: usize| u32::try_from(own).unwrap().to_le_bytes();
+    let told = [&[1, 0, 2, 0][..], &rate.to_le_bytes(), &(rate * 4).to_le_bytes(), &[4, 0, 16, 0]];
+    let (told, all, long) = (told.concat(), four(36 + sound.len()), four(sound.len()));
+    [b"RIFF", &all[..], b"WAVEfmt ", &four(16), &told, b"data", &long, &sound].concat()
+}
+
+/// SACDs have 2.8 million bits a second and more, from which eight times fewer samples are made, and then half as many until a player is given them.
+#[test]
+fn sound_with_very_many_samples_is_where_the_film_has_it() {
+    let sides = [one_bit(0.25), one_bit(0.125)];
+    let both: Vec<_> =
+        sides[0].iter().zip(&sides[1]).flat_map(|(left, right)| [*left, *right]).collect();
+    // 75 frames a second, each of which says that its bits are as they are.
+    let frames = both.chunks(2 * 4704).map(|own| chunk(*b"DSTF", &[&[0], own].concat()));
+    let count = u32::try_from(both.len().div_ceil(2 * 4704)).unwrap();
+    let head = chunk(*b"FRTE", &[&count.to_be_bytes()[..], &[0, 75]].concat());
+    let frames: Vec<_> = std::iter::once(head).chain(frames).flatten().collect();
+    for (name, film, rate) in [
+        ("tone.dsf", of_sony(&sides), 176_400),
+        ("tone.dff", of_disc(*b"DSD ", &both), 176_400),
+        ("packed.dff", of_disc(*b"DST ", &frames), 176_400),
+        ("fast.wav", very_fast(384_000), 192_000),
+        ("faster.wav", very_fast(705_600), 176_400),
+    ] {
+        let film = Film::new(name, &film);
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(rate), "{name}");
+        let all = all(&mut listener);
+        let tenth = usize::try_from(rate / 10).unwrap();
+        for (own, loud) in [0.25_f32, 0.125].into_iter().enumerate() {
+            let side = side(&all, own);
+            // How much of the tone there is in a tenth of a second, and how much of the one a quarter of a turn later.
+            let part = |from: usize| {
+                let own = (from..from + tenth).zip(&side[from..]);
+                let turn = |at: usize| {
+                    f64::from(u32::try_from(at).unwrap()) / f64::from(rate)
+                        * 1000.0
+                        * std::f64::consts::TAU
+                };
+                let sums = own.fold([0.0, 0.0], |[one, other], (at, own)| {
+                    let (sin, cos) = turn(at).sin_cos();
+                    [one + sin * f64::from(*own), other + cos * f64::from(*own)]
+                });
+                sums.map(|own| own * 2.0 / f64::from(rate / 10))
+            };
+            // (Making samples of bits takes some millionths of a second, of which the other tone tells: a tenth of it is 16.)
+            let [[tone, other], before, after] = [tenth * 3, tenth, tenth * 6].map(part);
+            let loud = f64::from(loud);
+            assert!((tone / loud - 1.0).abs() < 0.005, "{name}: {tone} for {loud}");
+            assert!((other / loud).abs() < 0.06, "{name}: {other} beside {loud}");
+            let rest = before.into_iter().chain(after).fold(0.0, |most, own| own.abs().max(most));
+            assert!(rest < 1e-4, "{name}: {rest}");
+        }
+        for from in [tenth + 1, tenth * 3 + 77, tenth * 6] {
+            let own = listener.block(u64::try_from(from).unwrap()).unwrap();
+            assert!(own[..] == all[from * 2..from * 2 + own.len()], "{name} from {from}");
+        }
+    }
+}
+
+/// What the last samples of all are made of ends with them, and still they are there.
+#[test]
+fn sound_with_very_many_samples_is_heard_to_its_end() {
+    let film = Film::new("end.wav", &wave(384_000, &vec![8192; 2 * 8000]));
+    let own = film.listen().block(0).unwrap();
+    let own = side(&own, 0);
+    assert!((own[3000] - 0.25).abs() < 1e-4, "{}", own[3000]);
+    assert!(own[3990..4000].iter().all(|own| *own > 0.1), "{:?}", &own[3990..4000]);
+    assert!(loudest(&own[4000..]) <= 0.0);
+}
