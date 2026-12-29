@@ -308,3 +308,5 @@ plant_room_by_what_is_seen() { sed -i 's/^        u64::from(self.stored.0).satur
 plant_halves_not_seen() { sed -i 's/^        self.two_times = is_of_two.then_some(number);/        self.two_times = is_of_two.then_some(usize::MAX);/' "$film"; }
 plant_later_half_as_the_earlier() { sed -i 's/^    if look.is_later {$/    if look.is_later \&\& own.depth > 12 {/' crates/helper/src/main.rs; }
 plant_halves_where_it_is_behind() { sed -i 's/^            wish.which != Which::Soon \&\& made/            wish.which != Which::Near \&\& made/' "$film"; }
+plant_colours_of_the_file_first() { sed -i 's/ either(of_codec, track.colour) {$/ either(track.colour, of_codec) {/' crates/helper/src/about.rs; }
+plant_colours_of_the_codec_alone() { sed -i 's/^        if \*own == NOT_SAID {$/        if *own == NOT_SAID \&\& file == 0 {/' crates/helper/src/about.rs; }

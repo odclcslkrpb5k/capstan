@@ -198,9 +198,6 @@ fn of_pictures(page: &mut Page, track: &Track) {
     };
     let mirror = if track.is_mirrored { ", and mirrored" } else { "" };
     page.row("Turned to be upright", &format!("{turn}{mirror}"));
-    if let Some(own) = track.colour {
-        of_colour(page, own);
-    }
 }
 
 /// What the codec's own headers say.
@@ -221,6 +218,10 @@ fn of_coding(page: &mut Page, track: &Track, first: &[u8]) {
             Chroma::Rows => "4:4:0, one for each two pixels, one above the other",
         };
         page.row("Samples of colour", chroma);
+    }
+    let of_codec = track.coding(first).and_then(|own| own.colour);
+    if let Some(own) = either(of_codec, track.colour) {
+        of_colour(page, own);
     }
     if let Some(own) = track.light(first) {
         let light = |own: u32| format!("{} cd/m²", grouped(own.into()));
@@ -277,6 +278,22 @@ fn of_tape(page: &mut Page, first: &[u8]) {
 
 /// The number that stands for nothing in all three lists of ITU-T H.273.
 const NOT_SAID: u16 = 2;
+
+/// The colours as they are painted: as the codec names them, and where that says nothing, as the file does.
+fn either(of_codec: Option<Colour>, of_file: Option<Colour>) -> Option<Colour> {
+    let (Some(mut own), Some(file)) = (of_codec, of_file) else { return of_codec.or(of_file) };
+    for (own, file) in [
+        (&mut own.primaries, file.primaries),
+        (&mut own.transfer, file.transfer),
+        (&mut own.matrix, file.matrix),
+    ] {
+        if *own == NOT_SAID {
+            *own = file;
+        }
+    }
+    own.is_full = own.is_full.or(file.is_full);
+    Some(own)
+}
 
 /// By the numbers of ITU-T H.273, of which films have few.
 fn of_colour(page: &mut Page, own: Colour) {

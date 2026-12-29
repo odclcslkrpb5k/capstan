@@ -127,6 +127,39 @@ fn how_pictures_are_coded_and_how_light_they_are_is_told() {
     assert!(encoder.1.contains("x265") && encoder.1.contains(" cll=1000,400"), "{encoder:?}");
 }
 
+/// Either may say it alone. If they differ, it is as it is painted: as the codec has it.
+#[test]
+fn colours_are_told_by_the_codec_or_else_by_the_file() {
+    const PQ: &str =
+        "PQ, as HDR10 and Dolby Vision have it: HDR, shown here in the ordinary range (16)";
+    let own = [
+        ("Colours", "BT.2020, a wide range (9)"),
+        ("Brightness curve", PQ),
+        ("Colour matrix", "BT.2020 (9)"),
+    ];
+    // Here only the codec says it.
+    let alone = bytes(include_str!("../films/light.mp4.hex"));
+    assert!(!alone.windows(4).any(|own| own == b"colr"));
+    // And here the file says BT.709 of each of the three, which the codec contradicts.
+    let mut other = bytes(include_str!("../films/pq-hevc.mp4.hex"));
+    let at = other.windows(8).position(|own| own == b"colrnclx").unwrap() + 8;
+    other[at..at + 6].copy_from_slice(&[0, 1, 0, 1, 0, 1]);
+    for (name, film) in [("alone.mp4", alone), ("other.mp4", other)] {
+        has(&told(name, &film).unwrap(), "Picture", &own);
+    }
+    // Of what the codec leaves open, here the curve, it is as the file says: 4 bytes of a version, 4 of others, and the curve after the primaries.
+    let mut open = bytes(include_str!("../films/hlg-vp9.mp4.hex"));
+    let curve = open.windows(4).position(|own| own == b"vpcC").unwrap() + 12;
+    assert_eq!(open[curve], 18);
+    open[curve] = 2;
+    let text = told("open.mp4", &open).unwrap();
+    has(
+        &text,
+        "Picture",
+        &[("Brightness curve", "HLG: HDR, shown here in the ordinary range (18)")],
+    );
+}
+
 /// A tape has no head of its own: its first picture says all.
 #[test]
 fn a_tape_says_what_its_pictures_say() {

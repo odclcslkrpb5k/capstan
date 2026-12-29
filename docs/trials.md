@@ -804,6 +804,14 @@ milliseconds:
 
 Five pictures begun ahead instead of three were no better, so it is three as for the others.
 
+With `46bcb78`, which is faster at reading and drawing a picture, there are 4 to 8% more at 1080p and 3 to 4% more at 2160p: the same laptop and way, load 2.0
+at the start and 4.1 at the end, so that the figures of the second round are lower for both.
+
+| Film | `217ebb1` | `46bcb78` | `217ebb1` | `46bcb78` |
+|---|---|---|---|---|
+| AV1 1080p, 149 pictures | 47.4, 38.4 | 49.5, 41.6 | 7 / 100 / 147, 7 / 132 / 183 | 7 / 93 / 135, 7 / 123 / 154 |
+| AV1 2160p, 239 | 19.4, 16.8 | 20.0, 17.4 | 13 / 251 / 341, 13 / 315 / 430 | 12 / 263 / 357, 12 / 315 / 404 |
+
 ## Fields, each at its own time (2026-12-28)
 
 **Question:** can a film of two fields a picture be shown at 50 fields a second, by painting each decoded picture twice?

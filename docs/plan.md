@@ -250,7 +250,8 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
   - [Measured](trials.md): what is heard and seen come within 25 ms of each other, on a virtual screen
     and device.
 - **Colours** are converted by the file's own description: matrix, range, depth. HDR is mapped to
-  the ordinary range, and the information window says so where the file says that it is HDR.
+  the ordinary range, and the information window says so, whether the file names it or only the codec.
+  Where both do, it is as it is painted: as the codec has it.
 
 Wanted from paranoid-ui. Its session finds that all of it fits the toolkit (2026-12-26):
 

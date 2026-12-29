@@ -6,7 +6,7 @@ capstan-confine 3
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 38
 capstan-graph 12
-capstan-helper::about 5
+capstan-helper::about 6
 capstan-helper::bin/capstan-helper 43
 capstan-helper::drawn 6
 capstan-helper::helper 40
