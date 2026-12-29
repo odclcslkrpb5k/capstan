@@ -611,3 +611,29 @@ fn sound_in_matroska_is_where_the_film_has_it() {
     #[cfg(feature = "aac")]
     has_the_tone("aac.mkv", include_str!("../films/h264.mkv.hex"), [0.25, 0.125], 49_024);
 }
+
+/// A tape that says it was recorded with its high tones louder has them as they were: this one of 1 kHz by 0.37 dB less, which is what a pole at
+/// 50 µs and a zero at 15 make of it.
+#[test]
+fn a_tape_with_louder_high_tones_is_heard_without() {
+    let film = paranoid_inflate::zlib(&bytes(include_str!("../films/ntsc.dv.z.hex")), 1 << 20).data;
+    let mut louder = film.clone();
+    let mut packs = 0;
+    for block in louder.as_chunks_mut::<80>().0 {
+        // Blocks of sound, whose pack is what the source was like.
+        if block[0] >> 5 == 3 && block[3] == 0x51 {
+            block[4] = (block[4] & !3) | 1;
+            packs += 1;
+        }
+    }
+    assert!(packs > 0);
+    let [plain, less] = [("plain.dv", film), ("louder.dv", louder)].map(|(name, film)| {
+        let film = Film::new(name, &film);
+        all(&mut film.listen())
+    });
+    assert_eq!(plain.len(), less.len());
+    for at in [0, 1] {
+        let part = loudest(&side(&less, at)[100..7000]) / loudest(&side(&plain, at)[100..7000]);
+        assert!((0.956..0.961).contains(&part), "{part}");
+    }
+}

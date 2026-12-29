@@ -7,10 +7,10 @@ capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 38
 capstan-graph 12
 capstan-helper::about 6
-capstan-helper::bin/capstan-helper 43
+capstan-helper::bin/capstan-helper 46
 capstan-helper::drawn 6
 capstan-helper::helper 40
-capstan-helper::sound 27
+capstan-helper::sound 28
 capstan-helper::texts 5
 capstan-keeper 0
 capstan-keeper-proof::about 1

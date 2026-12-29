@@ -325,7 +325,15 @@ impl Run {
             Self::H264(run) => run.read_ahead(pictures),
             #[cfg(feature = "hevc")]
             Self::Hevc(run) => run.read_ahead(pictures),
-            _ => {}
+            Self::Vp9(run) => run.read_ahead(pictures),
+            // These do not have it. Each is named, so that one that gets it is not forgotten.
+            Self::Mpeg(_) | Self::Mpeg4(_) | Self::Vp8(_) | Self::Alone(_) => {}
+            #[cfg(feature = "chip")]
+            Self::Chip(_) => {}
+            #[cfg(all(feature = "chip", feature = "hevc"))]
+            Self::ChipHevc(_) => {}
+            #[cfg(feature = "vc1")]
+            Self::Vc1(_) => {}
         }
     }
 

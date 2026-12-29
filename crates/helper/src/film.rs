@@ -616,7 +616,7 @@ impl<'a> Film<'a> {
         let (from, until, is_later) = self.times_at(number, &sample, at);
         match made {
             // It was not known before that there are two of it, of which this one is shown.
-            Ok(_) if wish.shown == Some(from) => Ok(Some(Found::Same { from, until })),
+            Ok(_) if is_of_two && wish.shown == Some(from) => Ok(Some(Found::Same { from, until })),
             Ok(picture) => Ok(Some(Found::Picture { picture, from, until, is_later })),
             Err(None) => Ok(None),
             Err(Some(reason)) => Err(reason),

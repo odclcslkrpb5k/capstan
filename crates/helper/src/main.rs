@@ -13,6 +13,7 @@ mod codec;
 #[cfg(test)]
 mod drag;
 mod drawn;
+mod emphasis;
 mod film;
 mod forward;
 mod index;

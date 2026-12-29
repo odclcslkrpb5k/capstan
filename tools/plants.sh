@@ -310,3 +310,6 @@ plant_later_half_as_the_earlier() { sed -i 's/^    if look.is_later {$/    if lo
 plant_halves_where_it_is_behind() { sed -i 's/^            wish.which != Which::Soon \&\& made/            wish.which != Which::Near \&\& made/' "$film"; }
 plant_colours_of_the_file_first() { sed -i 's/ either(of_codec, track.colour) {$/ either(track.colour, of_codec) {/' crates/helper/src/about.rs; }
 plant_colours_of_the_codec_alone() { sed -i 's/^        if \*own == NOT_SAID {$/        if *own == NOT_SAID \&\& file == 0 {/' crates/helper/src/about.rs; }
+plant_emphasis_kept() { sed -i 's/^    if own.is_emphasized {$/    if own.is_emphasized \&\& own.rate < 48_000 {/' crates/helper/src/voice.rs; }
+plant_emphasis_begins_anew() { sed -i 's/^        self.0 = Some((before, last));$/        self.0 = Some((last, before));/' crates/helper/src/emphasis.rs; }
+plant_emphasis_of_another_curve() { sed -i 's/pole: 0.6268, zero: 0.1897 /pole: 0.6303, zero: 0.1390 /' crates/helper/src/emphasis.rs; }

@@ -4,6 +4,7 @@ use capstan_talk::Reason;
 use paranoid_ac3::Place;
 use paranoid_film::Track;
 
+use crate::emphasis::Emphasis;
 use crate::sound::{Both, Share};
 
 /// The sound of one frame.
@@ -70,7 +71,7 @@ pub(crate) enum Voice {
     #[cfg(feature = "wma")]
     Wma(Box<Wma>),
     /// What is within the pictures of DV.
-    Dv,
+    Dv(Emphasis),
     /// Plain samples, with what the film says of how many there are in a second. Those of discs say it themselves.
     Plain(Box<paranoid_pcm::Decoder>, u32),
     #[cfg(feature = "aac")]
@@ -132,7 +133,7 @@ impl Voice {
             b"ms\x00\x0A" | b"ms\x01\x60" | b"ms\x01\x61" | b"ms\x01\x62" | b"ms\x01\x63" => {
                 Some(Self::Wma(Box::new(Wma::new(track)?)))
             }
-            b"dvc " => Some(Self::Dv),
+            b"dvc " => Some(Self::Dv(Emphasis::default())),
             b"ms\0\x31" | b"agsm" => {
                 let own = paranoid_gsm::Decoder::new(track.codec).ok()?;
                 Some(Self::Gsm(Box::new(own), track.sound?.rate))
@@ -161,7 +162,7 @@ impl Voice {
             Self::Opus(_) => return Lead { packets: 0, samples: LEAD_OF_OPUS },
             Self::Vorbis(_) => LEAD_OF_VORBIS,
             // Each packet has all that it needs.
-            Self::Flac(_) | Self::Alac(_) | Self::Plain(..) | Self::Adpcm(..) | Self::Dv => 0,
+            Self::Flac(_) | Self::Alac(_) | Self::Plain(..) | Self::Adpcm(..) | Self::Dv(_) => 0,
             Self::Gsm(..) => LEAD_OF_GSM,
             #[cfg(feature = "amr")]
             Self::Amr(_) => LEAD_OF_AMR,
@@ -190,7 +191,8 @@ impl Voice {
             Self::Amr(own) => own.reset(),
             #[cfg(feature = "wma")]
             Self::Wma(own) => own.own.reset(),
-            Self::Flac(_) | Self::Alac(_) | Self::Dv => {}
+            Self::Dv(own) => own.reset(),
+            Self::Flac(_) | Self::Alac(_) => {}
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
             #[cfg(feature = "aac")]
@@ -313,7 +315,7 @@ impl Voice {
                     heard.push(own);
                 }
             }
-            Self::Dv => heard.extend(dv(bytes)?),
+            Self::Dv(own) => heard.extend(dv(own, bytes)?),
             Self::Plain(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 let places: Vec<_> = frame.places.iter().map(|own| of_plain(*own)).collect();
@@ -482,7 +484,7 @@ const LEAD_OF_AMR: usize = 8;
 const _: () = assert!(paranoid_amr::LEAD == 8, "it needs so many");
 
 /// The sound of a frame of DV, if it has any. Four channels are two pairs: what was recorded, and what was added later.
-fn dv(bytes: &[u8]) -> Result<Option<Heard>, Reason> {
+fn dv(emphasis: &mut Emphasis, bytes: &[u8]) -> Result<Option<Heard>, Reason> {
     let own = match paranoid_dv::sound(bytes) {
         Ok(own) => own,
         Err(paranoid_dv::Error::OutOfMemory) => return Err(Reason::TooMuch),
@@ -491,8 +493,15 @@ fn dv(bytes: &[u8]) -> Result<Option<Heard>, Reason> {
     let Some(own) = own else { return Ok(None) };
     let places: Vec<_> =
         [Place::Left, Place::Right].into_iter().cycle().take(own.channels).collect();
-    of_words(&own.samples, if own.channels == 1 { &[Place::Center] } else { &places }, own.rate)
-        .map(Some)
+    let places = if own.channels == 1 { &[Place::Center][..] } else { &places };
+    let mut heard = of_words(&own.samples, places, own.rate)?;
+    if own.is_emphasized {
+        // (After channels were added up it is the same as before.)
+        emphasis.undo(&mut heard.all, own.rate);
+    } else {
+        emphasis.reset();
+    }
+    Ok(Some(heard))
 }
 
 /// Samples of 16 bits, of channels in the order that files of Windows have them in.

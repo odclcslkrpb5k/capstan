@@ -830,3 +830,35 @@ at the start and 4.1 at the end, so that the figures of the second round are low
   are behind has it.
 - **Does what stands still flicker?** The two paintings of one picture with all its rows of one time, in 256 steps of grey: a fractal at 1080p differs by more than 8 in 0.46% of its pixels, another in 0.26%, and at 720x576 in
   0.22%; the mean difference is 0.1 to 0.4. Pictures of cameras have less detail from row to row. Not tried: people's opinion, and films of cameras.
+
+## Frames that were made twice (2026-12-29)
+
+**Question:** with room for 30 decoded pictures at 2160p, is everything made once while a film plays?
+
+**Answer: not AV1, until paranoid-codecs `556f002`.** Counted, not timed: how many frames are made when a film is played forwards from its beginning.
+
+| Film | pictures | room for | `46bcb78` | `556f002` |
+|---|---|---|---|---|
+| AV1 2160p | 240 | 30, as it is | 319 | 240 |
+| AV1 2160p | 240 | 16 | not counted | 240 |
+| AV1 1080p | 180 | 30 | 234 | 180 |
+| AV1 1080p | 180 | 14 | 352 | 188 |
+| AV1 1080p | 180 | 10 | 424 | 424 |
+| VP9 2160p | 240 | 16 and 30 | 259 | 259 |
+| HEVC 2160p, 10 bits | 240 | 30 | 241 | 241 |
+
+- What is let go is what is farthest from the pointer. A frame may be far from it, shown long ago, and still be what the next ones are made of. Now the decoder keeps
+  what the next frame may be made of (Engineer), as only it knows that.
+- To put all that is to come before all that was shown makes a difference only with room for 14 or less (180 and 267 in the two last rows of 1080p), so for films larger than 2160p. It was
+  not done.
+
+What it brings in time, on an i7-6700T with 4 processors for it, the helper for newer processors, load 3 to 9 from other work, painted 1920x1080, in turn. Pictures a second:
+
+| Film | rounds | before | now |
+|---|---|---|---|
+| AV1 2160p | 2 | 19.8, 18.5 | 22.6, 22.4 |
+| AV1 1080p | 2 | 49.3, 37.4 | 56.1, 43.9 |
+| VP9 2160p | 9 | median 23.8, best 31.1 | median 32.0, best 37.5 |
+
+VP9 reads and draws on threads since the same version, with pictures begun ahead. Without those ahead it was slower than before (27.1 and 28.8, where the older one had 31.3 and 29.9), and nothing had said that
+it was not asked for them: now each decoder is named where that is asked (Engineer).
