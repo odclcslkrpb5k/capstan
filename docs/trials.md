@@ -785,3 +785,21 @@ the picture that was due as it asked. All films have 60 pictures a second but th
   98 and 84 by the graphics processor), counting less than a refresh as not late, and taking the first that is hardly later than the best where none is in time.
 - Choosing all the time, not only after a late picture, made a film that keeps up miss its time now and then: 57 ms between two instead of 33.
 - Not tried: people's opinion, and whether a screen shows it as evenly as it is measured here.
+
+## Faster AV1 (2026-12-28)
+
+**Question:** what does the AV1 decoder of paranoid-codecs `217ebb1` bring, which reads and draws on the threads that HEVC and H.264 use, with pictures begun
+ahead while a film plays?
+
+**Answer: 1.5 times as many pictures at 1080p, and 1.7 to 1.8 times as many at 2160p.** That is enough for 1080p at 30 a second, and not for 2160p. An i7-8650U
+with 4 threads, the helper for newer processors, no window, load 2.8 at the start and 3.1 at the end, painted 1920x1080, two rounds in turn. Pictures a second; then median / p95 / longest of one in
+milliseconds:
+
+| Film | before | now | before | now |
+|---|---|---|---|---|
+| AV1 1080p, 149 pictures | 26.9, 26.9 | 40.7, 39.4 | 20 / 200 / 237, 21 / 206 / 246 | 7 / 117 / 157, 8 / 116 / 155 |
+| AV1 2160p, 239 | 9.9, 9.9 | 17.2, 18.0 | 64 / 538 / 660, 64 / 531 / 664 | 14 / 310 / 402, 13 / 296 / 422 |
+| HEVC 1080p, 10 bits, 149 | 54.8, 53.1 | 55.7, 56.8 | 12 / 54 / 77, 12 / 63 / 89 | 11 / 55 / 76, 11 / 57 / 80 |
+| HEVC 2160p, 8 bits, 299 | 32.7, 33.1 | 32.6, 32.4 | 18 / 97 / 131, 18 / 92 / 131 | 17 / 96 / 132, 19 / 95 / 141 |
+
+Five pictures begun ahead instead of three were no better, so it is three as for the others.

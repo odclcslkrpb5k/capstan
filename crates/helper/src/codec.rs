@@ -320,13 +320,12 @@ impl Run {
     /// So many pictures after the one that is asked for may be begun with it, by threads that have nothing else to do.
     pub(crate) fn read_ahead(&mut self, pictures: usize) {
         match self {
+            Self::Av1(run) => run.read_ahead(pictures),
             #[cfg(feature = "h264")]
             Self::H264(run) => run.read_ahead(pictures),
             #[cfg(feature = "hevc")]
             Self::Hevc(run) => run.read_ahead(pictures),
-            _ => {
-                let _ = pictures;
-            }
+            _ => {}
         }
     }
 
