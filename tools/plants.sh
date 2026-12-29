@@ -344,5 +344,5 @@ plant_buffer_lost_with_its_film() { sed -i 's/^        own.free.extend(self.aske
 plant_real_video_not_known() { sed -i 's/^            b"rv10" | b"rv20" =>/            b"rv10" | b"rv21" =>/' crates/helper/src/codec.rs; }
 plant_track_that_has_nothing() { sed -i 's/^    let full = || known().filter(|own| film.count(own.0) > 0);/    let full = || known().filter(|own| film.count(own.0) == 0);/' crates/helper/src/film.rs; }
 plant_later_real_not_known() { sed -i 's/^            b"rv30" | b"rv40" =>/            b"rv30" | b"rv41" =>/' crates/helper/src/codec.rs; }
-plant_real_not_known() { sed -i 's/^            b"cook" | b"28_8" => real(track),/            b"cook" | b"28.8" => real(track),/' crates/helper/src/voice.rs; }
-plant_real_second_not_made_ready() { sed -i 's/^const LEAD_OF_SECOND: u32 = 150 \* 160;/const LEAD_OF_SECOND: u32 = 5 * 160;/' crates/helper/src/voice.rs; }
+plant_real_not_known() { sed -i 's/^            b"cook" | b"28_8" | b"14_4" /            b"cook" | b"28_8" | b"14.4" /' crates/helper/src/voice.rs; }
+plant_real_second_not_made_ready() { sed -i 's/^const LEAD_OF_SPEECH: u32 = 150 \* 160;/const LEAD_OF_SPEECH: u32 = 5 * 160;/' crates/helper/src/voice.rs; }

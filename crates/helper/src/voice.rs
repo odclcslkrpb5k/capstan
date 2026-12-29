@@ -105,7 +105,7 @@ pub(crate) enum Voice {
     /// The voices of Flash, for one ear, at a rate.
     Nellymoser(Box<paranoid_nellymoser::Decoder>, u32),
     Speex(Box<paranoid_speex::Decoder>),
-    /// Cook and 28.8, of `RealAudio`: for speakers at these places, at a rate.
+    /// Cook, 28.8, 14.4 and Sipro, of `RealAudio`: for speakers at these places, at a rate.
     Real(Box<paranoid_realaudio::Decoder>, Vec<Place>, u32),
     /// Sound of one bit a sample, as on SACDs: for speakers at these places, at a rate.
     Dsd(Box<paranoid_dsd::Decoder>, &'static [Place], u32),
@@ -193,7 +193,7 @@ impl Voice {
                 Some(Self::Wma(Box::new(Wma::new(track)?)))
             }
             b"DSD " | b"DST " => one_bit(track),
-            b"cook" | b"28_8" => real(track),
+            b"cook" | b"28_8" | b"14_4" | b"sipr" => real(track),
             b"spex" => {
                 let own = match track.setup(*b"priv") {
                     Some(own) => paranoid_speex::Decoder::new(own).ok()?,
@@ -248,7 +248,7 @@ impl Voice {
             Self::Speex(_) => LEAD_OF_SPEEX,
             Self::Dsd(..) => LEAD_OF_DSD,
             Self::Real(own, ..) if own.lead() > 1 => {
-                return Lead { packets: 0, samples: LEAD_OF_SECOND };
+                return Lead { packets: 0, samples: LEAD_OF_SPEECH };
             }
             Self::Real(..) => LEAD_OF_COOK,
             #[cfg(feature = "amr")]
@@ -583,9 +583,10 @@ const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 const LEAD_OF_SPEEX: usize = 50;
 const _: () = assert!(paranoid_speex::LEAD == 50, "it needs so many");
 
-/// How much of 28.8 comes before the first that is wanted: its filters are found from the sound before, for which its decoder asks for 150 frames of 160
-/// samples. A packet may have one or many, so that it is told in samples.
-const LEAD_OF_SECOND: u32 = 150 * 160;
+/// How much of the voices of `RealAudio` comes before the first that is wanted, in samples, as a packet may have one frame or many. 28.8 needs the most, as its
+/// filters are found from the sound before: its decoder asks for 150 frames of 160. The others ask for less: 14.4 for 100 of 160, and Sipro for 30 of up to
+/// 480 or 60 of 160. All of it takes some thousandths of a second, so that they have the same.
+const LEAD_OF_SPEECH: u32 = 150 * 160;
 
 /// How many packets of Cook: a frame reaches into the next.
 const LEAD_OF_COOK: usize = 1;
