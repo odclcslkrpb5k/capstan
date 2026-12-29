@@ -863,3 +863,7 @@ What it brings in time, on an i7-6700T with 4 processors for it, the helper for 
 VP9 reads and draws on threads since the same version, with pictures begun ahead. Nothing had said that it was not asked for them: now each decoder is named where that is asked (Engineer).
 Without those ahead it seemed slower here than before, in two rounds beside other work. That was the other work: on the same computer with nothing else,
 paranoid-codecs' own measurement has it 16 to 27% faster without them.
+
+On a laptop (i7-8650U, 15 W, two rounds in turn while a browser was open, load 1 to 4.5) no difference is to be told from the others: every film was 3 to 19% slower in the second round,
+with both versions. Pictures a second, before and now, in each round: AV1 2160p 22.9 and 19.7, 19.3 and 19.2; AV1 1080p 51.9 and 56.3, 47.0 and 45.7; VP9 2160p 29.9 and 30.7, 25.5 and
+25.3. H.264 2160p, which was not changed, had 23.0 and 24.6, 20.4 and 21.5. So AV1 at 2160p with 24 pictures a second is still a little too much for its processor.

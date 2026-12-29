@@ -105,6 +105,8 @@ pub(crate) enum Voice {
     /// The voices of Flash, for one ear, at a rate.
     Nellymoser(Box<paranoid_nellymoser::Decoder>, u32),
     Speex(Box<paranoid_speex::Decoder>),
+    /// Cook and 28.8, of `RealAudio`: for speakers at these places, at a rate.
+    Real(Box<paranoid_realaudio::Decoder>, Vec<Place>, u32),
     /// Sound of one bit a sample, as on SACDs: for speakers at these places, at a rate.
     Dsd(Box<paranoid_dsd::Decoder>, &'static [Place], u32),
     #[cfg(feature = "amr")]
@@ -191,6 +193,7 @@ impl Voice {
                 Some(Self::Wma(Box::new(Wma::new(track)?)))
             }
             b"DSD " | b"DST " => one_bit(track),
+            b"cook" | b"28_8" => real(track),
             b"spex" => {
                 let own = match track.setup(*b"priv") {
                     Some(own) => paranoid_speex::Decoder::new(own).ok()?,
@@ -244,6 +247,10 @@ impl Voice {
             Self::Gsm(..) => LEAD_OF_GSM,
             Self::Speex(_) => LEAD_OF_SPEEX,
             Self::Dsd(..) => LEAD_OF_DSD,
+            Self::Real(own, ..) if own.lead() > 1 => {
+                return Lead { packets: 0, samples: LEAD_OF_SECOND };
+            }
+            Self::Real(..) => LEAD_OF_COOK,
             #[cfg(feature = "amr")]
             Self::Amr(_) => LEAD_OF_AMR,
             #[cfg(feature = "wma")]
@@ -269,6 +276,7 @@ impl Voice {
             Self::Gsm(own, _) => own.reset(),
             Self::Speex(own) => own.reset(),
             Self::Dsd(own, ..) => own.reset(),
+            Self::Real(own, ..) => own.reset(),
             #[cfg(feature = "amr")]
             Self::Amr(own) => own.reset(),
             #[cfg(feature = "wma")]
@@ -397,6 +405,11 @@ impl Voice {
                 heard.push(small(frame.samples, frame.channels, *rate)?);
             }
             Self::Speex(own) => heard.push(speex(own, bytes)?),
+            Self::Real(own, places, rate) => {
+                let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+                let all = Share::new(places, SIDE, SIDE, false).mix_all(frame.samples)?;
+                heard.push(Heard { rate: *rate, all, at: None });
+            }
             Self::Dsd(own, places, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 let samples = parts(frame.samples, 24)?;
@@ -570,6 +583,13 @@ const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 const LEAD_OF_SPEEX: usize = 50;
 const _: () = assert!(paranoid_speex::LEAD == 50, "it needs so many");
 
+/// How much of 28.8 comes before the first that is wanted: its filters are found from the sound before, for which its decoder asks for 150 frames of 160
+/// samples. A packet may have one or many, so that it is told in samples.
+const LEAD_OF_SECOND: u32 = 150 * 160;
+
+/// How many packets of Cook: a frame reaches into the next.
+const LEAD_OF_COOK: usize = 1;
+
 /// How many packets of DSD: a sample is made of the seven bytes before it as well.
 const LEAD_OF_DSD: usize = 1;
 const _: () = assert!(paranoid_dsd::LEAD == 1, "it needs so many");
@@ -616,6 +636,14 @@ fn true_audio(track: &Track) -> Option<paranoid_tta::Decoder> {
         };
         paranoid_tta::Decoder::of(info).ok()
     })
+}
+
+/// `RealAudio`, whose track has a head of its own.
+fn real(track: &Track) -> Option<Voice> {
+    let format = paranoid_realaudio::Format::read(track.setup(*b"priv")?)?;
+    let own = paranoid_realaudio::Decoder::new(&format).ok()?;
+    let places = speakers(own.speakers(), own.channels());
+    Some(Voice::Real(Box::new(own), places, format.rate))
 }
 
 fn one_bit(track: &Track) -> Option<Voice> {
@@ -821,7 +849,6 @@ const ORDER: [Place; 8] = [
 const FRAMES_OF_PRO: u32 = 15;
 
 /// Where Windows has speakers, by the bits of `WAVEFORMATEXTENSIBLE`, from the lowest on.
-#[cfg(feature = "wma")]
 const SPEAKERS: [Place; 18] = [
     Place::Left,
     Place::Right,
@@ -845,7 +872,6 @@ const SPEAKERS: [Place; 18] = [
 ];
 
 /// Where so many channels are to be heard, by those bits. If they do not say it of each, it is as files have so many mostly.
-#[cfg(feature = "wma")]
 fn speakers(bits: u32, count: usize) -> Vec<Place> {
     let is_there = |own: u32| bits.checked_shr(own).unwrap_or(0) & 1 == 1;
     let told = SPEAKERS.iter().zip(0..u32::BITS).filter(|own| is_there(own.1));

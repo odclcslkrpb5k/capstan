@@ -2076,6 +2076,7 @@ capstan-helper bin=capstan-helper features=aac,amr,chip,dts,h264,hevc,truehd,vc1
 capstan-helper bin=capstan-helper features=aac,amr,chip,dts,h264,hevc,truehd,vc1,wma: capstan_helper::voice::dv -> alloc::raw_vec::handle_error (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::collect)
 capstan-helper bin=capstan-helper features=aac,amr,chip,dts,h264,hevc,truehd,vc1,wma: capstan_helper::voice::mpeg -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 capstan-helper bin=capstan-helper features=aac,amr,chip,dts,h264,hevc,truehd,vc1,wma: capstan_helper::voice::one_bit -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
+capstan-helper bin=capstan-helper features=aac,amr,chip,dts,h264,hevc,truehd,vc1,wma: capstan_helper::voice::real -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
 capstan-helper bin=capstan-helper features=aac,amr,chip,dts,h264,hevc,truehd,vc1,wma: capstan_helper::voice::speakers -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 capstan-helper bin=capstan-helper features=aac,amr,chip,dts,h264,hevc,truehd,vc1,wma: capstan_helper::voice::speakers -> alloc::raw_vec::handle_error (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::collect)
 capstan-helper bin=capstan-helper features=aac,amr,chip,dts,h264,hevc,truehd,vc1,wma: capstan_helper::voice::truehd -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

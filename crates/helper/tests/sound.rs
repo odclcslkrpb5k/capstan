@@ -1019,3 +1019,55 @@ fn sound_with_very_many_samples_is_heard_to_its_end() {
     assert!(own[3990..4000].iter().all(|own| *own > 0.1), "{:?}", &own[3990..4000]);
     assert!(loudest(&own[4000..]) <= 0.0);
 }
+
+/// Samples of two films of paranoid-codecs' making, of frames by lot, as `FFmpeg` has them: Cook with two channels together, and 28.8, of which each part is made
+/// from the seconds before. (The second is louder than any sound
+/// should be, and is cut off at 1: these are places where it is not.)
+#[test]
+fn sound_of_real_is_where_the_film_has_it() {
+    let cook = [
+        (3000, [0.00056, -0.0018]),
+        (11_111, [0.00098, -0.00279]),
+        (25_000, [-0.00283, -0.00444]),
+        (44_000, [0.00367, -0.00092]),
+    ];
+    let second =
+        [(509, [-0.3551; 2]), (9018, [0.6009; 2]), (30_005, [-0.5153; 2]), (45_003, [-0.8639; 2])];
+    for (name, film, rate, places, off) in [
+        ("cook.rm", include_str!("../films/cook.rm.hex"), 44_100, cook, 2e-5),
+        ("second.rm", include_str!("../films/real-second.rm.hex"), 8000, second, 0.01),
+    ] {
+        let film = Film::new(name, &bytes(film));
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(rate), "{name}");
+        let all = all(&mut listener);
+        for (at, wanted) in places {
+            let own = &all[at * 2..at * 2 + 2];
+            let is_right = own.iter().zip(wanted).all(|(own, wanted)| (own - wanted).abs() < off);
+            assert!(is_right, "{name} at {at}: {own:?}, not {wanted:?}");
+            // From there on. Its times are thousandths of a second, of which this is one.
+            let own = listener.block(u64::try_from(at).unwrap()).unwrap();
+            let clock = usize::try_from(rate / 1000).unwrap() + 1;
+            let is_there = |at: usize| {
+                own[..1500].iter().zip(&all[at * 2..]).all(|(own, all)| (own - all).abs() < off)
+            };
+            assert!((at - clock..=at + clock).any(is_there), "{name} from {at}");
+        }
+    }
+}
+
+/// `FFmpeg`, which made it, hears the tone 259 samples later than it was made.
+#[test]
+fn what_others_made_is_heard_in_films_of_real() {
+    let film = Film::new("ac3.rm", &bytes(include_str!("../films/ac3.rm.hex")));
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| own.rate.get()), Ok(44_100));
+    let all = all(&mut listener);
+    for (own, loud) in [0.25_f32, 0.125].into_iter().enumerate() {
+        let side = side(&all, own);
+        let begins = side.iter().position(|own| own.abs() > loud / 3.0).unwrap();
+        assert!(begins.abs_diff(44_359) <= 1, "begins at {begins}");
+        let most = loudest(&side[50_000..60_000]);
+        assert!((most / loud - 1.0).abs() < 0.05, "{most} for {loud}");
+    }
+}
