@@ -1272,6 +1272,13 @@ fn films_of_theora_have_their_pictures() {
     has_the_greys(&folder, "theora.ogv", include_str!("../films/theora.ogv.hex"), 0, 1_000_000);
 }
 
+/// The greys as the first films of Flash have them, whose times are thousandths of a second.
+#[test]
+fn films_of_flash_have_their_pictures() {
+    let folder = Folder::new("flash");
+    has_the_greys(&folder, "flash.flv", include_str!("../films/flash.flv.hex"), 0, 1_000_000);
+}
+
 /// 60x42 of 64x48, 2 from the left and from above, are to be seen. The decoder gives no more than those, while the film says where they are: they
 /// are not cut once more, so that the four colours meet where they should, and reach the edges.
 #[test]

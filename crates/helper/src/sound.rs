@@ -26,6 +26,9 @@ pub(crate) type Both = [f32; 2];
 /// beyond that is no sound.
 const PACKET: u32 = 2 << 20;
 
+/// The same for what is decoded in pieces: Musepack may have 7 minutes in a packet, which are 19 MB at the 350 kbit/s of its best.
+const LONG_PACKET: u32 = 32 << 20;
+
 /// And where a film is in packets, the most that they are spread over, with those of the pictures between them: a second of
 /// the fastest there are, Blu-ray's 48 Mbit/s and as much again.
 const SPREAD: u32 = 12 << 20;
@@ -258,6 +261,9 @@ impl<'a> Sound<'a> {
         // One more, as a time that was rounded may tell of the one after.
         self.next = own.saturating_sub(lead.packets.saturating_add(1));
         self.back_to_one_that_begins();
+        if self.next > 0 {
+            self.voice.land();
+        }
         Ok(())
     }
 
@@ -267,7 +273,7 @@ impl<'a> Sound<'a> {
         let first = self.next.saturating_sub(BACK);
         let begins = (first..=self.next).rev().find(|own| {
             let sample = self.index.film().sample(self.track, *own);
-            let is_there = sample.is_some_and(|own| own.size <= PACKET)
+            let is_there = sample.is_some_and(|own| own.size <= most(&self.voice, false))
                 && self.index.load(self.track, *own, &mut bytes).is_ok();
             is_there && self.voice.begins(&bytes)
         });
@@ -306,14 +312,14 @@ impl<'a> Sound<'a> {
     /// decoder may want it for the next.
     fn is_passed(&self, own: usize) -> bool {
         let until = self.index.film().sample(self.track, own).and_then(|own| own.until);
-        matches!(self.voice, Voice::Monkey(_))
+        matches!(&self.voice, Voice::Pieces(own) if own.is_alone())
             && until.is_some_and(|own| self.place(own) <= self.wanted())
     }
 
     /// Decodes the next piece of a frame that is decoded in pieces, from what is wanted on. False where there is none.
     fn go_on(&mut self) -> Result<bool, Reason> {
         let wanted = self.wanted();
-        let (Voice::Monkey(own), Some(end)) = (&mut self.voice, self.end) else { return Ok(false) };
+        let (Voice::Pieces(own), Some(end)) = (&mut self.voice, self.end) else { return Ok(false) };
         let before = usize::try_from(wanted.saturating_sub(end)).unwrap_or(0);
         let Some((passed, all)) = own.next(before)? else { return Ok(false) };
         let from = end.saturating_add(i64::try_from(passed).unwrap_or(i64::MAX));
@@ -343,7 +349,7 @@ impl<'a> Sound<'a> {
         }
         let packet = packet(&self.index, self.track, own, &mut self.voice)?;
         let Some(Packet { shown, size, heard }) = packet else { return Ok(false) };
-        if matches!(self.voice, Voice::Monkey(_)) {
+        if matches!(self.voice, Voice::Pieces(_)) {
             self.end = Some(self.place(shown));
             return Ok(true);
         }
@@ -385,6 +391,17 @@ struct Packet {
     heard: Vec<Heard>,
 }
 
+/// The most bytes that a packet may have, or be spread over where the film is in packets itself.
+fn most(voice: &Voice, is_packed: bool) -> u32 {
+    if matches!(voice, Voice::Pieces(_)) {
+        LONG_PACKET
+    } else if is_packed {
+        SPREAD
+    } else {
+        PACKET
+    }
+}
+
 /// A packet, decoded. None where there is no such packet.
 fn packet(
     index: &Index<'_>,
@@ -396,13 +413,14 @@ fn packet(
     let Some(sample) = film.sample(track, own) else { return Ok(None) };
     let shown = sample.shown;
     let mut bytes = Vec::new();
-    if sample.size > if film.is_packed() { SPREAD } else { PACKET } {
+    if sample.size > most(voice, film.is_packed()) {
         return Ok(Some(Packet { shown, size: 0, heard: Vec::new() }));
     }
     index.load(track, own, &mut bytes)?;
-    if let Voice::Monkey(voice) = voice {
+    if let Voice::Pieces(voice) = voice {
         // (In samples, as all times of its files are.)
-        let long = sample.until.map(|own| own.saturating_sub(shown));
+        let ends = sample.until.or_else(|| film.tracks().get(track)?.ends);
+        let long = ends.map(|own| own.saturating_sub(shown));
         voice.begin(bytes, long.and_then(|own| u32::try_from(own).ok()).unwrap_or(u32::MAX));
         return Ok(Some(Packet { shown, size: 0, heard: Vec::new() }));
     }
@@ -420,7 +438,7 @@ fn packet(
 
 /// Samples a second, by the first frames. None where they do not tell.
 fn first_rate(index: &Index<'_>, track: usize, voice: &mut Voice) -> Option<Rate> {
-    if matches!(voice, Voice::Monkey(_)) {
+    if matches!(voice, Voice::Pieces(_)) {
         // Its files say it, and its frames are long.
         return None;
     }

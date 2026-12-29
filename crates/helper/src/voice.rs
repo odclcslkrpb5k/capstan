@@ -50,12 +50,30 @@ pub(crate) struct Wma {
     is_partial: bool,
 }
 
-/// Monkey's Audio. A frame can be 27 seconds long and take a second to decode, so that it is decoded in pieces of up to 4096 samples, each when it is
-/// wanted.
-pub(crate) struct Monkey {
-    own: paranoid_ape::Decoder,
+/// What has frames or packets so long that they are decoded in pieces, each when it is wanted.
+pub(crate) struct Pieces {
+    own: Slow,
     /// Those of the frame.
     bytes: Vec<u8>,
+}
+
+enum Slow {
+    /// Monkey's Audio. A frame can be 27 seconds long and take a second to decode, and has pieces of up to 4096 samples.
+    Monkey(Box<paranoid_ape::Decoder>),
+    /// A packet of version 8 has 64 frames of 1152 samples mostly, and may have 16,384.
+    Musepack(Box<paranoid_musepack::Decoder>),
+}
+
+/// A piece as a decoder has it.
+struct Raw<'a> {
+    places: Vec<Place>,
+    samples: Samples<'a>,
+}
+
+enum Samples<'a> {
+    /// Whole numbers of so many bits.
+    Whole(&'a [i32], u32),
+    Real(&'a [f32]),
 }
 
 /// `WavPack` as its own files have it, or as Matroska does, which leaves out most of what each frame begins with. Which it is, is seen by the frames.
@@ -78,11 +96,14 @@ pub(crate) enum Voice {
     Flac(Box<paranoid_flac::Decoder>),
     Alac(Box<paranoid_alac::Decoder>),
     Tta(Box<paranoid_tta::Decoder>),
-    Monkey(Box<Monkey>),
+    /// Monkey's Audio and Musepack.
+    Pieces(Pieces),
     WavPack(Box<WavPack>),
     /// Differences of samples, of so many channels at a rate; and the voice of the first telephones without wires.
     Adpcm(Box<paranoid_adpcm::Decoder>, u32),
     Gsm(Box<paranoid_gsm::Decoder>, u32),
+    /// The voices of Flash, for one ear, at a rate.
+    Nellymoser(Box<paranoid_nellymoser::Decoder>, u32),
     Speex(Box<paranoid_speex::Decoder>),
     #[cfg(feature = "amr")]
     Amr(Box<paranoid_amr::Decoder>),
@@ -142,7 +163,11 @@ impl Voice {
             }
             b"MAC " => {
                 let own = paranoid_ape::Decoder::new(track.setup(*b"priv")?).ok()?;
-                Some(Self::Monkey(Box::new(Monkey { own, bytes: Vec::new() })))
+                Some(Self::Pieces(Pieces::new(Slow::Monkey(Box::new(own)))))
+            }
+            b"MPC7" | b"MPC8" => {
+                let own = paranoid_musepack::Decoder::new(track.setup(*b"priv")?).ok()?;
+                Some(Self::Pieces(Pieces::new(Slow::Musepack(Box::new(own)))))
             }
             b"wvpk" => Some(Self::WavPack(Box::new(WavPack {
                 whole: paranoid_wavpack::Decoder::new(),
@@ -159,7 +184,11 @@ impl Voice {
             }
             #[cfg(feature = "aac")]
             b"adts" | b"latm" => Some(Self::AacStream(Box::new(paranoid_aac::Stream::new()))),
-            b"ms\0\x02" | b"ms\0\x11" | b"ima4" => {
+            b"NELL" => {
+                let own = paranoid_nellymoser::Decoder::new().ok()?;
+                Some(Self::Nellymoser(Box::new(own), track.sound?.rate))
+            }
+            b"ms\0\x02" | b"ms\0\x11" | b"ima4" | b"SWFA" => {
                 let said = track.sound?;
                 let setup = track.setup(*b"priv").unwrap_or_default();
                 let own = paranoid_adpcm::Decoder::new(track.codec, said.channels, setup).ok()?;
@@ -174,7 +203,11 @@ impl Voice {
                 Some(Self::Wma(Box::new(Wma::new(track)?)))
             }
             b"spex" => {
-                let own = paranoid_speex::Decoder::new(track.setup(*b"priv")?).ok()?;
+                let own = match track.setup(*b"priv") {
+                    Some(own) => paranoid_speex::Decoder::new(own).ok()?,
+                    // Flash says nothing of it, as it only ever has this kind.
+                    None => paranoid_speex::Decoder::plain(paranoid_speex::Band::Wide, false),
+                };
                 Some(Self::Speex(Box::new(own)))
             }
             b"dvc " => Some(Self::Dv(Emphasis::default())),
@@ -209,11 +242,16 @@ impl Voice {
             Self::Flac(_)
             | Self::Alac(_)
             | Self::Tta(_)
-            | Self::Monkey(_)
             | Self::WavPack(_)
             | Self::Plain(..)
             | Self::Adpcm(..)
             | Self::Dv(_) => 0,
+            Self::Pieces(own) => match &own.own {
+                Slow::Monkey(_) => 0,
+                Slow::Musepack(own) if own.info().version == 7 => LEAD_OF_SEVEN,
+                Slow::Musepack(_) => LEAD_OF_EIGHT,
+            },
+            Self::Nellymoser(..) => LEAD_OF_NELLYMOSER,
             Self::Gsm(..) => LEAD_OF_GSM,
             Self::Speex(_) => LEAD_OF_SPEEX,
             #[cfg(feature = "amr")]
@@ -245,12 +283,27 @@ impl Voice {
             #[cfg(feature = "wma")]
             Self::Wma(own) => own.own.reset(),
             Self::Dv(own) => own.reset(),
-            Self::Monkey(own) => own.begin(Vec::new(), 0),
+            Self::Pieces(own) => {
+                own.begin(Vec::new(), 0);
+                if let Slow::Musepack(own) = &mut own.own {
+                    own.reset();
+                }
+            }
+            Self::Nellymoser(own, _) => own.reset(),
             Self::Flac(_) | Self::Alac(_) | Self::Tta(_) | Self::WavPack(_) => {}
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
             #[cfg(feature = "aac")]
             Self::AacStream(own) => own.reset(),
+        }
+    }
+
+    /// After a reset: the packet that comes next is not the first of the film.
+    pub(crate) fn land(&mut self) {
+        if let Self::Pieces(own) = self
+            && let Slow::Musepack(own) = &mut own.own
+        {
+            own.land();
         }
     }
 
@@ -345,14 +398,19 @@ impl Voice {
             }
             Self::Alac(own) => heard.push(alac(own, bytes)?),
             Self::Tta(own) => heard.push(tta(own, bytes)?),
-            // (Its frames are not decoded at once: see [`Monkey`].)
-            Self::Monkey(_) => {}
+            // (Their frames are not decoded at once: see [`Pieces`].)
+            Self::Pieces(_) => {}
             Self::WavPack(own) => heard.push(own.decode(bytes)?),
             Self::Adpcm(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 heard.push(small(frame.samples, frame.channels, *rate)?);
             }
             Self::Speex(own) => heard.push(speex(own, bytes)?),
+            Self::Nellymoser(own, rate) => {
+                let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+                let all = Share::new(one_or_two(1), SIDE, SIDE, false).mix_all(frame.samples)?;
+                heard.push(Heard { rate: *rate, all, at: None });
+            }
             Self::Gsm(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 heard.push(small(frame.samples, 1, *rate)?);
@@ -368,19 +426,7 @@ impl Voice {
                 }
             }
             Self::Dv(own) => heard.extend(dv(own, bytes)?),
-            Self::Plain(own, rate) => {
-                let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
-                let places: Vec<_> = frame.places.iter().map(|own| of_plain(*own)).collect();
-                let share = Share::new(&places, SIDE, SIDE, false);
-                let all = match frame.samples {
-                    paranoid_pcm::Samples::Whole { depth, own } => {
-                        share.mix_all(&parts(own, depth)?)?
-                    }
-                    paranoid_pcm::Samples::Real(own) => share.mix_all(own)?,
-                    _ => return Err(Reason::Unsupported),
-                };
-                heard.push(Heard { rate: frame.rate.unwrap_or(*rate), all, at: None });
-            }
+            Self::Plain(own, rate) => heard.push(plain(own, *rate, bytes)?),
             #[cfg(feature = "aac")]
             Self::Aac(own) => {
                 let frame = own.frame(bytes);
@@ -498,11 +544,8 @@ fn mpeg(own: &mut paranoid_mpa::Decoder, bytes: &[u8], ends: bool) -> Result<Vec
         own.finish();
     }
     while let Some(frame) = own.frame() {
-        let places: &[_] = match frame.channels {
-            1 => &[Place::Center],
-            _ => &[Place::Left, Place::Right],
-        };
-        let all = Share::new(places, SIDE, SIDE, false).mix_all(frame.samples)?;
+        let all =
+            Share::new(one_or_two(frame.channels), SIDE, SIDE, false).mix_all(frame.samples)?;
         heard.push(Heard { rate: frame.rate, all, at: Some(frame.at) });
     }
     Ok(heard)
@@ -525,10 +568,20 @@ const _: () = assert!(LEAD >= paranoid_aac::Decoder::LEAD, "it needs so many at 
 /// is what ITU-R BS.775 has for it.
 const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
-/// How many packets of Speex: a second, where a packet has one frame as in most files. After the 10 frames that its decoder asks for a voice is as good
-/// as the same, but a buzz that does not change goes on as it began: of a wide one 4 dB were right then. In a second most voices have had a pause, after
-/// which all is the same. It takes some ms.
+/// How many packets of Speex come before the first that is wanted: a second, where a packet has one frame as in most files. A voice is as good as the same
+/// after 10, but a buzz that does not change goes on as it began. It takes some ms.
 const LEAD_OF_SPEEX: usize = 50;
+const _: () = assert!(paranoid_speex::LEAD == 50, "it needs so many");
+
+/// How many packets of Musepack: of version 7 its levels are told as differences, and up to so many frames may pass until all were told anew; and one of
+/// version 8 is heard together with the one before.
+const LEAD_OF_SEVEN: usize = 32;
+const LEAD_OF_EIGHT: usize = 1;
+const _: () = assert!(paranoid_musepack::LEAD_SEVEN == 32, "it needs so many");
+const _: () = assert!(paranoid_musepack::LEAD_EIGHT == 1, "it needs so many");
+
+/// How many packets of Nellymoser: each half of a block is heard together with the one before.
+const LEAD_OF_NELLYMOSER: usize = 1;
 
 /// How many packets of GSM come before the first that is wanted: a voice is made of what was heard up to 120 samples ago, and its filters go on from
 /// there. A packet has 160 samples or 320.
@@ -561,37 +614,71 @@ fn tta(own: &mut paranoid_tta::Decoder, bytes: &[u8]) -> Result<Heard, Reason> {
     Ok(Heard { rate, all, at: None })
 }
 
-impl Monkey {
+impl Slow {
+    fn next(&mut self, bytes: &[u8]) -> Result<Option<Raw<'_>>, Reason> {
+        match self {
+            Self::Monkey(own) => {
+                let (channels, depth) = (own.info().channels, own.info().depth);
+                let Some(piece) = own.next(bytes).map_err(|_error| Reason::TooMuch)? else {
+                    return Ok(None);
+                };
+                // (Of more than eight channels nobody says where they are.)
+                let places = if piece.places.is_empty() {
+                    (0..channels).map(|own| further(u8::from(own % 2 > 0))).collect()
+                } else {
+                    piece.places.iter().map(|own| of_ape(*own)).collect()
+                };
+                let samples = match piece.samples {
+                    paranoid_ape::Samples::Whole(own) => Samples::Whole(own, depth),
+                    paranoid_ape::Samples::Real(own) => Samples::Real(own),
+                };
+                Ok(Some(Raw { places, samples }))
+            }
+            Self::Musepack(own) => {
+                let places = one_or_two(own.info().channels).to_vec();
+                let frame = own.next(bytes);
+                Ok(frame.map(|own| Raw { places, samples: Samples::Real(own.samples) }))
+            }
+        }
+    }
+}
+
+impl Pieces {
+    fn new(own: Slow) -> Self {
+        Self { own, bytes: Vec::new() }
+    }
+
+    /// Whether each frame has all that it needs, so that one before what is wanted need not be decoded.
+    pub(crate) fn is_alone(&self) -> bool {
+        matches!(self.own, Slow::Monkey(_))
+    }
+
     /// From here on this frame is decoded, that has so many samples of each channel.
     pub(crate) fn begin(&mut self, bytes: Vec<u8>, long: u32) {
         self.bytes = bytes;
-        self.own.begin(long);
+        match &mut self.own {
+            Slow::Monkey(own) => own.begin(long),
+            Slow::Musepack(own) => own.begin(long),
+        }
     }
 
     /// The next piece that does not end within so many samples, and how many samples there were before it. None where the frame ends.
     pub(crate) fn next(&mut self, before: usize) -> Result<Option<(usize, Vec<Both>)>, Reason> {
-        let (channels, depth) = (self.own.info().channels, self.own.info().depth);
         let mut passed = 0_usize;
-        while let Some(piece) = self.own.next(&self.bytes).map_err(|_error| Reason::TooMuch)? {
-            let all = match piece.samples {
-                paranoid_ape::Samples::Whole(own) => own.len(),
-                paranoid_ape::Samples::Real(own) => own.len(),
+        while let Some(Raw { places, samples }) = self.own.next(&self.bytes)? {
+            let all = match samples {
+                Samples::Whole(own, _) => own.len(),
+                Samples::Real(own) => own.len(),
             };
-            let end = passed.saturating_add(all.checked_div(channels).unwrap_or(0));
+            let end = passed.saturating_add(all.checked_div(places.len()).unwrap_or(0));
             if end <= before {
                 passed = end;
                 continue;
             }
-            // (Of more than eight channels nobody says where they are.)
-            let places: Vec<_> = if piece.places.is_empty() {
-                (0..channels).map(|own| further(u8::from(own % 2 > 0))).collect()
-            } else {
-                piece.places.iter().map(|own| of_ape(*own)).collect()
-            };
             let share = Share::new(&places, SIDE, SIDE, false);
-            let all = match piece.samples {
-                paranoid_ape::Samples::Whole(own) => share.mix_all(&parts(own, depth)?)?,
-                paranoid_ape::Samples::Real(own) => share.mix_all(own)?,
+            let all = match samples {
+                Samples::Whole(own, depth) => share.mix_all(&parts(own, depth)?)?,
+                Samples::Real(own) => share.mix_all(own)?,
             };
             return Ok(Some((passed, all)));
         }
@@ -637,13 +724,30 @@ fn dv(emphasis: &mut Emphasis, bytes: &[u8]) -> Result<Option<Heard>, Reason> {
     Ok(Some(heard))
 }
 
+/// Samples that are not compressed, at the rate that the film says if they do not say it.
+fn plain(own: &mut paranoid_pcm::Decoder, rate: u32, bytes: &[u8]) -> Result<Heard, Reason> {
+    let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+    let places: Vec<_> = frame.places.iter().map(|own| of_plain(*own)).collect();
+    let share = Share::new(&places, SIDE, SIDE, false);
+    let all = match frame.samples {
+        paranoid_pcm::Samples::Whole { depth, own } => share.mix_all(&parts(own, depth)?)?,
+        paranoid_pcm::Samples::Real(own) => share.mix_all(own)?,
+        _ => return Err(Reason::Unsupported),
+    };
+    Ok(Heard { rate: frame.rate.unwrap_or(rate), all, at: None })
+}
+
 /// A packet of Speex, for one ear or two.
 fn speex(own: &mut paranoid_speex::Decoder, bytes: &[u8]) -> Result<Heard, Reason> {
-    let (rate, is_pair) = (own.rate(), own.channels() == 2);
+    let (rate, places) = (own.rate(), one_or_two(own.channels()));
     let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
-    let places = if is_pair { &[Place::Left, Place::Right][..] } else { &[Place::Center][..] };
     let all = Share::new(places, SIDE, SIDE, false).mix_all(frame.samples)?;
     Ok(Heard { rate, all, at: None })
+}
+
+/// Where the channels are of what never has more than two.
+fn one_or_two(channels: usize) -> &'static [Place] {
+    if channels == 1 { &[Place::Center] } else { &[Place::Left, Place::Right] }
 }
 
 /// Samples of 16 bits, of channels in the order that files of Windows have them in.

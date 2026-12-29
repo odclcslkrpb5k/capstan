@@ -328,3 +328,7 @@ plant_drawing_without_what_came_before() { sed -i 's/load(\*own, &mut bytes) && 
 plant_drawing_not_turned_with_the_film() { sed -i 's/Rect::new(below(\*place), place.x(), place.h(), place.w()),/Rect::new(below(*place), place.y(), place.h(), place.w()),/' crates/app/src/overlays.rs; }
 plant_drawing_squeezed_into_a_cut_film() { sed -i 's/    if !is_square || wide <= 0/    if is_square || wide <= 0/' crates/app/src/overlays.rs; }
 plant_subtitles_key_lost_at_first() { sed -i 's/            self.early = self.early.saturating_add(1);/            self.early = self.early.saturating_sub(1);/' crates/app/src/subtitles.rs; }
+plant_flash_taken_for_a_telephone() { sed -i 's/paranoid_mpeg4::Run::flash(limits)/paranoid_mpeg4::Run::new(limits)/' crates/helper/src/codec.rs; }
+plant_flash_voice_not_known() { sed -i 's/Decoder::plain(paranoid_speex::Band::Wide, false)/Decoder::plain(paranoid_speex::Band::Narrow, false)/' crates/helper/src/voice.rs; }
+plant_musepack_seven_not_made_ready() { sed -i 's/^const LEAD_OF_SEVEN: usize = 32;/const LEAD_OF_SEVEN: usize = 1;/' crates/helper/src/voice.rs; }
+plant_long_packet_not_heard() { sed -i 's/^const LONG_PACKET: u32 = 32 << 20;/const LONG_PACKET: u32 = 2 << 20;/' crates/helper/src/sound.rs; }

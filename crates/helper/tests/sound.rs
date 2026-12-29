@@ -749,3 +749,115 @@ fn a_tape_with_louder_high_tones_is_heard_without() {
         assert!((0.956..0.961).contains(&part), "{part}");
     }
 }
+
+/// Films of Flash have one second of nothing, half a second of the tone, and nothing; and other rates than most. Where the tone begins and how loud it is
+/// are what `FFmpeg` hears: its encoder of Nellymoser makes it quiet after its first block, and that of MP3 begins later than it says.
+#[test]
+fn sound_of_flash_is_where_the_film_has_it() {
+    for (name, film, rate, from, loud) in [
+        ("adpcm.flv", include_str!("../films/adpcm.flv.hex"), 11_025, 11_028, [0.2657, 0.1338]),
+        ("nelly.flv", include_str!("../films/nellymoser.flv.hex"), 16_000, 16_129, [0.0653; 2]),
+        ("mp3.flv", include_str!("../films/mp3.flv.hex"), 44_100, 45_208, [0.2375, 0.1189]),
+    ] {
+        let film = Film::new(name, &bytes(film));
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(rate), "{name}");
+        let all = all(&mut listener);
+        let tenth = usize::try_from(rate / 10).unwrap();
+        for (own, (loud, most)) in loud.into_iter().zip([0.25, 0.125]).enumerate() {
+            let side = side(&all, own);
+            let begins = side.iter().position(|own| own.abs() > most / 3.0).unwrap();
+            assert!(begins.abs_diff(from) <= 1, "{name}: begins at {begins}");
+            let own = loudest(&side[tenth * 12..tenth * 14]);
+            assert!((own / loud - 1.0).abs() < 0.01, "{name}: {own} for {loud}");
+            assert!(
+                loudest(&side[..tenth * 9]).max(loudest(&side[tenth * 16..])) < 0.001,
+                "{name}"
+            );
+        }
+        // In the tone, from the middle on. Its times are thousandths of a second, of which this is one.
+        let at = tenth * 12 + 7;
+        let own = listener.block(u64::try_from(at).unwrap()).unwrap();
+        let off = tenth / 100 + 1;
+        let is_there = |at: usize| {
+            own[..1500].iter().zip(&all[at * 2..]).all(|(own, all)| (own - all).abs() < 1e-5)
+        };
+        assert!((at - off..=at + off).any(is_there), "{name} from {at}");
+    }
+}
+
+/// A film of Flash says nothing of its Speex, which is wide and for one ear. The tone is there for a fifth of a second, and then not.
+#[test]
+fn a_voice_of_flash_is_where_the_film_has_it() {
+    let film = Film::new("speex.flv", &bytes(include_str!("../films/speex.flv.hex")));
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| own.rate.get()), Ok(16_000));
+    let side = side(&all(&mut listener), 0);
+    for part in 0..10 {
+        // (Its encoder begins some hundredths of a second later.)
+        let at = part * 6400 + 1200;
+        let [tone, none] = [at, at + 3200].map(|at| loudest(&side[at..at + 1600]));
+        assert!((0.2..0.32).contains(&tone) && none < 0.02, "{part}: {tone} and {none}");
+    }
+}
+
+/// A packet of Musepack may have minutes of sound, and so more bytes than one of any other kind. Here the first has 3 MB of nothing at its end.
+#[test]
+fn a_very_long_packet_is_heard() {
+    /// So many bytes as a number of four times seven bits has room for, and the first packet some more than it had.
+    const MORE: usize = 3 << 20;
+    let film = bytes(include_str!("../films/musepack.mpc.hex"));
+    let at = film.windows(2).position(|own| own == b"AP").unwrap();
+    let digits = film[at + 2..].iter().position(|own| *own < 128).unwrap() + 1;
+    let own = film[at + 2..].iter().take(digits);
+    let size = own.fold(0, |sum, own| sum << 7 | usize::from(own & 127));
+    let new = size - digits + 4 + MORE;
+    let mut long = film[..at + 2].to_vec();
+    let part = |up: usize, more: u8| u8::try_from(new >> up & 127).unwrap() | more;
+    long.extend([part(21, 128), part(14, 128), part(7, 128), part(0, 0)]);
+    long.extend(&film[at + 2 + digits..at + size]);
+    long.resize(long.len() + MORE, 0);
+    long.extend(&film[at + size..]);
+    let (long, film) = (Film::new("long.mpc", &long), Film::new("not-long.mpc", &film));
+    let (mut own, mut wanted) = (long.listen(), film.listen());
+    assert_eq!(own.block(50_000).unwrap(), wanted.block(50_000).unwrap());
+    assert!(loudest(&own.block(50_000).unwrap()) > 0.2);
+}
+
+/// Samples of three files, as the format's own decoder makes them (`libmpcdec`): noise of version 7, by paranoid-codecs; and the tone, by the format's own
+/// encoder, with 64 frames in a packet and with one. The place is told by the file to the sample, and from wherever it begins it is the same to the bit.
+#[test]
+fn musepack_is_as_its_own_program_has_it() {
+    let tone = [
+        (43_000, [0.0, 0.0]),
+        (44_150, [0.18631, 0.09316]),
+        (50_000, [-0.24351, -0.12166]),
+        (80_011, [0.0, 0.0]),
+    ];
+    let noise = [
+        (0, [0.00091, 0.07449]),
+        (700, [0.00606, -0.01611]),
+        (5000, [-0.00057, 0.00043]),
+        (20_001, [0.01017, 0.00551]),
+        (45_000, [0.00293, -0.02632]),
+        (60_500, [0.02277, 0.00725]),
+        (68_000, [-0.02722, 0.0063]),
+    ];
+    for (name, film, places) in [
+        ("seven", include_str!("../films/musepack-seven.mpc.hex"), &noise[..]),
+        ("eight", include_str!("../films/musepack.mpc.hex"), &tone),
+        ("short", include_str!("../films/musepack-short.mpc.hex"), &tone),
+    ] {
+        let film = Film::new(name, &bytes(film));
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(44_100), "{name}");
+        let all = all(&mut listener);
+        for &(at, wanted) in places {
+            let own = &all[at * 2..at * 2 + 2];
+            let is_right = own.iter().zip(wanted).all(|(own, wanted)| (own - wanted).abs() < 2e-5);
+            assert!(is_right, "{name} at {at}: {own:?}, not {wanted:?}");
+            let own = listener.block(u64::try_from(at).unwrap()).unwrap();
+            assert!(own[..] == all[at * 2..at * 2 + own.len()], "{name} from {at}");
+        }
+    }
+}

@@ -34,6 +34,8 @@ pub(crate) enum Codec {
     Mpeg,
     /// MPEG-4, part 2: `DivX`, Xvid, and telephones of that time.
     Mpeg4,
+    /// Sorenson's H.263, of the first films of Flash.
+    Flash,
     Theora,
     Vp8,
     Vp9,
@@ -58,6 +60,7 @@ impl Codec {
             // The first is where nothing was read yet that tells which.
             b"mpgv" | b"mpg1" | b"mpg2" => Some(Self::Mpeg),
             b"mp4v" | b"s263" | b"h263" => Some(Self::Mpeg4),
+            b"flv1" => Some(Self::Flash),
             b"theo" => Some(Self::Theora),
             // As Matroska has them, or MP4; and as IVF does.
             b"vp08" | b"vp80" => Some(Self::Vp8),
@@ -89,6 +92,7 @@ impl Codec {
             Self::Wmv9 | Self::Vc1 => true,
             Self::Av1
             | Self::Mpeg
+            | Self::Flash
             | Self::Theora
             | Self::Vp8
             | Self::Vp9
@@ -101,7 +105,7 @@ impl Codec {
     pub(crate) fn frames(self) -> u64 {
         match self {
             Self::Av1 => 9,
-            Self::Mpeg | Self::Mpeg4 | Self::Theora => 3,
+            Self::Mpeg | Self::Mpeg4 | Self::Flash | Self::Theora => 3,
             Self::Vp8 | Self::Vp9 => 4,
             Self::ProRes | Self::Dv => 1,
             #[cfg(feature = "h264")]
@@ -142,6 +146,12 @@ impl Codec {
                     run.setup(own).unwrap_or_default();
                 }
                 Ok(Run::Mpeg4(Box::new(run)))
+            }
+            Self::Flash => {
+                let limits =
+                    paranoid_mpeg4::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                // Its pictures begin like those of telephones, and so it has to be told.
+                Ok(Run::Mpeg4(Box::new(paranoid_mpeg4::Run::flash(limits))))
             }
             Self::Theora => {
                 let limits =
