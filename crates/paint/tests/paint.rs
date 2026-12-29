@@ -10,7 +10,8 @@
 use std::num::NonZeroUsize;
 
 use capstan_paint::{
-    Colour, Error, Fields, PIXEL, Picture, Place, Plane, Row, Rows, Samples, Turn, paint,
+    Colour, Error, Fields, PIXEL, Part, Picture, Place, Plane, Row, Rows, Samples, Turn, paint,
+    paint_part,
 };
 use proptest::prelude::*;
 
@@ -548,4 +549,97 @@ fn colours_of_high_dynamic_range_are_those_that_others_find() {
             assert!(own.abs_diff(wanted) <= 2, "{transfer} {numbers:?}: {out:?}, not {wanted}");
         }
     }
+}
+
+/// Some of the rows and columns of a plane.
+fn cut_out(own: &[u16], across: usize, (x, y): (usize, usize), size: (usize, usize)) -> Vec<u16> {
+    own.chunks(across).skip(y).take(size.1).flat_map(|row| row[x..x + size.0].to_vec()).collect()
+}
+
+proptest! {
+    /// It is as if the picture had never had more. What is left out at the upper left is known from the colours and the two times.
+    #[test]
+    fn a_part_is_painted_as_if_it_were_all(
+        (wide, high) in (12_usize..40, 12_usize..40),
+        (left, up, right, down) in (0_usize..6, 0_usize..6, 0_usize..5, 0_usize..5),
+        halved in any::<(bool, bool)>(),
+        is_two in any::<bool>(),
+        kind in 0..3,
+        seed in any::<u16>(),
+    ) {
+        let numbers = |count: usize, by: u16| -> Vec<u16> {
+            (0_u16..).take(count).map(|own| own.wrapping_mul(by).wrapping_add(seed) & 255).collect()
+        };
+        let part = |own: usize, is_halved: bool| if is_halved { own.div_ceil(2) } else { own };
+        let small = (part(wide, halved.0), part(high, halved.1));
+        let all = [numbers(wide * high, 151), numbers(small.0 * small.1, 67), numbers(small.0 * small.1, 91)];
+        let bytes = all.each_ref().map(|own| own.iter().map(|own| u8::try_from(*own).unwrap()).collect::<Vec<_>>());
+        let widths = [wide, small.0, small.0];
+        let held: [Held; 3] = std::array::from_fn(|own| Held::Wide(all[own].chunks(widths[own]).map(<[_]>::to_vec).collect()));
+        let samples: [Samples<'_>; 3] = std::array::from_fn(|own| match kind {
+            0 => Samples::Narrow(&bytes[own]),
+            1 => Samples::Wide(&all[own]),
+            _ => Samples::Rows(&held[own]),
+        });
+        let [light, blue, red] = samples;
+        let colour = |samples| Plane { width: small.0, height: small.1, samples };
+        let picture = Picture {
+            light: Plane { width: wide, height: high, samples: light },
+            colours: Some([colour(blue), colour(red)]),
+            halved,
+            depth: 8,
+            colour: mixed(1),
+            full: false,
+            place: Place::Left,
+            fields: if is_two { Fields::UpperFirst } else { Fields::One },
+        };
+        let own = Part { x: left, y: up, width: wide - left - right, height: high - up - down };
+        let steps = (if halved.0 { 2 } else { 1 }, if halved.1 { 2 } else { 1 });
+        let from = (left.next_multiple_of(steps.0), up.next_multiple_of(if is_two { steps.1 * 2 } else { steps.1 }));
+        prop_assume!(from.0 < wide - right && from.1 < high - down);
+        let size = (wide - right - from.0, high - down - from.1);
+        let few = (size.0.div_ceil(steps.0), size.1.div_ceil(steps.1));
+        let light = cut_out(&all[0], wide, from, size);
+        let [blue, red] = [1, 2].map(|own| cut_out(&all[own], small.0, (from.0 / steps.0, from.1 / steps.1), few));
+        let alone = Picture {
+            light: plane(size.0, size.1, &light),
+            colours: Some([plane(few.0, few.1, &blue), plane(few.0, few.1, &red)]),
+            ..picture
+        };
+        let (mut out, mut wanted) = (vec![7; 9 * 7 * PIXEL], vec![9; 9 * 7 * PIXEL]);
+        paint_part(&picture, own, (9, 7), &mut out, ONE).unwrap();
+        paint(&alone, (9, 7), &mut wanted, ONE).unwrap();
+        prop_assert_eq!(out, wanted);
+    }
+}
+
+#[test]
+fn a_part_is_mixed_as_the_whole_and_one_of_another_picture_is_left() {
+    // So many rows are high definition, and so few of them are not.
+    let (light, colour) = (vec![120; 4 * 720], vec![180; 4 * 720]);
+    let picture = Picture {
+        light: plane(4, 720, &light),
+        colours: Some([plane(4, 720, &colour), plane(4, 720, &colour)]),
+        halved: (false, false),
+        depth: 8,
+        colour: Colour::UNSAID,
+        full: false,
+        place: Place::Left,
+        fields: Fields::One,
+    };
+    let mut wanted = [0; PIXEL];
+    paint(&picture, (1, 1), &mut wanted, ONE).unwrap();
+    let whole = Part { x: 0, y: 0, width: 4, height: 720 };
+    for part in [
+        Part { x: 1, y: 100, width: 2, height: 400 },
+        Part { x: 3, ..whole },
+        Part { height: 721, ..whole },
+        Part { width: 0, ..whole },
+        Part { y: usize::MAX, ..whole },
+    ] {
+        let mut out = [9; PIXEL];
+        assert_eq!(paint_part(&picture, part, (1, 1), &mut out, ONE), Ok(()));
+        assert_eq!(out, wanted, "{part:?}");
+    }
+    assert_eq!(paint_part(&picture, whole, (2, 1), &mut [9; PIXEL], ONE), Err(Error::Room));
 }

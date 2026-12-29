@@ -164,6 +164,16 @@ fn code(own: i32) -> i32 {
     own.wrapping_shr(POINT).clamp(0, light::MOST)
 }
 
+/// What a mixture that is not known is taken for, by how many rows the whole picture has.
+pub(crate) const fn guessed(rows: usize) -> u8 {
+    if rows >= HIGH { 1 } else { 6 }
+}
+
+/// The same number where [`shares`] knows it, and else what is guessed.
+pub(crate) const fn known(matrix: u8, rows: usize) -> u8 {
+    if matches!(matrix, 1 | 4..=10) { matrix } else { guessed(rows) }
+}
+
 /// Red's and blue's share of the light, in [`PARTS`], by the number that H.273 gives the mixture.
 fn shares(matrix: u8, rows: usize) -> (i64, i64) {
     match matrix {
@@ -172,8 +182,7 @@ fn shares(matrix: u8, rows: usize) -> (i64, i64) {
         5 | 6 => (2990, 1140),
         7 => (2120, 870),
         9 | 10 => (2627, 593),
-        _ if rows >= HIGH => (2126, 722),
-        _ => (2990, 1140),
+        _ => shares(guessed(rows), rows),
     }
 }
 

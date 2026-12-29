@@ -7,6 +7,7 @@
 
 mod colour;
 mod light;
+mod part;
 mod scale;
 mod turn;
 
@@ -17,6 +18,7 @@ use std::thread;
 use colour::Mix;
 use scale::{Columns, Tap, taps};
 
+pub use part::{Part, paint_part};
 pub use turn::Turn;
 
 /// Bytes of a pixel that is painted: blue, green, red, and one that is 0.

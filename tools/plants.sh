@@ -18,6 +18,7 @@ words=crates/app/src/words.rs
 paint_turn=crates/paint/src/turn.rs
 helper_main=crates/helper/src/main.rs
 film=crates/helper/src/film.rs
+part=crates/paint/src/part.rs
 index=crates/helper/src/index.rs
 wishes=crates/helper/src/wishes.rs
 codec=crates/helper/src/codec.rs
@@ -300,3 +301,7 @@ plant_left_out_counts_as_quick() { sed -i 's/ last.is_some_and(|own| own.1 < tim
 plant_same_while_it_plays() { sed -i 's/^        if wish.which == Which::Soon {$/        if wish.which == Which::Soon \&\& wish.shown.is_none() {/' "$wishes"; }
 plant_wanted_where_it_was() { sed -i 's/^                self.at = from;$/                self.at = at;/' "$seek"; }
 plant_never_behind() { sed -i 's/^        if at > until {$/        if at > until \&\& self.behind.is_some() {/' "$pace"; }
+plant_part_not_seen() { sed -i 's/^        let part = own.crop.map(/        let part = own.crop.filter(|own| own.x == 0).map(/' "$film"; }
+plant_part_between_colours() { sed -i 's/from(part.x, part.width, steps.0);$/from(part.x, part.width, steps.0.min(1));/' "$part"; }
+plant_part_mixed_by_its_height() { sed -i 's/colour::known(picture.colour.matrix, picture.light.height)/colour::known(picture.colour.matrix, height)/' "$part"; }
+plant_room_by_what_is_seen() { sed -i 's/^        u64::from(self.stored.0).saturating_mul/        u64::from(self.size.width()).saturating_mul/' "$film"; }

@@ -180,10 +180,9 @@ capstan (player)                               capstan-helper (one for pictures,
   decoder).
 - **In a drag back, what is shown stays while it is nearer** to the pointer than what could replace it.
 - [Measured](trials.md): at 720p a drag's pictures now mostly come within a refresh, some 20 to 40 ms
-  of film from the pointer. At 1080p the slowest twentieth takes 16 to 50 ms. **Open:** in a fast drag
-  back through a long stretch the picture can be 1 to 2 s off for a moment, as the decoder lets go of
-  what was used longest ago, which is what comes next. paranoid-codecs is to let us say what is worth
-  keeping (asked 2026-12-26).
+  of film from the pointer. At 1080p the slowest twentieth takes 16 to 50 ms. In a drag back
+  through a long stretch it was 1 to 2 s off for a moment, as the decoder let go of what was used longest ago, which is what comes next. By
+  now we say what is worth keeping: the frames that are nearest to the pointer.
 - **The film strip** (owner, 2026-12-26): the shuttle is painted with stills of the film, some 4 to 30
   of them. The keyframe before does for each.
   - The player asks for one at a time, and says how large: at most 512 pixels a side. The helper puts it
@@ -328,7 +327,7 @@ and HEVC but not AV1, so this waited for H.264 in paranoid-codecs, which is ther
 
 | Risk | What we do |
 |---|---|
-| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk, and not measured yet for films | Measure in M0. Measured in M0 on a laptop ([trials](trials.md)): 24 frames a second are in reach up to 1080p; 1080p at 60 is short by a factor of 1.4 to 2.4, and 4K at 24 by 2.1 to 3. The symbols of one frame read beside the pixels of another, in paranoid-codecs. A second build of the helper for newer processors gained 2 to 7 % there, not worth having now; to be measured again once more of the decoder suits vectors. Hardware for what is still too slow (section 7). If that cannot do it either: drop frames evenly, keep the sound, and say so |
+| **Safe decoders are too slow** for 1080p at 60, or 4K. The largest risk | Measured again and again ([trials](trials.md)). On an i7-8650U with 4 threads, 1080p at 60 is in reach with HEVC and H.264 (70 and 80 pictures a second in the first run, 60 and 59 in the second), and 2160p shows 21 to 34, with the helper for newer processors. For what is still too slow there is the graphics processor (section 7), and where that cannot do it either, pictures are left out as evenly as can be, and the sound goes on (section 6) |
 | **Formats take long to build.** Most people's files are H.264 with AAC | Both are there since 2026-12-27, in MP4. The order in section 9 is agreed |
 | **Presenting through a compositor** may give no exact times | It does on the one desktop tried, by its own account ([trials](trials.md)). A camera must confirm it |
 | **Patents** on H.264, HEVC and AAC, and perhaps still on DTS-HD, TrueHD, VC-1, WMA and AMR | Build options, off by default, as in Cartouche: `h264`, `hevc`, `aac`, `dts`, `truehd`, `vc1`, `wma` and `amr` of `capstan-helper`. The gate checks both builds, and that the plain one has none of them in it (Engineer). What is distributed is the owner's decision |
@@ -352,7 +351,8 @@ Each ends with its hostile cases, planted bugs and measurements in place.
      will do. The clock follows a line through many readings, as single ones are up to 22 ms off.
 - **M1, one frame.** `capstan FILE --at TIME` shows the exact frame of an AV1 film in MP4, through
   the helper. Done 2026-12-26. Turned pictures, pixels that are not square and films that were cut
-  are shown as they are meant; a crop that the file names is not yet. The window fits the screen,
+  are shown as they are meant, and of pictures whose file names a part to be seen (`clap` in MP4, the crop of Matroska) only that part, since 2026-12-28.
+  What is held in memory is reckoned by what is decoded, so that a file cannot have more of it held by naming a small part (Eliminate). The window fits the screen,
   and the picture follows its size. Still to come: startup measured on a machine at rest. The
   startup benchmark, with Cartouche's probe, which can time any program that shows a still picture.
   The helper can be killed at any moment: stand-ins that abort, hang, answer nonsense and die in the

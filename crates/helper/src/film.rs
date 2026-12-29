@@ -9,7 +9,7 @@ use std::os::unix::fs::FileExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use capstan_paint::{Colour, Turn};
+use capstan_paint::{Colour, Part, Turn};
 use capstan_talk::{Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use paranoid_film::{Kind, Sample, Shown, Track};
@@ -108,6 +108,8 @@ const NOT_SAID: u8 = 2;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Look {
     pub(crate) turn: Turn,
+    /// Not all of it is to be seen.
+    pub(crate) part: Option<Part>,
     colour: Colour,
 }
 
@@ -213,6 +215,8 @@ pub(crate) struct Film<'a> {
     shown: (i64, Option<i64>),
     /// As it is to be seen: turned, and with square pixels.
     size: Size,
+    /// As it is decoded, which may be more.
+    stored: (u32, u32),
     look: Look,
     /// When its last picture ends.
     end: Offset,
@@ -255,7 +259,8 @@ impl<'a> Film<'a> {
             return Err(Reason::NoFilm);
         }
         let turn = Turn { quarters: own.turn, is_mirrored: own.is_mirrored };
-        let size = seen(own.size, own.pixel, turn).ok_or(Reason::TooMuch)?;
+        let of_file = own.crop.map_or(own.size, |own| (own.width, own.height));
+        let size = seen(of_file, own.pixel, turn).ok_or(Reason::TooMuch)?;
         let number = |own: u16| u8::try_from(own).unwrap_or(NOT_SAID);
         let mut colour = own.colour.map_or(Colour::UNSAID, |own| Colour {
             transfer: number(own.transfer),
@@ -264,11 +269,18 @@ impl<'a> Film<'a> {
         });
         // Only what the file itself says: to look into the first picture too would take a start in the middle of a film longer.
         colour.brightest = own.light(&[]).map_or(0, brightest);
-        let look = Look { turn, colour };
+        let place = |own: u32| usize::try_from(own).unwrap_or(usize::MAX);
+        let part = own.crop.map(|own| Part {
+            x: place(own.x),
+            y: place(own.y),
+            width: place(own.width),
+            height: place(own.height),
+        });
+        let look = Look { turn, part, colour };
+        let stored = own.size;
         let (second, shown) = (own.second, (own.starts, own.ends));
         let order = (own.is_counted && codec.is_out_of_order()).then(RefCell::default);
         let is_shapeless = codec == Codec::Dv && own.pixel == (1, 1);
-        let of_file = own.size;
         let mut own = Self {
             index,
             track,
@@ -276,6 +288,7 @@ impl<'a> Film<'a> {
             second,
             shown,
             size,
+            stored,
             look,
             end: Offset::default(),
             threads,
@@ -921,9 +934,9 @@ impl<'a> Film<'a> {
         Worth { film: self.index.film(), track: self.track, at: self.units(self.at) }
     }
 
-    /// Pixels of a picture.
+    /// Pixels of a decoded picture, however little of it is to be seen.
     fn pixels(&self) -> u64 {
-        u64::from(self.size.width()).saturating_mul(self.size.height().into()).max(1)
+        u64::from(self.stored.0).saturating_mul(self.stored.1.into()).max(1)
     }
 
     /// What the stretch may have that was used last before the one in use.
@@ -1133,15 +1146,20 @@ mod tests {
         Offset::from_nanos((number * 1001 * 1_000_000_000).div_ceil(24_000))
     }
 
-    /// The film after a wish for one exact picture, and all work ahead for an aim.
-    fn after(wanted: u64, aim: Aim, check: impl FnOnce(&mut Film<'_>)) {
-        let digits: Vec<_> = GREYS.chars().filter_map(|own| own.to_digit(16)).collect();
+    fn file(hex: &str) -> (File, u64) {
+        let digits: Vec<_> = hex.chars().filter_map(|own| own.to_digit(16)).collect();
         let bytes: Vec<_> =
             digits.chunks(2).map(|two| u8::try_from(two[0] * 16 + two[1]).unwrap()).collect();
         let own = rustix::fs::memfd_create("film", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
         let mut file = File::from(own);
         file.write_all(&bytes).unwrap();
         let length = u64::try_from(bytes.len()).unwrap();
+        (file, length)
+    }
+
+    /// The film after a wish for one exact picture, and all work ahead for an aim.
+    fn after(wanted: u64, aim: Aim, check: impl FnOnce(&mut Film<'_>)) {
+        let (file, length) = file(GREYS);
         let mut playing = Film::read(&file, length, NonZeroUsize::MIN).unwrap();
         assert_eq!(seen_at(&mut playing, wanted, Which::Exact), wanted);
         let stop = AtomicBool::new(false);
@@ -1182,6 +1200,14 @@ mod tests {
         let number = film.known_at(film.units(begins(wanted)))?;
         let own = film.stretches.iter().find(|own| own.has(number))?;
         own.left(number)
+    }
+
+    /// Or a file could have any number of them held, by saying that next to nothing of each is to be seen.
+    #[test]
+    fn room_is_reckoned_by_what_is_decoded() {
+        let (file, length) = file(include_str!("../films/quarters-cut.mp4.hex"));
+        let own = Film::read(&file, length, NonZeroUsize::MIN).unwrap();
+        assert_eq!((own.size(), own.pixels()), (Size::new(30, 20).unwrap(), 64 * 48));
     }
 
     /// The pictures are 41.7 ms apart.

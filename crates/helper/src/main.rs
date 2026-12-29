@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 use std::{env, panic, thread};
 
 use capstan_confine::{Chip, Limits, Reach, lock_in, open_film};
-use capstan_paint::{PIXEL, Turn, paint};
+use capstan_paint::{PIXEL, Turn, paint, paint_part};
 use capstan_talk::{
     ABOUT, Answer, BLOCK_BYTES, CHIP, CHIP_LATER, Cued, LONGEST_ABOUT, LONGEST_CUES, LONGEST_SIDE,
     Reason, SOUND, Size, TEXT, Told, Which, Wish, take_over,
@@ -560,7 +560,11 @@ fn put(
     // It is painted as it lies in the film, and turned after.
     let lying = if look.turn.is_sideways() { (size.1, size.0) } else { size };
     let own = picture.to_paint(|own| look.colour(own))?;
-    paint(&own, lying, canvas, threads).map_err(|error| match error {
+    let made = match look.part {
+        Some(part) => paint_part(&own, part, lying, canvas, threads),
+        None => paint(&own, lying, canvas, threads),
+    };
+    made.map_err(|error| match error {
         capstan_paint::Error::Memory => Reason::TooMuch,
         capstan_paint::Error::Picture | capstan_paint::Error::Room => Reason::Damaged,
     })?;

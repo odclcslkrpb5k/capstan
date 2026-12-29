@@ -575,6 +575,36 @@ fn high_dynamic_range_is_shown_in_the_ordinary_one() {
     }
 }
 
+/// Of the four quarters that are turned by one to the left, 20 by 30 pixels from (26, 14) of 64 by 48 as they are stored: so they meet
+/// at (10, 14) of 30 by 20.
+#[test]
+fn only_what_the_file_says_is_seen() {
+    let folder = Folder::new("part");
+    let film = include_str!("../films/quarters-cut.mp4.hex");
+    let player = Player::new(&folder.film("part", &bytes(film)));
+    let Event::Film { size, .. } = player.hear() else { panic!("no film") };
+    assert_eq!(size, Size::new(30, 20).unwrap());
+    player.want(1, 0, Which::Exact, (30, 20));
+    let (pixels, ..) = player.picture(1, (30, 20));
+    player.keeper.glimpse(Glimpse::new(1, Offset::default(), size).unwrap());
+    let Event::Glimpse { pixels: Some(small), .. } = player.hear() else { panic!("no glimpse") };
+    for (x, y, wanted) in [
+        (5, 11, [0, 255, 0]),
+        (14, 11, [255, 255, 255]),
+        (5, 17, [0, 0, 255]),
+        (14, 17, [255, 0, 0]),
+    ] {
+        for pixels in [&pixels, &small] {
+            let at = (y * 30 + x) * 4;
+            let own = &pixels[at..at + 3];
+            assert!(
+                own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 12),
+                "{own:?} at {x}, {y}"
+            );
+        }
+    }
+}
+
 /// The index comes first, and says more than there is.
 #[test]
 fn an_mp4_that_is_cut_off_plays_as_far_as_it_goes() {
