@@ -36,6 +36,8 @@ pub(crate) enum Codec {
     Mpeg4,
     /// Sorenson's H.263, of the first films of Flash.
     Flash,
+    /// `RealVideo` 1 and 2.
+    Real,
     Theora,
     Vp8,
     Vp9,
@@ -61,6 +63,7 @@ impl Codec {
             b"mpgv" | b"mpg1" | b"mpg2" => Some(Self::Mpeg),
             b"mp4v" | b"s263" | b"h263" => Some(Self::Mpeg4),
             b"flv1" => Some(Self::Flash),
+            b"rv10" | b"rv20" => Some(Self::Real),
             b"theo" => Some(Self::Theora),
             // As Matroska has them, or MP4; and as IVF does.
             b"vp08" | b"vp80" => Some(Self::Vp8),
@@ -83,7 +86,8 @@ impl Codec {
     /// Whether some pictures are stored before others that are seen earlier, in films that tell no times too.
     pub(crate) fn is_out_of_order(self) -> bool {
         match self {
-            Self::Mpeg4 => true,
+            // The second has pictures between others, and says when each is seen.
+            Self::Mpeg4 | Self::Real => true,
             #[cfg(feature = "h264")]
             Self::H264 => true,
             #[cfg(feature = "hevc")]
@@ -105,7 +109,7 @@ impl Codec {
     pub(crate) fn frames(self) -> u64 {
         match self {
             Self::Av1 => 9,
-            Self::Mpeg | Self::Mpeg4 | Self::Flash | Self::Theora => 3,
+            Self::Mpeg | Self::Mpeg4 | Self::Flash | Self::Real | Self::Theora => 3,
             Self::Vp8 | Self::Vp9 => 4,
             Self::ProRes | Self::Dv => 1,
             #[cfg(feature = "h264")]
@@ -152,6 +156,14 @@ impl Codec {
                     paranoid_mpeg4::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
                 // Its pictures begin like those of telephones, and so it has to be told.
                 Ok(Run::Mpeg4(Box::new(paranoid_mpeg4::Run::flash(limits))))
+            }
+            Self::Real => {
+                let limits =
+                    paranoid_mpeg4::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                let head = track.setup(*b"priv").ok_or(Reason::Damaged)?;
+                let run = paranoid_mpeg4::Run::real(limits, head)
+                    .map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+                Ok(Run::Mpeg4(Box::new(run)))
             }
             Self::Theora => {
                 let limits =

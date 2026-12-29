@@ -977,6 +977,25 @@ mod window {
         assert_eq!(screen.size(window), size);
     }
 
+    /// While one plays there are pictures on their way, and there are only four places for them: none may be lost with its film.
+    #[test]
+    fn files_change_while_they_play() {
+        let more = beside(&[("other.ivf", GREYS)]);
+        let screen = Screen::playing("800x600", "one.ivf", &bytes(GREYS), &["other.ivf"], more);
+        let (window, _) = screen.window();
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        screen.rest(window);
+        let [n, p] = [0x6e, 0x70];
+        for (key, name) in [(n, "other.ivf"), (p, "one.ivf")].repeat(4) {
+            wait_for("a film that plays", || {
+                (15..50).contains(&picture(&screen, window)).then_some(())
+            });
+            screen.key(key);
+            screen.window_with(name);
+            wait_for("its beginning", || (picture(&screen, window) < 12).then_some(()));
+        }
+    }
+
     /// One after the other, and one that is no film does not end it.
     #[test]
     fn files_play_one_after_the_other() {

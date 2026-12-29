@@ -257,7 +257,7 @@ impl<'a> Film<'a> {
     ) -> Result<Self, Reason> {
         let (index, problem) = Index::open(file, length, most)?;
         let known = index.film();
-        let (track, codec, own) = match chosen(known.tracks()) {
+        let (track, codec, own) = match chosen(known) {
             Ok(own) => own,
             // Why there are no tracks says more than that there are none.
             Err(reason) => {
@@ -1119,12 +1119,15 @@ fn halfway(first: Offset, second: Offset) -> Offset {
     Offset::from_nanos(first.nanos().saturating_add(far.div_ceil(2)))
 }
 
-/// The track to be shown: one that is meant to be before others, of those that can be.
-fn chosen(tracks: &[Track]) -> Result<(usize, Codec, &Track), Reason> {
-    let pictures = || tracks.iter().enumerate().filter(|(_, own)| own.kind == Kind::Picture);
+/// The track to be shown: one that is meant to be before others, of those that can be. Files that a server chose from for each viewer still name
+/// tracks for all speeds of lines, of which most have nothing: one that has pictures is before any that has none.
+fn chosen(film: &paranoid_film::Film) -> Result<(usize, Codec, &Track), Reason> {
+    let pictures = || film.tracks().iter().enumerate().filter(|(_, own)| own.kind == Kind::Picture);
     let known = || pictures().filter_map(|(at, own)| Some((at, Codec::of(own.codec)?, own)));
     let nothing = if pictures().next().is_some() { Reason::Unsupported } else { Reason::NoFilm };
-    known().find(|(_, _, own)| own.is_default).or_else(|| known().next()).ok_or(nothing)
+    let full = || known().filter(|own| film.count(own.0) > 0);
+    let meant = full().find(|(_, _, own)| own.is_default);
+    meant.or_else(|| full().next()).or_else(|| known().next()).ok_or(nothing)
 }
 
 /// How large pictures are to be seen: with square pixels, and turned.

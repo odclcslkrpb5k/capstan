@@ -202,7 +202,12 @@ fn films_in_matroska_have_their_pictures_too() {
 
 /// All pictures that are asked for are there, the first of which is shown at `first`, in a film whose times are of so many nanoseconds.
 fn has_the_greys(folder: &Folder, name: &str, film: &str, first: u64, unit: u64) {
-    let player = Player::new(&folder.film(name, &bytes(film)));
+    are_the_greys(folder, name, &bytes(film), first, unit);
+}
+
+/// The same of a film that is bytes already.
+fn are_the_greys(folder: &Folder, name: &str, film: &[u8], first: u64, unit: u64) {
+    let player = Player::new(&folder.film(name, film));
     let Event::Film { size, length, .. } = player.hear() else { panic!("{name}: no film") };
     let begins = |own| first + begins(own);
     assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
@@ -1277,6 +1282,26 @@ fn films_of_theora_have_their_pictures() {
 fn films_of_flash_have_their_pictures() {
     let folder = Folder::new("flash");
     has_the_greys(&folder, "flash.flv", include_str!("../films/flash.flv.hex"), 0, 1_000_000);
+}
+
+/// The greys as `FFmpeg` writes them for `RealPlayer`, whose times are thousandths of a second.
+#[test]
+fn films_of_real_have_their_pictures() {
+    let folder = Folder::new("real");
+    let first = include_str!("../films/rv10.rm.hex");
+    let second = include_str!("../films/rv20.rm.hex");
+    for (name, film) in [("rv10.rm", first), ("rv20.rm", second)] {
+        has_the_greys(&folder, name, film, 0, 1_000_000);
+    }
+    // As a server has them for lines of several speeds: a track of the same kind before it that has nothing. Its number follows the
+    // chunk's name, length and version.
+    let own = bytes(first);
+    let at = own.windows(4).position(|own| own == b"MDPR").unwrap();
+    let long = usize::from(u16::from_be_bytes([own[at + 6], own[at + 7]]));
+    let mut empty = own[at..at + long].to_vec();
+    empty[11] = 9;
+    let film = [&own[..at], &empty, &own[at..]].concat();
+    are_the_greys(&folder, "several.rm", &film, 0, 1_000_000);
 }
 
 /// 60x42 of 64x48, 2 from the left and from above, are to be seen. The decoder gives no more than those, while the film says where they are: they

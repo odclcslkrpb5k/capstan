@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use capstan_talk::{BLOCK, BLOCK_BYTES, LENGTH, Language, Listen, Rate, Reason, Told};
 use paranoid_ac3::Place;
-use paranoid_film::{Kind, Track};
+use paranoid_film::{Film, Kind};
 
 use crate::contained;
 use crate::halves::Halves;
@@ -114,7 +114,7 @@ impl<'a> Sound<'a> {
     ) -> Result<Self, Reason> {
         let (index, problem) = Index::open(file, length, most)?;
         let tracks = index.film().tracks();
-        let Chosen { at: track, number, count, mut voice } = match chosen(tracks, wanted) {
+        let Chosen { at: track, number, count, mut voice } = match chosen(index.film(), wanted) {
             Ok(own) => own,
             Err(reason) => {
                 return Err(problem.filter(|_| tracks.is_empty()).unwrap_or(reason));
@@ -556,9 +556,11 @@ struct Chosen {
 }
 
 /// The sound with this number, among those that can be played; or, without one, that which is meant to be heard if nobody chooses, or the
-/// first.
-fn chosen(tracks: &[Track], wanted: Option<u8>) -> Result<Chosen, Reason> {
-    let sounds = || tracks.iter().enumerate().filter(|(_, own)| own.kind == Kind::Sound);
+/// first. One that is known to have nothing is not among them.
+fn chosen(film: &Film, wanted: Option<u8>) -> Result<Chosen, Reason> {
+    let is_empty = |own| film.is_whole() && film.count(own) == 0;
+    let sounds = || film.tracks().iter().enumerate().filter(|(_, own)| own.kind == Kind::Sound);
+    let sounds = || sounds().filter(|(at, _)| !is_empty(*at));
     let nothing = if sounds().next().is_some() { Reason::Unsupported } else { Reason::NoFilm };
     let known = sounds().filter_map(|(at, own)| Some((at, own.is_default, Voice::new(own)?)));
     // (No film has more of them than a number has room for.)

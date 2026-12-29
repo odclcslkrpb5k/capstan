@@ -9,13 +9,13 @@ capstan-graph 12
 capstan-helper::about 6
 capstan-helper::bin/capstan-helper 50
 capstan-helper::drawn 6
-capstan-helper::helper 43
+capstan-helper::helper 44
 capstan-helper::sound 39
 capstan-helper::texts 7
 capstan-keeper 0
 capstan-keeper-proof::about 1
 capstan-keeper-proof::bin/capstan-keeper-proof 0
-capstan-keeper-proof::keeper 20
+capstan-keeper-proof::keeper 21
 capstan-keeper-proof::listener 6
 capstan-keeper-proof::speller 3
 capstan-paint 9
@@ -26,6 +26,6 @@ capstan-talk 10
 capstan-talk::messages 9
 capstan-time 0
 capstan-time::offset 8
-capstan::bin/capstan 64
+capstan::bin/capstan 65
 capstan::cli 1
-capstan::window 28
+capstan::window 32

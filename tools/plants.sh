@@ -104,7 +104,7 @@ plant_darker_wraps() { sed -i 's/own.wrapping_shr(POINT).clamp(0, 255)/own.wrapp
 plant_colours_shifted() { sed -i 's/Some(true) => middle.saturating_sub(whole \/ 2) \/ 2,/Some(true) => (middle \/ 2).saturating_sub(whole \/ 2).max(0),/' "$paint_scale"; }
 plant_lines_flicker() { sed -i 's/from.checked_div(to).and_then(NonZeroUsize::new)/from.checked_div(to).and(NonZeroUsize::new(1))/' "$paint_scale"; }
 plant_panic_not_contained() { sed -i 's/panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Reason::Damaged))/panic::catch_unwind(AssertUnwindSafe(|| ())).map_or(Err(Reason::Damaged), |()| work())/' "$helper_main"; }
-plant_offset_forgotten() { sed -i 's/seeker: Seeker::new(request.at),/seeker: Seeker::new(Offset::from_nanos(request.at.nanos().min(1))),/' "$player"; }
+plant_offset_forgotten() { sed -i 's/seeker: Seeker::new(at),/seeker: Seeker::new(Offset::from_nanos(at.nanos().min(1))),/' "$player"; }
 plant_window_of_any_size() { sed -i 's/^                self.film = Some(turned(ours(size), self.turn));/                self.film = Some(turned(ours(size), self.turn)).filter(|own| own.w() < 0);/' "$player"; }
 plant_room_ignored() { sed -i 's/^        let size = self.room.map_or(film, |room| self.fitted(film, room));/        let size = self.room.map_or(film, |_| film);/' "$player"; }
 plant_failure_unsaid() { sed -i 's/^        drop(writeln!(io::stderr(), "capstan: {what}"));$/        drop(writeln!(io::sink(), "capstan: {what}"));/' "$player"; }
@@ -195,7 +195,7 @@ plant_silence_unexplained() { sed -i 's/^            Hearing::None(why) => Some(
 plant_opus_begins_too_late() { sed -i 's/^const LEAD_OF_OPUS: u32 = 24_000;$/const LEAD_OF_OPUS: u32 = 3_840;/' "$codecs_of_sound"; }
 plant_mp3_begins_too_late() { sed -i 's/^            Self::Mpeg(_) => paranoid_mpa::Decoder::LEAD_THREE,$/            Self::Mpeg(_) => 0,/' "$codecs_of_sound"; }
 plant_slider_does_nothing() { sed -i 's/^                self.volume.set(to);$/                self.volume.set(to.max(100));/' "$player"; }
-plant_always_opened_paused() { sed -i 's/^    pace.set_on(!request.is_paused);$/    pace.set_on(!request.is_paused \&\& request.at > Offset::from_nanos(u64::MAX - 1));/' "$player"; }
+plant_always_opened_paused() { sed -i 's/^        pace.set_on(is_on);$/        pace.set_on(is_on \&\& at > Offset::from_nanos(u64::MAX - 1));/' "$player"; }
 plant_first_sound_missing() { sed -i 's/^            self.begin(line.film, line.seen);$/            self.begin(Offset::from_nanos(line.film.nanos().saturating_add(40_000_000)), line.seen);/' "$pace"; }
 plant_split_frames_lost() { sed -i 's/^    } else if film.is_packed() {$/    } else if film.is_packed() \&\& own >= film.count(track) {/' "$sound"; }
 plant_last_picture_by_file_order() { sed -i 's/^            let before = self.beside(number, true).and_then(|own| self.sample(own));$/            let before = number.checked_sub(1).and_then(|own| self.sample(own));/' "$film"; }
@@ -341,5 +341,7 @@ plant_two_helpers_at_once() { sed -i 's/^            drop(before.map(JoinHandle:
 plant_stops_after_one_file() { sed -i 's/^            return is_over;/            return is_over \&\& self.place > 9;/' crates/app/src/player.rs; }
 plant_stops_at_what_is_no_film() { sed -i 's/^const SKIP: Duration = Duration::from_secs(3);/const SKIP: Duration = Duration::from_secs(300);/' crates/app/src/player.rs; }
 plant_buffer_lost_with_its_film() { sed -i 's/^        own.free.extend(self.asked.take().into_iter()/        own.free.extend(None.into_iter()/' crates/app/src/player.rs; }
+plant_real_video_not_known() { sed -i 's/^            b"rv10" | b"rv20" =>/            b"rv10" | b"rv21" =>/' crates/helper/src/codec.rs; }
+plant_track_that_has_nothing() { sed -i 's/^    let full = || known().filter(|own| film.count(own.0) > 0);/    let full = || known().filter(|own| film.count(own.0) == 0);/' crates/helper/src/film.rs; }
 plant_real_not_known() { sed -i 's/^            b"cook" | b"28_8" => real(track),/            b"cook" | b"28.8" => real(track),/' crates/helper/src/voice.rs; }
 plant_real_second_not_made_ready() { sed -i 's/^const LEAD_OF_SECOND: u32 = 150 \* 160;/const LEAD_OF_SECOND: u32 = 5 * 160;/' crates/helper/src/voice.rs; }
