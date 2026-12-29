@@ -318,6 +318,53 @@ fn a_voice_of_phones_is_where_it_was_said() {
     }
 }
 
+/// Speex, narrow and wide: nothing for a second, a buzz for one that swells three times, half as loud on the right, and nothing again. Where the buzz is
+/// first louder than 200 of 32,768 and how loud it is on each side, as the root of the mean square, is what libspeex makes of it, but for one thing:
+/// the files say that their first samples, 40 or 143, are heard before the beginning, as the encoder is so late. Without that all is later. (`FFmpeg` has a decoder of its own too, whose wide sound is
+/// another: 12 dB below it, where this one is 73.)
+#[test]
+fn a_voice_of_speex_is_as_loud_as_it_was_said_and_where() {
+    const HEARD: f32 = 200.0 / 32_768.0;
+    for (name, film, rate, wanted) in [
+        (
+            "narrow.spx",
+            include_str!("../films/speex-narrow.spx.hex"),
+            8000,
+            [(8080 - 40, 0.091_41), (8080 - 40, 0.043_17)],
+        ),
+        (
+            "wide.spx",
+            include_str!("../films/speex-wide.spx.hex"),
+            16_000,
+            [(16_193 - 143, 0.092_95), (16_207 - 143, 0.043_90)],
+        ),
+    ] {
+        let film = Film::new(name, &bytes(film));
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(rate));
+        let all = all(&mut listener);
+        let second = usize::try_from(rate).unwrap();
+        for (own, (from, loud)) in wanted.into_iter().enumerate() {
+            let side = side(&all, own);
+            let begins = side.iter().position(|own| own.abs() > HEARD).unwrap();
+            assert!(begins.abs_diff(from) <= 1, "{name}: begins at {begins}");
+            let part = &side[second * 11 / 10..second * 19 / 10];
+            let count = f32::from(u16::try_from(part.len()).unwrap());
+            let own = (part.iter().map(|own| own * own).sum::<f32>() / count).sqrt();
+            assert!((own / loud - 1.0).abs() < 0.01, "{name}: {own} for {loud}");
+            assert!(loudest(&side[second * 9 / 4..]) < 1e-4, "{name}: no silence");
+        }
+        // From within the buzz.
+        let at = second * 3 / 2;
+        let block = listener.block(u64::try_from(at).unwrap()).unwrap();
+        let there = &all[at * 2..at * 2 + second / 2];
+        let off: f32 = block.iter().zip(there).map(|(one, two)| (one - two).powi(2)).sum();
+        let loud: f32 = there.iter().map(|own| own.powi(2)).sum();
+        // The same, as it was silent within what is decoded before. (After the 10 frames that the decoder asks for, it is 27 dB and 4.)
+        assert!(off < loud / 10_000.0, "{name}: {off} of {loud}");
+    }
+}
+
 /// DV has its sound within the pictures: 1000 waves a second, as loud on both sides.
 #[test]
 fn sound_of_tapes_is_within_their_pictures() {
@@ -376,6 +423,11 @@ fn sound_without_loss_is_as_it_was_to_the_last_sample() {
         ("law", include_str!("../films/plain-law.mov.hex"), 1.01 / 128.0),
         ("flac", include_str!("../films/flac.mp4.hex"), whole),
         ("alac", include_str!("../films/alac.mp4.hex"), whole),
+        ("wavpack", include_str!("../films/wavpack.wv.hex"), whole),
+        ("wavpack-mkv", include_str!("../films/wavpack.mkv.hex"), whole),
+        ("tta", include_str!("../films/tta.tta.hex"), whole),
+        ("tta-mkv", include_str!("../films/tta.mkv.hex"), whole),
+        ("monkey", include_str!("../films/monkey.ape.hex"), whole),
     ] {
         let film = Film::new(name, &bytes(film));
         let mut listener = film.listen();
@@ -391,12 +443,52 @@ fn sound_without_loss_is_as_it_was_to_the_last_sample() {
             }
         }
         // And from the middle on. Matroska counts in thousandths of a second, of which this is half of one.
-        let off = if name == "real" { 24 } else { 0 };
+        let off = if name == "real" || name.ends_with("-mkv") { 24 } else { 0 };
         for from in [1000, 3001] {
             let own = listener.block(from).unwrap();
             let at = usize::try_from(from).unwrap();
             let is_there = |at: usize| own[..1500] == all[at * 2..at * 2 + 1500];
             assert!((at - off..=at + off).any(is_there), "{name} from {from}");
+        }
+    }
+}
+
+/// Every 16th sample is one louder, so that each place is told by what is heard. There are three frames, and each is decoded in pieces: what is wanted
+/// may be in any, right where one begins or ends, or in two at once.
+#[test]
+fn frames_that_are_decoded_in_pieces_are_the_same_from_anywhere() {
+    const LONG: u64 = 160_000;
+    const FRAME: u64 = 73_728;
+    const PIECE: u64 = 4096;
+    let film = Film::new("pieces.ape", &bytes(include_str!("../films/monkey-ramp.ape.hex")));
+    let mut listener = film.listen();
+    let block = u64::try_from(BLOCK).unwrap();
+    let places = [
+        0,
+        1,
+        PIECE - 1,
+        PIECE,
+        FRAME - block,
+        FRAME - 1,
+        FRAME,
+        FRAME + 1,
+        2 * FRAME - 7,
+        2 * FRAME,
+        30_000,
+        FRAME + 5 * PIECE,
+        LONG - block,
+        LONG - 3,
+        LONG,
+    ];
+    for from in places {
+        // Two in a row, the second of which goes on from the first.
+        for from in [from, from + block] {
+            let own = listener.block(from).unwrap();
+            for (at, both) in (from..).zip(own.chunks(2)) {
+                let loud = if at < LONG { f32::from(u16::try_from(at / 16).unwrap()) } else { 0.0 };
+                let is_right = both.iter().all(|own| (own * 32_768.0 - loud).abs() < 0.6);
+                assert!(is_right, "{both:?}, not {loud}, at {at} from {from}");
+            }
         }
     }
 }

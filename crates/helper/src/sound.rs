@@ -297,8 +297,37 @@ impl<'a> Sound<'a> {
         self.place(shown).saturating_sub(self.place(next.shown).saturating_sub(long)).max(0)
     }
 
+    /// The first place of the block that is wanted.
+    fn wanted(&self) -> i64 {
+        self.at.unwrap_or(0).saturating_sub(i64::try_from(BLOCK).unwrap_or(i64::MAX))
+    }
+
+    /// Whether a packet need not be decoded, as it ends before what is wanted. Only where that is known to the sample, and takes long: with others the
+    /// decoder may want it for the next.
+    fn is_passed(&self, own: usize) -> bool {
+        let until = self.index.film().sample(self.track, own).and_then(|own| own.until);
+        matches!(self.voice, Voice::Monkey(_))
+            && until.is_some_and(|own| self.place(own) <= self.wanted())
+    }
+
+    /// Decodes the next piece of a frame that is decoded in pieces, from what is wanted on. False where there is none.
+    fn go_on(&mut self) -> Result<bool, Reason> {
+        let wanted = self.wanted();
+        let (Voice::Monkey(own), Some(end)) = (&mut self.voice, self.end) else { return Ok(false) };
+        let before = usize::try_from(wanted.saturating_sub(end)).unwrap_or(0);
+        let Some((passed, all)) = own.next(before)? else { return Ok(false) };
+        let from = end.saturating_add(i64::try_from(passed).unwrap_or(i64::MAX));
+        let piece = Piece { from, all };
+        self.end = Some(piece.end());
+        self.ready.push_back(piece);
+        Ok(true)
+    }
+
     /// Decodes the next packet. False where there is none.
     fn decode(&mut self) -> Result<bool, Reason> {
+        if self.go_on()? {
+            return Ok(true);
+        }
         let own = self.next;
         self.next = own.saturating_add(1);
         // As many as this one may be spread over. What is not found by then has silence, and is looked for with the next block.
@@ -309,8 +338,15 @@ impl<'a> Sound<'a> {
                 return Ok(false);
             }
         }
+        if self.is_passed(own) {
+            return Ok(true);
+        }
         let packet = packet(&self.index, self.track, own, &mut self.voice)?;
         let Some(Packet { shown, size, heard }) = packet else { return Ok(false) };
+        if matches!(self.voice, Voice::Monkey(_)) {
+            self.end = Some(self.place(shown));
+            return Ok(true);
+        }
         self.begun.push_back((self.given, Some(shown)));
         self.given = self.given.saturating_add(size);
         let wanders = self.voice.wanders().map(|own| i64::try_from(own).unwrap_or(0));
@@ -364,6 +400,12 @@ fn packet(
         return Ok(Some(Packet { shown, size: 0, heard: Vec::new() }));
     }
     index.load(track, own, &mut bytes)?;
+    if let Voice::Monkey(voice) = voice {
+        // (In samples, as all times of its files are.)
+        let long = sample.until.map(|own| own.saturating_sub(shown));
+        voice.begin(bytes, long.and_then(|own| u32::try_from(own).ok()).unwrap_or(u32::MAX));
+        return Ok(Some(Packet { shown, size: 0, heard: Vec::new() }));
+    }
     // Where a film is in packets, frames go on from one into the next.
     let after = if film.is_whole() && own.saturating_add(1) >= film.count(track) {
         After::End
@@ -378,6 +420,10 @@ fn packet(
 
 /// Samples a second, by the first frames. None where they do not tell.
 fn first_rate(index: &Index<'_>, track: usize, voice: &mut Voice) -> Option<Rate> {
+    if matches!(voice, Voice::Monkey(_)) {
+        // Its files say it, and its frames are long.
+        return None;
+    }
     let packets = (0..FIRST).map_while(|own| packet(index, track, own, voice).ok()?);
     Rate::new(packets.flat_map(|own| own.heard).map(|own| own.rate).max()?)
 }

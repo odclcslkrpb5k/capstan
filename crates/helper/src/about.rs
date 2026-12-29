@@ -120,6 +120,7 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::WavPack => "WavPack",
         Container::Tta => "TTA (True Audio)",
         Container::Ape => "Monkey's Audio",
+        Container::Pgs => "subtitles of a Blu-ray, alone",
         _ => "another",
     });
     page.row("Type", kind);
@@ -637,7 +638,8 @@ fn letters<const COUNT: usize>(own: [u8; COUNT]) -> String {
 /// Whether sound in this codec comes out as it went in, or is not compressed.
 fn is_exact(own: [u8; 4]) -> bool {
     let name = codec(own);
-    name.starts_with("plain") || matches!(&own, b"fLaC" | b"alac" | b"mlpa")
+    name.starts_with("plain")
+        || matches!(&own, b"fLaC" | b"alac" | b"mlpa" | b"wvpk" | b"TTA1" | b"MAC ")
 }
 
 /// The names that people have for codecs.
@@ -675,9 +677,13 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"ms\x01\x62" => "Windows Media Audio Professional",
         b"ms\x01\x63" => "Windows Media Audio, lossless",
         b"opus" => "Opus",
+        b"spex" => "Speex",
         b"vorb" => "Vorbis",
         b"flac" => "FLAC, lossless",
         b"alac" => "Apple Lossless",
+        b"wvpk" => "WavPack",
+        b"mac " => "Monkey's Audio, lossless",
+        b"tta1" => "TTA (True Audio), lossless",
         b"ipcm" | b"fpcm" | b"sowt" | b"twos" | b"lpcm" | b"dvdp" | b"blup" | b"in24" | b"in32"
         | b"fl32" | b"fl64" | b"raw " => "plain samples, not compressed",
         b"alaw" | b"ulaw" => "G.711, a telephone's",

@@ -54,6 +54,10 @@ paranoid-opus.workspace = true
 paranoid-pcm.workspace = true
 paranoid-vc1 = { workspace = true, optional = true }
 paranoid-theora.workspace = true
+paranoid-ape.workspace = true
+paranoid-speex.workspace = true
+paranoid-tta.workspace = true
+paranoid-wavpack.workspace = true
 paranoid-vp8.workspace = true
 paranoid-subtitles.workspace = true
 paranoid-vp9.workspace = true

@@ -50,6 +50,20 @@ pub(crate) struct Wma {
     is_partial: bool,
 }
 
+/// Monkey's Audio. A frame can be 27 seconds long and take a second to decode, so that it is decoded in pieces of up to 4096 samples, each when it is
+/// wanted.
+pub(crate) struct Monkey {
+    own: paranoid_ape::Decoder,
+    /// Those of the frame.
+    bytes: Vec<u8>,
+}
+
+/// `WavPack` as its own files have it, or as Matroska does, which leaves out most of what each frame begins with. Which it is, is seen by the frames.
+pub(crate) struct WavPack {
+    whole: paranoid_wavpack::Decoder,
+    short: paranoid_wavpack::Decoder,
+}
+
 pub(crate) enum Voice {
     Ac3(Box<paranoid_ac3::Decoder>),
     #[cfg(feature = "dts")]
@@ -63,9 +77,13 @@ pub(crate) enum Voice {
     Vorbis(Box<paranoid_vorbis::Decoder>),
     Flac(Box<paranoid_flac::Decoder>),
     Alac(Box<paranoid_alac::Decoder>),
+    Tta(Box<paranoid_tta::Decoder>),
+    Monkey(Box<Monkey>),
+    WavPack(Box<WavPack>),
     /// Differences of samples, of so many channels at a rate; and the voice of the first telephones without wires.
     Adpcm(Box<paranoid_adpcm::Decoder>, u32),
     Gsm(Box<paranoid_gsm::Decoder>, u32),
+    Speex(Box<paranoid_speex::Decoder>),
     #[cfg(feature = "amr")]
     Amr(Box<paranoid_amr::Decoder>),
     #[cfg(feature = "wma")]
@@ -107,6 +125,29 @@ impl Voice {
                 let own = paranoid_flac::Decoder::new(track.setup(*b"dfLa")?).ok()?;
                 Some(Self::Flac(Box::new(own)))
             }
+            b"TTA1" => {
+                let own =
+                    track.setup(*b"priv").and_then(|own| paranoid_tta::Decoder::new(own).ok());
+                // Matroska may have no more than what it says of every sound.
+                let own = own.or_else(|| {
+                    let own = track.sound?;
+                    let info = paranoid_tta::Info {
+                        channels: usize::try_from(own.channels).ok()?,
+                        rate: own.rate,
+                        depth: own.bits,
+                    };
+                    paranoid_tta::Decoder::of(info).ok()
+                });
+                Some(Self::Tta(Box::new(own?)))
+            }
+            b"MAC " => {
+                let own = paranoid_ape::Decoder::new(track.setup(*b"priv")?).ok()?;
+                Some(Self::Monkey(Box::new(Monkey { own, bytes: Vec::new() })))
+            }
+            b"wvpk" => Some(Self::WavPack(Box::new(WavPack {
+                whole: paranoid_wavpack::Decoder::new(),
+                short: paranoid_wavpack::Decoder::matroska(),
+            }))),
             b"alac" => {
                 let own = paranoid_alac::Decoder::new(track.setup(*b"alac")?).ok()?;
                 Some(Self::Alac(Box::new(own)))
@@ -131,6 +172,10 @@ impl Voice {
             #[cfg(feature = "wma")]
             b"ms\x00\x0A" | b"ms\x01\x60" | b"ms\x01\x61" | b"ms\x01\x62" | b"ms\x01\x63" => {
                 Some(Self::Wma(Box::new(Wma::new(track)?)))
+            }
+            b"spex" => {
+                let own = paranoid_speex::Decoder::new(track.setup(*b"priv")?).ok()?;
+                Some(Self::Speex(Box::new(own)))
             }
             b"dvc " => Some(Self::Dv(Emphasis::default())),
             b"ms\0\x31" | b"agsm" => {
@@ -161,8 +206,16 @@ impl Voice {
             Self::Opus(_) => return Lead { packets: 0, samples: LEAD_OF_OPUS },
             Self::Vorbis(_) => LEAD_OF_VORBIS,
             // Each packet has all that it needs.
-            Self::Flac(_) | Self::Alac(_) | Self::Plain(..) | Self::Adpcm(..) | Self::Dv(_) => 0,
+            Self::Flac(_)
+            | Self::Alac(_)
+            | Self::Tta(_)
+            | Self::Monkey(_)
+            | Self::WavPack(_)
+            | Self::Plain(..)
+            | Self::Adpcm(..)
+            | Self::Dv(_) => 0,
             Self::Gsm(..) => LEAD_OF_GSM,
+            Self::Speex(_) => LEAD_OF_SPEEX,
             #[cfg(feature = "amr")]
             Self::Amr(_) => LEAD_OF_AMR,
             #[cfg(feature = "wma")]
@@ -186,12 +239,14 @@ impl Voice {
             Self::Plain(own, _) => own.reset(),
             Self::Adpcm(own, _) => own.reset(),
             Self::Gsm(own, _) => own.reset(),
+            Self::Speex(own) => own.reset(),
             #[cfg(feature = "amr")]
             Self::Amr(own) => own.reset(),
             #[cfg(feature = "wma")]
             Self::Wma(own) => own.own.reset(),
             Self::Dv(own) => own.reset(),
-            Self::Flac(_) | Self::Alac(_) => {}
+            Self::Monkey(own) => own.begin(Vec::new(), 0),
+            Self::Flac(_) | Self::Alac(_) | Self::Tta(_) | Self::WavPack(_) => {}
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
             #[cfg(feature = "aac")]
@@ -288,18 +343,16 @@ impl Voice {
                     };
                 }
             }
-            Self::Alac(own) => {
-                let (rate, depth) = (own.info().rate, own.info().depth);
-                let frame = own.frame(bytes);
-                let places: Vec<_> = frame.places.iter().map(|own| of_alac(*own)).collect();
-                let samples = parts(frame.samples, depth)?;
-                let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
-                heard.push(Heard { rate, all, at: None });
-            }
+            Self::Alac(own) => heard.push(alac(own, bytes)?),
+            Self::Tta(own) => heard.push(tta(own, bytes)?),
+            // (Its frames are not decoded at once: see [`Monkey`].)
+            Self::Monkey(_) => {}
+            Self::WavPack(own) => heard.push(own.decode(bytes)?),
             Self::Adpcm(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 heard.push(small(frame.samples, frame.channels, *rate)?);
             }
+            Self::Speex(own) => heard.push(speex(own, bytes)?),
             Self::Gsm(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 heard.push(small(frame.samples, 1, *rate)?);
@@ -472,6 +525,11 @@ const _: () = assert!(LEAD >= paranoid_aac::Decoder::LEAD, "it needs so many at 
 /// is what ITU-R BS.775 has for it.
 const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
+/// How many packets of Speex: a second, where a packet has one frame as in most files. After the 10 frames that its decoder asks for a voice is as good
+/// as the same, but a buzz that does not change goes on as it began: of a wide one 4 dB were right then. In a second most voices have had a pause, after
+/// which all is the same. It takes some ms.
+const LEAD_OF_SPEEX: usize = 50;
+
 /// How many packets of GSM come before the first that is wanted: a voice is made of what was heard up to 120 samples ago, and its filters go on from
 /// there. A packet has 160 samples or 320.
 const LEAD_OF_GSM: usize = 25;
@@ -481,6 +539,82 @@ const LEAD_OF_GSM: usize = 25;
 const LEAD_OF_AMR: usize = 8;
 #[cfg(feature = "amr")]
 const _: () = assert!(paranoid_amr::LEAD == 8, "it needs so many");
+
+/// A frame of Apple's lossless sound.
+fn alac(own: &mut paranoid_alac::Decoder, bytes: &[u8]) -> Result<Heard, Reason> {
+    let (rate, depth) = (own.info().rate, own.info().depth);
+    let frame = own.frame(bytes);
+    let places: Vec<_> = frame.places.iter().map(|own| of_alac(*own)).collect();
+    let samples = parts(frame.samples, depth)?;
+    let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
+    Ok(Heard { rate, all, at: None })
+}
+
+/// A frame of TTA.
+fn tta(own: &mut paranoid_tta::Decoder, bytes: &[u8]) -> Result<Heard, Reason> {
+    let (rate, depth) = (own.info().rate, own.info().depth);
+    // (How long the last one is, a Matroska may not say.)
+    let frame = own.frame(bytes, None).map_err(|_error| Reason::TooMuch)?;
+    let places: Vec<_> = frame.places.iter().map(|own| of_tta(*own)).collect();
+    let samples = parts(frame.samples, depth)?;
+    let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
+    Ok(Heard { rate, all, at: None })
+}
+
+impl Monkey {
+    /// From here on this frame is decoded, that has so many samples of each channel.
+    pub(crate) fn begin(&mut self, bytes: Vec<u8>, long: u32) {
+        self.bytes = bytes;
+        self.own.begin(long);
+    }
+
+    /// The next piece that does not end within so many samples, and how many samples there were before it. None where the frame ends.
+    pub(crate) fn next(&mut self, before: usize) -> Result<Option<(usize, Vec<Both>)>, Reason> {
+        let (channels, depth) = (self.own.info().channels, self.own.info().depth);
+        let mut passed = 0_usize;
+        while let Some(piece) = self.own.next(&self.bytes).map_err(|_error| Reason::TooMuch)? {
+            let all = match piece.samples {
+                paranoid_ape::Samples::Whole(own) => own.len(),
+                paranoid_ape::Samples::Real(own) => own.len(),
+            };
+            let end = passed.saturating_add(all.checked_div(channels).unwrap_or(0));
+            if end <= before {
+                passed = end;
+                continue;
+            }
+            // (Of more than eight channels nobody says where they are.)
+            let places: Vec<_> = if piece.places.is_empty() {
+                (0..channels).map(|own| further(u8::from(own % 2 > 0))).collect()
+            } else {
+                piece.places.iter().map(|own| of_ape(*own)).collect()
+            };
+            let share = Share::new(&places, SIDE, SIDE, false);
+            let all = match piece.samples {
+                paranoid_ape::Samples::Whole(own) => share.mix_all(&parts(own, depth)?)?,
+                paranoid_ape::Samples::Real(own) => share.mix_all(own)?,
+            };
+            return Ok(Some((passed, all)));
+        }
+        Ok(None)
+    }
+}
+
+impl WavPack {
+    fn decode(&mut self, bytes: &[u8]) -> Result<Heard, Reason> {
+        // (What Matroska leaves begins with how many samples there are: by these letters that would be more than any frame has.)
+        let own = if bytes.starts_with(b"wvpk") { &mut self.whole } else { &mut self.short };
+        let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+        let places: Vec<_> = frame.places.iter().map(|own| of_wavpack(*own)).collect();
+        let share = Share::new(&places, SIDE, SIDE, false);
+        let all = match frame.samples {
+            paranoid_wavpack::Samples::Whole { depth, own } => {
+                share.mix_all(&parts(own, depth)?)?
+            }
+            paranoid_wavpack::Samples::Real(own) => share.mix_all(own)?,
+        };
+        Ok(Heard { rate: frame.rate, all, at: None })
+    }
+}
 
 /// The sound of a frame of DV, if it has any. Four channels are two pairs: what was recorded, and what was added later.
 fn dv(emphasis: &mut Emphasis, bytes: &[u8]) -> Result<Option<Heard>, Reason> {
@@ -501,6 +635,15 @@ fn dv(emphasis: &mut Emphasis, bytes: &[u8]) -> Result<Option<Heard>, Reason> {
         emphasis.reset();
     }
     Ok(Some(heard))
+}
+
+/// A packet of Speex, for one ear or two.
+fn speex(own: &mut paranoid_speex::Decoder, bytes: &[u8]) -> Result<Heard, Reason> {
+    let (rate, is_pair) = (own.rate(), own.channels() == 2);
+    let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+    let places = if is_pair { &[Place::Left, Place::Right][..] } else { &[Place::Center][..] };
+    let all = Share::new(places, SIDE, SIDE, false).mix_all(frame.samples)?;
+    Ok(Heard { rate, all, at: None })
 }
 
 /// Samples of 16 bits, of channels in the order that files of Windows have them in.
@@ -632,6 +775,14 @@ places!(of_opus, paranoid_opus, [SideLeft, SideRight], From::Further(own) => fur
 places!(of_vorbis, paranoid_vorbis, [SideLeft, SideRight], From::Further(own) => further(own));
 places!(of_plain, paranoid_pcm, [SideLeft, SideRight], From::Further(own) => further(own));
 places!(of_flac, paranoid_flac, [SideLeft, SideRight],);
+places!(of_tta, paranoid_tta, [SideLeft, SideRight],);
+places!(of_ape, paranoid_ape, [SideLeft, SideRight],);
+places!(
+    of_wavpack, paranoid_wavpack, [SideLeft, SideRight],
+    From::NearLeft => Place::LeftOfCenter,
+    From::NearRight => Place::RightOfCenter,
+    From::Further(own) => further(own)
+);
 places!(
     of_alac, paranoid_alac, [],
     From::NearLeft => Place::LeftOfCenter,

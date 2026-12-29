@@ -316,3 +316,9 @@ plant_emphasis_of_another_curve() { sed -i 's/pole: 0.6268, zero: 0.1897 /pole: 
 plant_theora_not_known() { sed -i 's/^            b"theo" => Some(Self::Theora),$/            b"thea" => Some(Self::Theora),/' "$codec"; }
 plant_theora_beside_its_colours() { sed -i 's/(own.width < light.width, own.height < light.height)/(own.width > light.width, own.height > light.height)/' "$codec"; }
 plant_dts_express_not_known() { sed -i 's/b"dtsc" | b"dtse" | b"dtsh" | b"dtsl" => {/b"dtsc" | b"dtsf" | b"dtsh" | b"dtsl" => {/' crates/helper/src/voice.rs; }
+plant_tta_not_known() { sed -i 's/^            b"TTA1" => {$/            b"TTA2" => {/' crates/helper/src/voice.rs; }
+plant_wavpack_of_matroska_not_told_apart() { sed -i 's/if bytes.starts_with(b"wvpk") {/if bytes.len() > 1 {/' crates/helper/src/voice.rs; }
+plant_monkey_passed_not_counted() { sed -i 's/^                passed = end;/                passed = 0;/' crates/helper/src/voice.rs; }
+plant_monkey_last_frame_too_long() { sed -i 's/|own| own.saturating_sub(shown))/|own| own.saturating_add(shown).saturating_add(1))/' crates/helper/src/sound.rs; }
+plant_monkey_wanted_frame_passed() { sed -i 's/self.place(own) <= self.wanted())/self.place(own) >= self.wanted())/' crates/helper/src/sound.rs; }
+plant_speex_not_made_ready() { sed -i 's/^const LEAD_OF_SPEEX: usize = 50;/const LEAD_OF_SPEEX: usize = 10;/' crates/helper/src/voice.rs; }
