@@ -185,6 +185,7 @@ fn films_in_matroska_have_their_pictures_too() {
         ("greys.webm", include_str!("../films/greys.webm.hex"), 0),
         ("mpeg2.mkv", include_str!("../films/mpeg2.mkv.hex"), 5),
         ("mpeg4.mkv", include_str!("../films/mpeg4.mkv.hex"), 0),
+        ("theora.mkv", include_str!("../films/theora.mkv.hex"), 0),
         // Both have pictures that are only there for others to be made of, and are never shown.
         ("vp8.webm", include_str!("../films/vp8.webm.hex"), 0),
         ("vp9.webm", include_str!("../films/vp9.webm.hex"), 0),
@@ -408,7 +409,7 @@ fn what_is_no_film_is_said_to_be_none() {
     let folder = Folder::new("none");
     let greys = bytes(GREYS);
     let mut other = greys.clone();
-    other[8..12].copy_from_slice(b"THEO");
+    other[8..12].copy_from_slice(b"NONE");
     // Packets of a transport stream, with nothing in them.
     let mut packet = [0xFF; 188];
     packet[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
@@ -418,7 +419,7 @@ fn what_is_no_film_is_said_to_be_none() {
         ("empty", &[][..], Reason::NoFilm),
         ("text", &[b'a'; 5000][..], Reason::NoFilm),
         ("header", &greys[..32], Reason::NoFilm),
-        ("theora", &other, Reason::Unsupported),
+        ("unknown", &other, Reason::Unsupported),
     ] {
         let player = Player::new(&folder.film(name, own));
         assert_eq!(player.hear(), Event::Over(Why::Said(reason)), "{name}");
@@ -1113,10 +1114,15 @@ fn colours_and_depths_of_hevc_are_kept() {
     );
 }
 
-/// The film of 10 bits is one of VP9, as VP8 has none.
+/// The film of 10 bits is one of VP9, as Theora and VP8 have none.
 #[test]
-fn colours_and_depths_of_mpeg4_vp8_and_vp9_are_kept() {
+fn colours_and_depths_of_mpeg4_theora_vp8_and_vp9_are_kept() {
     let ten = include_str!("../films/vp9-ten.webm.hex");
+    keeps_colours_and_depths(
+        "theora-colours",
+        include_str!("../films/theora-quarters.ogv.hex"),
+        ten,
+    );
     keeps_colours_and_depths("mpeg4-colours", include_str!("../films/mpeg4-quarters.avi.hex"), ten);
     keeps_colours_and_depths("vp8-colours", include_str!("../films/vp8-quarters.webm.hex"), ten);
     keeps_colours_and_depths("vp9-colours", include_str!("../films/vp9-quarters.webm.hex"), ten);
@@ -1256,5 +1262,40 @@ fn the_half_that_is_shown_is_not_taken_for_the_other() {
         let edge = usize::try_from(8 + 2 * half).unwrap() * 4 + 1;
         assert!(pixels[edge - 4] > 120 && pixels[edge] <= 120, "{at}");
         shown = Some(Offset::from_nanos(from));
+    }
+}
+
+/// The greys as `.ogv` files have them, whose times are numbers of pictures.
+#[test]
+fn films_of_theora_have_their_pictures() {
+    let folder = Folder::new("theora");
+    has_the_greys(&folder, "theora.ogv", include_str!("../films/theora.ogv.hex"), 0, 1_000_000);
+}
+
+/// 60x42 of 64x48, 2 from the left and from above, are to be seen. The decoder gives no more than those, while the film says where they are: they
+/// are not cut once more, so that the four colours meet where they should, and reach the edges.
+#[test]
+fn what_the_decoder_has_cut_is_not_cut_again() {
+    let folder = Folder::new("theora-cut");
+    let film = bytes(include_str!("../films/theora-cut.ogv.hex"));
+    let player = Player::new(&folder.film("cut.ogv", &film));
+    let Event::Film { size, .. } = player.hear() else { panic!("no film") };
+    assert_eq!(size, Size::new(60, 42).unwrap());
+    player.want(1, 0, Which::Exact, (60, 42));
+    let (pixels, ..) = player.picture(1, (60, 42));
+    // (The colours meet at 30 and 22. Two to each side of that they may be mixed.)
+    for (x, y, wanted) in [
+        (0, 0, [0, 0, 255]),
+        (27, 19, [0, 0, 255]),
+        (33, 19, [0, 255, 0]),
+        (59, 0, [0, 255, 0]),
+        (27, 25, [255, 0, 0]),
+        (0, 41, [255, 0, 0]),
+        (33, 25, [255, 255, 255]),
+        (59, 41, [255, 255, 255]),
+    ] {
+        let at = (y * 60 + x) * 4;
+        let own = &pixels[at..at + 3];
+        assert!(own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 24), "{own:?} at {x}, {y}");
     }
 }

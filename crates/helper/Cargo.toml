@@ -53,6 +53,7 @@ paranoid-mpeg4.workspace = true
 paranoid-opus.workspace = true
 paranoid-pcm.workspace = true
 paranoid-vc1 = { workspace = true, optional = true }
+paranoid-theora.workspace = true
 paranoid-vp8.workspace = true
 paranoid-subtitles.workspace = true
 paranoid-vp9.workspace = true

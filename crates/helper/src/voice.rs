@@ -86,9 +86,8 @@ impl Voice {
     pub(crate) fn new(track: &Track) -> Option<Self> {
         match &track.codec {
             b"ac-3" | b"ec-3" => Some(Self::Ac3(Box::new(paranoid_ac3::Decoder::new()))),
-            // Those whose packets are no core or lossless sound (`dtse`) are not read yet.
             #[cfg(feature = "dts")]
-            b"dtsc" | b"dtsh" | b"dtsl" => {
+            b"dtsc" | b"dtse" | b"dtsh" | b"dtsl" => {
                 Some(Self::Dts(Box::new(paranoid_dts::Decoder::new().ok()?)))
             }
             #[cfg(feature = "truehd")]

@@ -457,6 +457,26 @@ fn dts_is_the_same_from_wherever_it_begins() {
     is_the_same_but_for_its_clock("dts-from", DTS[0], &[50_000, 61_003, 101 * 512 - 8]);
 }
 
+/// Two packets of soft noise, 4096 samples each and another on each side. How loud each is there, as the root of the mean square, is what `FFmpeg`
+/// makes of them.
+#[cfg(feature = "dts")]
+#[test]
+fn dts_express_is_as_loud_as_it_should_be() {
+    let film = Film::new("express.mkv", &bytes(include_str!("../films/dts-express.mkv.hex")));
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| u64::from(own.rate.get())), Ok(RATE));
+    let all = all(&mut listener);
+    for (own, wanted) in [(0, [1.2874e-4, 2.4015e-5]), (1, [1.2793e-4, 4.2643e-5])] {
+        let side = side(&all, own);
+        for (part, wanted) in side.chunks(4096).zip(wanted) {
+            let mean = part.iter().map(|own| own * own).sum::<f32>() / 4096.0;
+            let loud: f32 = mean.sqrt();
+            assert!((loud / wanted - 1.0_f32).abs() < 0.01, "{own}: {loud} for {wanted}");
+        }
+        assert!(loudest(&side[2 * 4096..]) <= 0.0);
+    }
+}
+
 #[cfg(feature = "dts")]
 const DTS: [&str; 2] =
     [include_str!("../films/dts.mkv.hex"), include_str!("../films/dts-six.mkv.hex")];

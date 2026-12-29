@@ -117,6 +117,9 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::Au => "AU",
         Container::Flac => "FLAC, sound alone",
         Container::Frames => "sound alone, in no container",
+        Container::WavPack => "WavPack",
+        Container::Tta => "TTA (True Audio)",
+        Container::Ape => "Monkey's Audio",
         _ => "another",
     });
     page.row("Type", kind);

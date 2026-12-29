@@ -860,5 +860,6 @@ What it brings in time, on an i7-6700T with 4 processors for it, the helper for 
 | AV1 1080p | 2 | 49.3, 37.4 | 56.1, 43.9 |
 | VP9 2160p | 9 | median 23.8, best 31.1 | median 32.0, best 37.5 |
 
-VP9 reads and draws on threads since the same version, with pictures begun ahead. Without those ahead it was slower than before (27.1 and 28.8, where the older one had 31.3 and 29.9), and nothing had said that
-it was not asked for them: now each decoder is named where that is asked (Engineer).
+VP9 reads and draws on threads since the same version, with pictures begun ahead. Nothing had said that it was not asked for them: now each decoder is named where that is asked (Engineer).
+Without those ahead it seemed slower here than before, in two rounds beside other work. That was the other work: on the same computer with nothing else,
+paranoid-codecs' own measurement has it 16 to 27% faster without them.

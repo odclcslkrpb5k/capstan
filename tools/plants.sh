@@ -313,3 +313,6 @@ plant_colours_of_the_codec_alone() { sed -i 's/^        if \*own == NOT_SAID {$/
 plant_emphasis_kept() { sed -i 's/^    if own.is_emphasized {$/    if own.is_emphasized \&\& own.rate < 48_000 {/' crates/helper/src/voice.rs; }
 plant_emphasis_begins_anew() { sed -i 's/^        self.0 = Some((before, last));$/        self.0 = Some((last, before));/' crates/helper/src/emphasis.rs; }
 plant_emphasis_of_another_curve() { sed -i 's/pole: 0.6268, zero: 0.1897 /pole: 0.6303, zero: 0.1390 /' crates/helper/src/emphasis.rs; }
+plant_theora_not_known() { sed -i 's/^            b"theo" => Some(Self::Theora),$/            b"thea" => Some(Self::Theora),/' "$codec"; }
+plant_theora_beside_its_colours() { sed -i 's/(own.width < light.width, own.height < light.height)/(own.width > light.width, own.height > light.height)/' "$codec"; }
+plant_dts_express_not_known() { sed -i 's/b"dtsc" | b"dtse" | b"dtsh" | b"dtsl" => {/b"dtsc" | b"dtsf" | b"dtsh" | b"dtsl" => {/' crates/helper/src/voice.rs; }

@@ -34,6 +34,7 @@ pub(crate) enum Codec {
     Mpeg,
     /// MPEG-4, part 2: `DivX`, Xvid, and telephones of that time.
     Mpeg4,
+    Theora,
     Vp8,
     Vp9,
     ProRes,
@@ -57,6 +58,7 @@ impl Codec {
             // The first is where nothing was read yet that tells which.
             b"mpgv" | b"mpg1" | b"mpg2" => Some(Self::Mpeg),
             b"mp4v" | b"s263" | b"h263" => Some(Self::Mpeg4),
+            b"theo" => Some(Self::Theora),
             // As Matroska has them, or MP4; and as IVF does.
             b"vp08" | b"vp80" => Some(Self::Vp8),
             b"vp09" | b"vp90" => Some(Self::Vp9),
@@ -85,7 +87,13 @@ impl Codec {
             Self::Hevc => true,
             #[cfg(feature = "vc1")]
             Self::Wmv9 | Self::Vc1 => true,
-            Self::Av1 | Self::Mpeg | Self::Vp8 | Self::Vp9 | Self::ProRes | Self::Dv => false,
+            Self::Av1
+            | Self::Mpeg
+            | Self::Theora
+            | Self::Vp8
+            | Self::Vp9
+            | Self::ProRes
+            | Self::Dv => false,
         }
     }
 
@@ -93,7 +101,7 @@ impl Codec {
     pub(crate) fn frames(self) -> u64 {
         match self {
             Self::Av1 => 9,
-            Self::Mpeg | Self::Mpeg4 => 3,
+            Self::Mpeg | Self::Mpeg4 | Self::Theora => 3,
             Self::Vp8 | Self::Vp9 => 4,
             Self::ProRes | Self::Dv => 1,
             #[cfg(feature = "h264")]
@@ -106,10 +114,6 @@ impl Codec {
     }
 
     /// A decoder with what the file says apart from all samples. It holds so many pixels at the most.
-    #[cfg_attr(
-        not(any(feature = "h264", feature = "hevc", feature = "vc1")),
-        expect(clippy::unnecessary_wraps, reason = "the others need nothing more")
-    )]
     pub(crate) fn run(
         self,
         track: &Track,
@@ -138,6 +142,15 @@ impl Codec {
                     run.setup(own).unwrap_or_default();
                 }
                 Ok(Run::Mpeg4(Box::new(run)))
+            }
+            Self::Theora => {
+                let limits =
+                    paranoid_theora::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                // Its samples have nothing of its size or its codes. (It has no use for more than one thread.)
+                let head = track.setup(*b"priv").ok_or(Reason::Damaged)?;
+                let run = paranoid_theora::Run::new(head, limits)
+                    .map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+                Ok(Run::Theora(Box::new(run)))
             }
             Self::Vp8 => {
                 let limits =
@@ -229,6 +242,7 @@ macro_rules! why {
 why!(paranoid_av1::Error);
 why!(paranoid_mpeg2::Error);
 why!(paranoid_mpeg4::Error);
+why!(paranoid_theora::Error);
 why!(paranoid_vp8::Error);
 why!(paranoid_vp9::Error);
 why!(paranoid_prores::Error);
@@ -252,6 +266,7 @@ pub(crate) enum Run {
     Av1(Box<paranoid_av1::Run>),
     Mpeg(Box<paranoid_mpeg2::Run>),
     Mpeg4(Box<paranoid_mpeg4::Run>),
+    Theora(Box<paranoid_theora::Run>),
     Vp8(Box<paranoid_vp8::Run>),
     Vp9(Box<paranoid_vp9::Run>),
     /// Those whose pictures each stand alone.
@@ -275,6 +290,7 @@ macro_rules! each {
             Self::Av1($run) => $does,
             Self::Mpeg($run) => $does,
             Self::Mpeg4($run) => $does,
+            Self::Theora($run) => $does,
             Self::Vp8($run) => $does,
             Self::Vp9($run) => $does,
             Self::Alone($run) => $does,
@@ -327,7 +343,7 @@ impl Run {
             Self::Hevc(run) => run.read_ahead(pictures),
             Self::Vp9(run) => run.read_ahead(pictures),
             // These do not have it. Each is named, so that one that gets it is not forgotten.
-            Self::Mpeg(_) | Self::Mpeg4(_) | Self::Vp8(_) | Self::Alone(_) => {}
+            Self::Mpeg(_) | Self::Mpeg4(_) | Self::Theora(_) | Self::Vp8(_) | Self::Alone(_) => {}
             #[cfg(feature = "chip")]
             Self::Chip(_) => {}
             #[cfg(all(feature = "chip", feature = "hevc"))]
@@ -346,9 +362,12 @@ impl Run {
     pub(crate) fn place(&self, sample: usize) -> Option<usize> {
         match self {
             Self::Mpeg4(run) => run.place(sample),
-            Self::Av1(_) | Self::Mpeg(_) | Self::Vp8(_) | Self::Vp9(_) | Self::Alone(_) => {
-                Some(sample)
-            }
+            Self::Av1(_)
+            | Self::Mpeg(_)
+            | Self::Theora(_)
+            | Self::Vp8(_)
+            | Self::Vp9(_)
+            | Self::Alone(_) => Some(sample),
             #[cfg(feature = "h264")]
             Self::H264(run) => run.place(sample),
             #[cfg(feature = "chip")]
@@ -409,6 +428,10 @@ impl Run {
             Self::Mpeg4(run) => run
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Mpeg4))
+                .map_err(Why::why),
+            Self::Theora(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Theora))
                 .map_err(Why::why),
             Self::Vp8(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -488,6 +511,7 @@ pub(crate) enum Picture {
     Av1(paranoid_av1::Picture),
     Mpeg(paranoid_mpeg2::Picture),
     Mpeg4(paranoid_mpeg4::Picture),
+    Theora(paranoid_theora::Picture),
     Vp8(paranoid_vp8::Picture),
     Vp9(paranoid_vp9::Picture),
     Alone(Arc<Made>),
@@ -579,6 +603,7 @@ impl Picture {
                     fields: fields(own.motion.is_progressive, own.motion.top_first),
                 })
             }
+            Self::Theora(own) => of_theora(own, colour),
             Self::Vp8(own) => of_vp8(own, colour),
             Self::Vp9(own) => of_vp9(own, colour),
             Self::Alone(own) => own.to_paint(colour),
@@ -679,6 +704,42 @@ fn of_h264_parts(
     })
 }
 
+/// Of codecs that have their colours mixed in one way only, the one of BT.601. A file that says otherwise was made so by its writer.
+fn older(colour: &impl Fn(Colour) -> Colour) -> Colour {
+    match colour(Colour::UNSAID) {
+        own if own.matrix == Colour::UNSAID.matrix => Colour { matrix: BT601, ..own },
+        own => own,
+    }
+}
+
+/// [`Picture::to_paint`] for a picture of Theora.
+fn of_theora(
+    own: &paranoid_theora::Picture,
+    colour: impl Fn(Colour) -> Colour,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let (light, colours) = parts(&own.planes, |own| Plane {
+        width: own.width,
+        height: own.height,
+        samples: Samples::Narrow(&own.samples),
+    })?;
+    // The decoder tells it by their size alone.
+    let halved = colours
+        .as_ref()
+        .map_or((true, true), |[own, _]| (own.width < light.width, own.height < light.height));
+    Ok(capstan_paint::Picture {
+        light,
+        colours,
+        halved,
+        depth: 8,
+        // One way only (4.3 of its specification).
+        colour: older(&colour),
+        full: false,
+        // Amid their pixels (4.4), as those of MPEG-1.
+        place: Place::Middle,
+        fields: Fields::One,
+    })
+}
+
 /// [`Picture::to_paint`] for a picture of VP8.
 fn of_vp8(
     own: &paranoid_vp8::Picture,
@@ -694,11 +755,8 @@ fn of_vp8(
         colours,
         halved: (true, true),
         depth: 8,
-        // It has one way only (RFC 6386, 9.2), the one of BT.601. A file that says otherwise was made so by its writer.
-        colour: match colour(Colour::UNSAID) {
-            own if own.matrix == Colour::UNSAID.matrix => Colour { matrix: BT601, ..own },
-            own => own,
-        },
+        // One way only (RFC 6386, 9.2).
+        colour: older(&colour),
         full: false,
         // Its colours lie amid their four pixels, as those of MPEG-1 do.
         place: Place::Middle,
