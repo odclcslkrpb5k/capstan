@@ -523,12 +523,13 @@ fn show(
     threads: NonZeroUsize,
 ) -> Answer {
     let (number, buffer, size) = (wish.number, wish.buffer, wish.size);
-    let Found::Picture { picture, from, until } = found else {
+    let Found::Picture { picture, from, until, is_later } = found else {
         return Answer::Same { number };
     };
     let Some(to) = buffers.get(usize::from(buffer.number())) else {
         return Answer::Failed { number, reason: Reason::Damaged };
     };
+    let look = look.at_time(*is_later);
     match put(size, picture, look, to, canvas, threads) {
         Ok(()) => Answer::Shown { number, buffer, size, from: *from, until: *until },
         Err(reason) => Answer::Failed { number, reason },
@@ -559,7 +560,10 @@ fn put(
     room(canvas, length)?;
     // It is painted as it lies in the film, and turned after.
     let lying = if look.turn.is_sideways() { (size.1, size.0) } else { size };
-    let own = picture.to_paint(|own| look.colour(own))?;
+    let mut own = picture.to_paint(|own| look.colour(own))?;
+    if look.is_later {
+        own.fields = own.fields.later();
+    }
     let made = match look.part {
         Some(part) => paint_part(&own, part, lying, canvas, threads),
         None => paint(&own, lying, canvas, threads),

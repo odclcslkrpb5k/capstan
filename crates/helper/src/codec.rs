@@ -499,6 +499,11 @@ pub(crate) enum Picture {
 }
 
 impl Picture {
+    /// Whether half of its rows were taken later than the others.
+    pub(crate) fn is_of_two_times(&self) -> bool {
+        self.to_paint(|own| own).is_ok_and(|own| own.fields != Fields::One)
+    }
+
     /// As it is painted. `colour` says what its numbers mean, from what the codec says of it.
     pub(crate) fn to_paint(
         &self,

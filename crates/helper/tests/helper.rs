@@ -1168,9 +1168,10 @@ fn is_damaged_without(codec: &str, film: &str, settings: [u8; 4]) {
     assert_eq!(player.hear(), Event::Over(Why::Said(Reason::Damaged)));
 }
 
-/// An edge that goes 2 pixels to the right with each field, two of which make a picture: it is where the earlier one has it, in all rows.
+/// An edge that goes 2 pixels to the right with each field, two of which make a picture: each is seen by itself, with the edge where it has it in
+/// all rows, for half as long.
 #[test]
-fn pictures_of_two_times_have_no_teeth() {
+fn pictures_of_two_times_are_seen_as_two_without_teeth() {
     let folder = Folder::new("fields");
     let films = [
         ("upper.ts", include_str!("../films/fields-upper.ts.hex")),
@@ -1183,12 +1184,17 @@ fn pictures_of_two_times_have_no_teeth() {
     for (name, film) in films {
         let player = Player::new(&folder.film(name, &bytes(film)));
         assert!(matches!(player.hear(), Event::Film { .. }), "{name}");
-        for number in 0..10_u64 {
-            // 25 a second, and in the middle of each.
-            let at = number * 40_000_000 + 20_000_000;
+        for number in 0..20_u64 {
+            // 25 a second, so 50; and in the middle of each.
+            let at = number * 20_000_000 + 10_000_000;
             player.want(number + 1, at, Which::Exact, (64, 48));
-            let (pixels, ..) = player.picture(number + 1, (64, 48));
-            let edge = usize::try_from(8 + 4 * number).unwrap();
+            let (pixels, from, until) = player.picture(number + 1, (64, 48));
+            let first = from.abs_diff(number * 20_000_000);
+            assert!(
+                first < 12_000 && until.abs_diff(from).abs_diff(20_000_000) < 12_000,
+                "{name}: {number} from {from:?} until {until:?}"
+            );
+            let edge = usize::try_from(8 + 2 * number).unwrap();
             for (y, row) in pixels.chunks(64 * 4).enumerate() {
                 // Green, which has the most of how light it is; and not beside the edge, where colours are between two.
                 let is_light = |x: usize| row[x * 4 + 1] > 120;
@@ -1196,5 +1202,59 @@ fn pictures_of_two_times_have_no_teeth() {
                 assert!(!is_light(edge), "{name}: picture {number}, row {y}");
             }
         }
+    }
+}
+
+/// What is shown of a picture of two times is not taken for the other half of it, whichever way it goes and whatever will do.
+#[test]
+fn the_half_that_is_shown_is_not_taken_for_the_other() {
+    const MS: u64 = 1_000_000;
+    let folder = Folder::new("halves");
+    let film = bytes(include_str!("../films/fields-upper.ts.hex"));
+    let player = Player::new(&folder.film("halves.ts", &film));
+    assert!(matches!(player.hear(), Event::Film { .. }));
+    let mut shown = None;
+    let mut number = 0;
+    for (at, which, half) in [
+        // In the third picture, from 80 to 120 ms: on, no farther, back, and the same with a drag.
+        (90, Which::Exact, Some(4)),
+        (110, Which::Exact, Some(5)),
+        (101, Which::Exact, None),
+        (119, Which::Near, None),
+        (99, Which::Exact, Some(4)),
+        (81, Which::Near, None),
+        // Into the next one and back into the later half.
+        (130, Which::Exact, Some(6)),
+        (119, Which::Exact, Some(5)),
+        // A film that is behind goes on by whole pictures.
+        (115, Which::Soon, Some(6)),
+        (155, Which::Soon, Some(8)),
+        // And this one stays whole, until another comes.
+        (199, Which::Exact, None),
+        (219, Which::Exact, Some(10)),
+        (221, Which::Exact, Some(11)),
+    ] {
+        number += 1;
+        player.keeper.want(Wish {
+            number,
+            at: Offset::from_nanos(at * MS),
+            which,
+            buffer: Buffer::new(u8::try_from(number % 4).unwrap()).unwrap(),
+            size: Size::new(64, 48).unwrap(),
+            turn: Quarters::default(),
+            scales: Scales::default(),
+            shown,
+        });
+        let Some(half) = half else {
+            assert_eq!(player.hear(), Event::Same { number }, "{at}");
+            continue;
+        };
+        let (pixels, from, until) = player.picture(number, (64, 48));
+        assert!(from.abs_diff(half * 20 * MS) < 12_000, "{at}: from {from}");
+        let long = if which == Which::Soon { 40 } else { 20 };
+        assert!((until - from).abs_diff(long * MS) < 12_000, "{at}: {from} until {until}");
+        let edge = usize::try_from(8 + 2 * half).unwrap() * 4 + 1;
+        assert!(pixels[edge - 4] > 120 && pixels[edge] <= 120, "{at}");
+        shown = Some(Offset::from_nanos(from));
     }
 }

@@ -85,6 +85,18 @@ pub enum Fields {
     LowerFirst,
 }
 
+impl Fields {
+    /// With the times changed over: so a picture is painted as it was at the later one.
+    #[must_use]
+    pub const fn later(self) -> Self {
+        match self {
+            Self::One => Self::One,
+            Self::UpperFirst => Self::LowerFirst,
+            Self::LowerFirst => Self::UpperFirst,
+        }
+    }
+}
+
 /// What the numbers of colours mean, each by its number in ITU-T H.273.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Colour {

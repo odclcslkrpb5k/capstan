@@ -305,3 +305,6 @@ plant_part_not_seen() { sed -i 's/^        let part = own.crop.map(/        let 
 plant_part_between_colours() { sed -i 's/from(part.x, part.width, steps.0);$/from(part.x, part.width, steps.0.min(1));/' "$part"; }
 plant_part_mixed_by_its_height() { sed -i 's/colour::known(picture.colour.matrix, picture.light.height)/colour::known(picture.colour.matrix, height)/' "$part"; }
 plant_room_by_what_is_seen() { sed -i 's/^        u64::from(self.stored.0).saturating_mul/        u64::from(self.size.width()).saturating_mul/' "$film"; }
+plant_halves_not_seen() { sed -i 's/^        self.two_times = is_of_two.then_some(number);/        self.two_times = is_of_two.then_some(usize::MAX);/' "$film"; }
+plant_later_half_as_the_earlier() { sed -i 's/^    if look.is_later {$/    if look.is_later \&\& own.depth > 12 {/' crates/helper/src/main.rs; }
+plant_halves_where_it_is_behind() { sed -i 's/^            wish.which != Which::Soon \&\& made/            wish.which != Which::Near \&\& made/' "$film"; }

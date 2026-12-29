@@ -82,8 +82,8 @@ const NANOS: u128 = 1_000_000_000;
 
 /// What was found for a wish.
 pub(crate) enum Found {
-    /// A picture, and the time it is shown.
-    Picture { picture: Picture, from: Offset, until: Offset },
+    /// A picture, the time it is shown, and whether that is the later of the two times that its rows were taken at.
+    Picture { picture: Picture, from: Offset, until: Offset, is_later: bool },
     /// The one that is shown already, and its times.
     Same { from: Offset, until: Offset },
 }
@@ -110,10 +110,17 @@ pub(crate) struct Look {
     pub(crate) turn: Turn,
     /// Not all of it is to be seen.
     pub(crate) part: Option<Part>,
+    /// Of a picture whose rows were taken at two times, the later one is to be seen.
+    pub(crate) is_later: bool,
     colour: Colour,
 }
 
 impl Look {
+    /// The same, at the later of two times or not.
+    pub(crate) fn at_time(self, is_later: bool) -> Self {
+        Self { is_later, ..self }
+    }
+
     /// The same, and then turned further.
     pub(crate) fn turned(self, own: Quarters) -> Self {
         let quarters = self.turn.quarters.wrapping_add(own.number()) & 3;
@@ -215,6 +222,8 @@ pub(crate) struct Film<'a> {
     shown: (i64, Option<i64>),
     /// As it is to be seen: turned, and with square pixels.
     size: Size,
+    /// The last picture that was made, if its rows were taken at two times.
+    two_times: Option<usize>,
     /// As it is decoded, which may be more.
     stored: (u32, u32),
     look: Look,
@@ -276,7 +285,7 @@ impl<'a> Film<'a> {
             width: place(own.width),
             height: place(own.height),
         });
-        let look = Look { turn, part, colour };
+        let look = Look { turn, part, is_later: false, colour };
         let stored = own.size;
         let (second, shown) = (own.second, (own.starts, own.ends));
         let order = (own.is_counted && codec.is_out_of_order()).then(RefCell::default);
@@ -288,6 +297,7 @@ impl<'a> Film<'a> {
             second,
             shown,
             size,
+            two_times: None,
             stored,
             look,
             end: Offset::default(),
@@ -510,6 +520,17 @@ impl<'a> Film<'a> {
         (from, Offset::from_nanos(until))
     }
 
+    /// The same for what is seen of a sample at a time, and whether that is the later half: a picture whose rows were taken at two times is
+    /// shown as two, each for half as long. That is only known of the last one that was made: of others this is as if there were one.
+    fn times_at(&self, number: usize, sample: &Sample, at: Offset) -> (Offset, Offset, bool) {
+        let (from, until) = self.times(number, sample);
+        let middle = halfway(from, until);
+        if self.two_times != Some(number) || middle >= until {
+            return (from, until, false);
+        }
+        if at < middle { (from, middle, false) } else { (middle, until, true) }
+    }
+
     /// The picture for a wish. None where it is wanted no more.
     pub(crate) fn picture(
         &mut self,
@@ -543,13 +564,17 @@ impl<'a> Film<'a> {
         };
         let is_shown = self
             .sample(wanted)
-            .is_some_and(|sample| wish.shown == Some(self.times(wanted, &sample).0));
+            .is_some_and(|sample| wish.shown == Some(self.times_at(wanted, &sample, at).0));
         let number = match wish.which {
             Which::Near if !is_shown => self.near(&stretch, wanted),
             Which::Near | Which::Exact | Which::Soon => wanted,
         };
         let sample = self.sample(number).ok_or(Reason::Damaged)?;
-        let (from, until) = self.times(number, &sample);
+        // Where there is no time for all pictures, there is none for halves.
+        if wish.which == Which::Soon {
+            self.two_times = None;
+        }
+        let (from, until, _) = self.times_at(number, &sample, at);
         if let Some(clock) = &mut self.clock {
             clock.2 = from;
         }
@@ -561,7 +586,8 @@ impl<'a> Film<'a> {
             self.keep(stretch);
             let number = self.known_at(self.units(own));
             let sample = number.and_then(|number| Some((number, self.sample(number)?)));
-            let until = sample.map_or(until, |(number, sample)| self.times(number, &sample).1);
+            let until =
+                sample.map_or(until, |(number, sample)| self.times_at(number, &sample, own).1);
             return Ok(Some(Found::Same { from: own, until }));
         }
         self.make_room(&mut stretch);
@@ -584,8 +610,14 @@ impl<'a> Film<'a> {
             self.took(since.elapsed(), frames);
         }
         self.keep(stretch);
+        let is_of_two =
+            wish.which != Which::Soon && made.as_ref().is_ok_and(Picture::is_of_two_times);
+        self.two_times = is_of_two.then_some(number);
+        let (from, until, is_later) = self.times_at(number, &sample, at);
         match made {
-            Ok(picture) => Ok(Some(Found::Picture { picture, from, until })),
+            // It was not known before that there are two of it, of which this one is shown.
+            Ok(_) if wish.shown == Some(from) => Ok(Some(Found::Same { from, until })),
+            Ok(picture) => Ok(Some(Found::Picture { picture, from, until, is_later })),
             Err(None) => Ok(None),
             Err(Some(reason)) => Err(reason),
         }
@@ -598,6 +630,10 @@ impl<'a> Film<'a> {
         let mut still = Still { shown, since: shown.0, open: shown.1, quick: Vec::new() };
         self.know(shown.1, stop);
         let Some(begun) = self.known_at(self.units(shown.0)) else { return still };
+        // The later half of it is there as well.
+        if let Some(own) = self.sample(begun) {
+            still.open = still.open.max(self.times(begun, &own).1);
+        }
         self.read_on(begun.saturating_add(LOOK), stop);
         let mut number = begun;
         // Back, as far as the one that would be offered instead.
@@ -1362,7 +1398,7 @@ mod tests {
             let wish = Wish { at, ..wish(0, Which::Exact) };
             let [own, wanted] = [&mut long, &mut whole].map(|film| {
                 let found = film.picture(&wish, &stop, &|_| ()).unwrap().unwrap();
-                let Found::Picture { picture, from, until } = found else { panic!("the same") };
+                let Found::Picture { picture, from, until, .. } = found else { panic!("the same") };
                 let light = |own| match own {
                     capstan_paint::Samples::Narrow(own) => own[0],
                     capstan_paint::Samples::Wide(_) | capstan_paint::Samples::Rows(_) => 0,

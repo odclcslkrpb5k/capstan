@@ -374,10 +374,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   that is wanted, found by the times in its packets, and it grows as the film goes on. A recording of 25 minutes and 3.9 GB, in 1920x1080 at 20 Mbit/s,
   in the release build and from memory, on a desktop of 8 threads (Intel(R) Core(TM) i7-6700T CPU @ 2.80GHz) with a load of 5 to 9: it is open after 33 ms (median of 5; the longest 42), where an
   index of all of it took some 6 s, more than the player waits; the first picture is there after 53 ms (p95 58), an exact one anywhere after 36 ms (n 40, p95 66),
-  the next one after 16 ms (n 480, p95 35), a still for the strip after 118 ms (n 40, p95 179), and sound elsewhere after 19 ms (n 40, p95 22). From a disk it was not measured. Pictures of two fields (interlaced) are shown as at the time of the earlier one:
-  a row of the later field that sticks out from both beside it, and is like the next ones of its own time, is moved towards those beside it
+  the next one after 16 ms (n 480, p95 35), a still for the strip after 118 ms (n 40, p95 179), and sound elsewhere after 19 ms (n 40, p95 22). From a disk it was not measured. Pictures of two fields (interlaced) are shown as two, each for half as long, since 2026-12-28: 50 or 60 a second.
+  A row of the other field that sticks out from both beside it, and is like the next ones of its own time, is moved towards those beside it
   (`crates/paint`, done 2026-12-27; 1080p at its own size takes 13.7 ms on one thread, where other pictures take 10.8: medians of 60, load 3 to 6, the same
-  desktop). To show 50 or 60 fields a second, each at its own time, would be smoother, and is not done); H.264 with AAC (done 2026-12-27); HEVC
+  desktop). The second one costs only its painting. Where the film is behind there is one of each, a step goes from half to half, and the film strip has the earlier one); H.264 with AAC (done 2026-12-27); HEVC
   (done 2026-12-27); Matroska and WebM with what is there already (done 2026-12-27: begun as long films in packets are, by the film's cues or by trying places;
   25 minutes and 3.8 GB, under the same conditions as the recording above and with a load of 6 to 9, are open after 5 ms with cues and 4 without (medians of 5),
   and an exact picture anywhere is there after 38 and 24 ms (n 40, p95 58 and 53), sound elsewhere after 2 and 4 ms (p95 3 and 6). What an encoder put after the end of the sound is still heard, some hundredths of a second); VP9 and

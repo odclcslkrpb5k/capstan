@@ -803,3 +803,22 @@ milliseconds:
 | HEVC 2160p, 8 bits, 299 | 32.7, 33.1 | 32.6, 32.4 | 18 / 97 / 131, 18 / 92 / 131 | 17 / 96 / 132, 19 / 95 / 141 |
 
 Five pictures begun ahead instead of three were no better, so it is three as for the others.
+
+## Fields, each at its own time (2026-12-28)
+
+**Question:** can a film of two fields a picture be shown at 50 fields a second, by painting each decoded picture twice?
+
+**Answer: yes, at 1080i.** 7.2 s of 1080i at 25 pictures a second, made of a film with a picture for each field, played by the player's rules
+(`crates/helper/examples/pace.rs`) on an i7-8650U with 4 threads, the helper for newer processors, no window, load 1.8 at the start and 2.2 at the end, painted
+1920x1080, two rounds in turn. Milliseconds, median / p95 / longest:
+
+| Film | seen, before | now | between two, before | now | made in, before | now |
+|---|---|---|---|---|---|---|
+| H.264, 18 Mbit/s | 180, 180 | 360, 360 | 40 / 40 / 40 | 20 / 20 / 20, 20 / 20 / 30 | 5 / 14 / 17, 5 / 14 / 17 | 7 / 19 / 40, 7 / 21 / 41 |
+| MPEG-2, 25 Mbit/s | 180, 180 | 360, 360 | 40 / 40 / 40 | 20 / 20 / 20 | 12 / 15 / 22, 12 / 15 / 25 | 7 / 15 / 24, 10 / 15 / 31 |
+| H.264 by the graphics processor | 180, 180 | 360, 302 | 40 / 40 / 40 | 20 / 20 / 20, 20 / 40 / 80 | 11 / 15 / 25, 8 / 18 / 41 | 8 / 21 / 35, 11 / 26 / 146 |
+
+- In the second run by the graphics processor one picture took 146 ms, and for two seconds after it whole pictures were shown, as the rule for films that
+  are behind has it.
+- **Does what stands still flicker?** The two paintings of one picture with all its rows of one time, in 256 steps of grey: a fractal at 1080p differs by more than 8 in 0.46% of its pixels, another in 0.26%, and at 720x576 in
+  0.22%; the mean difference is 0.1 to 0.4. Pictures of cameras have less detail from row to row. Not tried: people's opinion, and films of cameras.
