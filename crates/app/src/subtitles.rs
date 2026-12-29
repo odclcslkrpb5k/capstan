@@ -1,17 +1,19 @@
 //! Which subtitles are shown: those of the film, and of the files beside it that are called like it. A thread of its own looks for them and
 //! waits for the helper; the player only says which picture is seen, and is told what goes with it.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use capstan_keeper::Speller;
-use capstan_talk::{Cue, Language, Place};
+use capstan_keeper::{Seen, Speller};
+use capstan_talk::{Cue, Language, Place, Quarters};
 use capstan_time::Offset;
-use paranoid_ui::{Choice, Color, Subtitle};
+use paranoid_ui::{Choice, Color, Size, Subtitle};
 
+use crate::overlays::{Overlay, Span};
 use crate::words;
 
 /// How long the helper for them may be silent: it may go through a second or two of a slow disk (`BACK` and `ON` there).
@@ -29,8 +31,14 @@ const HINT: Duration = Duration::from_secs(2);
 /// What is said, and can be chosen, where none are shown.
 const OFF: &str = "Subtitles off";
 
-/// What files of subtitles are called.
-const ENDINGS: [&str; 4] = ["srt", "vtt", "ass", "ssa"];
+/// What files of subtitles are called. The last are those of a Blu-ray, which are pictures.
+const ENDINGS: [&str; 5] = ["srt", "vtt", "ass", "ssa", "sup"];
+
+/// So many pictures of subtitles are made ready before their time: when they fade there may be one for each picture of the film.
+const AHEAD: usize = 4;
+
+/// And so many are kept in all, for who goes back a little. One as large as a screen takes 8 MB.
+const KEPT: usize = 8;
 
 /// More files beside a film than anybody goes through with a key.
 const MOST_FILES: usize = 32;
@@ -46,6 +54,8 @@ pub(crate) enum News {
     Unreadable,
     /// All that is to be read around the picture that is seen.
     Cues(Vec<Cue>),
+    /// The same for those that are pictures, for some time: after those that are known, or instead of them.
+    Drawn { own: Span, is_next: bool },
     /// It was said long enough which were chosen.
     Quiet,
 }
@@ -64,11 +74,16 @@ enum Ask {
 pub(crate) struct Subtitles {
     /// Once it is gone, so is the thread, and the helper with it.
     ask: Option<Sender<Ask>>,
+    /// So often were the next ones asked for before it was there: it begins with the first picture, and a key can be faster.
+    early: u8,
     at: Offset,
     /// What there is to choose from.
     names: Vec<String>,
     chosen: Option<usize>,
     cues: Vec<Cue>,
+    /// Those that are pictures, one after the other, as they are and turned with the film.
+    drawn: VecDeque<(Span, Span)>,
+    turn: Quarters,
     /// What is said over the picture for a moment.
     hint: Option<String>,
 }
@@ -86,6 +101,9 @@ impl Subtitles {
             let work = move || Shelf::new(helper, film).serve(&asked, hear);
             self.ask =
                 thread::Builder::new().name("subtitles".into()).spawn(work).ok().map(|_| ask);
+            for _ in 0..std::mem::take(&mut self.early) {
+                self.next();
+            }
         }
     }
 
@@ -95,7 +113,10 @@ impl Subtitles {
         }
     }
 
-    pub(crate) fn next(&self) {
+    pub(crate) fn next(&mut self) {
+        if self.ask.is_none() {
+            self.early = self.early.saturating_add(1);
+        }
         self.say(Ask::Next);
     }
 
@@ -116,6 +137,7 @@ impl Subtitles {
             News::Chosen(own) => {
                 self.chosen = own;
                 self.cues.clear();
+                self.drawn.clear();
                 self.hint = Some(self.chosen_name().map_or_else(
                     || {
                         if self.names.is_empty() { "There are no subtitles" } else { OFF }
@@ -127,11 +149,35 @@ impl Subtitles {
             News::Unreadable => {
                 self.chosen = None;
                 self.cues.clear();
+                self.drawn.clear();
                 self.hint = Some("These subtitles cannot be read".to_owned());
             }
             News::Cues(own) => self.cues = own,
+            News::Drawn { own, is_next } => {
+                if !is_next {
+                    self.drawn.clear();
+                }
+                self.drawn.push_back((own.clone(), own.turned(self.turn)));
+                if self.drawn.len() > KEPT {
+                    self.drawn.pop_front();
+                }
+            }
             News::Quiet => self.hint = None,
         }
+    }
+
+    /// The film is seen turned so from now on.
+    pub(crate) fn turn(&mut self, turn: Quarters) {
+        self.turn = turn;
+        for (own, turned) in &mut self.drawn {
+            *turned = own.clone().turned(turn);
+        }
+    }
+
+    /// The pictures that go with the picture that is seen, on a film of this size or shape.
+    pub(crate) fn overlays(&self, film: Size) -> Vec<Overlay> {
+        let now = self.drawn.iter().find(|own| own.0.has(self.at));
+        now.map(|own| own.1.overlays(film)).unwrap_or_default()
     }
 
     fn chosen_name(&self) -> Option<&String> {
@@ -179,13 +225,23 @@ struct Shelf {
     own: Vec<Option<Language>>,
     /// Those that are shown, by their number.
     open: Option<(usize, Speller)>,
-    /// From when until when all is known.
-    known: Option<(Offset, Offset)>,
+    /// From when until when all is known: of pictures from one change to the next.
+    known: VecDeque<(Offset, Offset)>,
+    /// Those that are open are pictures.
+    is_drawn: bool,
 }
 
 impl Shelf {
     fn new(helper: PathBuf, film: PathBuf) -> Self {
-        Self { helper, files: beside(&film), film, own: Vec::new(), open: None, known: None }
+        Self {
+            helper,
+            files: beside(&film),
+            film,
+            own: Vec::new(),
+            open: None,
+            known: VecDeque::new(),
+            is_drawn: false,
+        }
     }
 
     fn count(&self) -> usize {
@@ -245,15 +301,11 @@ impl Shelf {
                 hear(own);
                 quiet_at = Instant::now().checked_add(HINT);
             }
-            match self.look(at) {
-                Ok(None) => {}
-                Ok(Some(cues)) => hear(News::Cues(cues)),
-                // Helpers broke over them, again and again.
-                Err(()) => {
-                    self.open = None;
-                    hear(News::Unreadable);
-                    quiet_at = Instant::now().checked_add(HINT);
-                }
+            // Helpers broke over them, again and again.
+            if self.look(at, &hear).is_err() {
+                self.open = None;
+                hear(News::Unreadable);
+                quiet_at = Instant::now().checked_add(HINT);
             }
         }
     }
@@ -264,7 +316,8 @@ impl Shelf {
 
     /// Opens some instead of any that were open. False if they cannot be read, and then none are.
     fn open(&mut self, number: usize) -> bool {
-        (self.known, self.open) = (None, None);
+        self.known.clear();
+        (self.open, self.is_drawn) = (None, false);
         let own = if let Some(file) = self.files.get(number) {
             self.speller(file, None)
         } else {
@@ -281,19 +334,45 @@ impl Shelf {
         files.chain(words::subtitles(&self.own)).collect()
     }
 
-    /// What is to be read from a time on, if that is not known yet or soon not any more.
-    fn look(&mut self, at: Offset) -> Result<Option<Vec<Cue>>, ()> {
-        let Some((_, own)) = &mut self.open else { return Ok(None) };
+    /// Has what is to be read or seen from a time on, if that is not known yet or soon not any more.
+    fn look(&mut self, at: Offset, hear: &impl Fn(News)) -> Result<(), ()> {
+        let Some((_, own)) = &mut self.open else { return Ok(()) };
         let soon = at.nanos().saturating_add(EARLY);
-        if self.known.is_some_and(|(from, until)| from <= at && soon < until.nanos()) {
-            return Ok(None);
+        for _ in 0..=AHEAD {
+            let first = self.known.front().is_some_and(|own| own.0 <= at);
+            let end = self.known.back().map(|own| own.1).filter(|end| first && at < *end);
+            // The one that is the last but so many begins later than now.
+            let is_enough =
+                self.known.iter().nth_back(AHEAD.saturating_sub(1)).is_some_and(|own| own.0 > at);
+            if end.is_some_and(|end| is_enough || soon < end.nanos()) {
+                return Ok(());
+            }
+            // Of texts all that there are at once are asked for. Pictures go on from the last.
+            let is_next = end.is_some() && self.is_drawn;
+            let from = end.filter(|_| is_next).unwrap_or(at);
+            let (seen, until) = own.look(from).map_err(|_why| ())?.unwrap_or_else(|| {
+                let until = Offset::from_nanos(from.nanos().saturating_add(LATER));
+                (if self.is_drawn { Seen::Drawing(None) } else { Seen::Texts(Vec::new()) }, until)
+            });
+            if !is_next {
+                self.known.clear();
+            }
+            self.known.push_back((from, until));
+            if self.known.len() > KEPT {
+                self.known.pop_front();
+            }
+            match seen {
+                Seen::Texts(cues) => {
+                    hear(News::Cues(cues));
+                    return Ok(());
+                }
+                Seen::Drawing(own) => {
+                    self.is_drawn = true;
+                    hear(News::Drawn { own: Span::new(from, until, own.as_ref()), is_next });
+                }
+            }
         }
-        let (cues, until) = own.cues(at).map_err(|_why| ())?.unwrap_or_else(|| {
-            let until = at.nanos().saturating_add(LATER);
-            (Vec::new(), Offset::from_nanos(until))
-        });
-        self.known = Some((at, until));
-        Ok(Some(cues))
+        Ok(())
     }
 }
 
@@ -326,6 +405,10 @@ fn after(own: &Path, film: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use capstan_talk::{Drawing, Part};
+
     use super::*;
 
     #[test]
@@ -360,6 +443,65 @@ mod tests {
             own.shown().map(|own| own.len())
         });
         assert_eq!(counts, [[0, 0], [0, 1], [0, 2], [1, 1], [0, 1], [0, 0]]);
+    }
+
+    /// The window is there a moment before its first picture, with which they are looked for.
+    #[test]
+    fn a_key_that_comes_before_they_are_looked_for_is_not_lost() {
+        let mut own = Subtitles::default();
+        own.next();
+        let (say, heard) = channel();
+        let nowhere = PathBuf::from("/nowhere/at/all");
+        own.start(nowhere.clone(), nowhere, move |news| say.send(news).unwrap_or_default());
+        let news = [(); 2].map(|()| heard.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert!(
+            matches!(&news, [News::Found(own), News::Chosen(None)] if own.is_empty()),
+            "{news:?}"
+        );
+    }
+
+    /// As the thread tells of them: from one change to the next, and anew after a jump.
+    #[test]
+    fn a_picture_is_seen_from_its_beginning_until_the_next() {
+        let drawing = |wide: u16| Drawing {
+            frame: (160, 90),
+            colours: vec![[9; 4]],
+            parts: vec![Part {
+                at: (1, 2),
+                size: (wide, 1),
+                is_forced: false,
+                dots: vec![0; wide.into()],
+            }],
+        };
+        let mut own = Subtitles::default();
+        let hear = |own: &mut Subtitles, from, until, wide: Option<u16>, is_next| {
+            let [from, until] = [from, until].map(Offset::from_nanos);
+            let span = Span::new(from, until, wide.map(drawing).as_ref());
+            own.hear(News::Drawn { own: span, is_next });
+        };
+        let film = Size::new(320, 180);
+        let seen = |own: &mut Subtitles, at| {
+            own.see(Offset::from_nanos(at));
+            own.overlays(film).first().map(|own| own.image.size().w())
+        };
+        hear(&mut own, 10, 20, Some(3), false);
+        hear(&mut own, 20, 30, None, true);
+        hear(&mut own, 30, 40, Some(4), true);
+        assert_eq!(
+            [9, 10, 19, 20, 30, 39, 40].map(|at| seen(&mut own, at)),
+            [None, Some(3), Some(3), None, Some(4), Some(4), None]
+        );
+        // The same one is the same for the toolkit, or it would be made ready again for each picture of the film.
+        own.see(Offset::from_nanos(35));
+        assert!(Arc::ptr_eq(&own.overlays(film)[0].image, &own.overlays(film)[0].image));
+        own.turn(Quarters::new(1).unwrap());
+        assert_eq!(own.overlays(Size::new(180, 320))[0].image.size(), Size::new(1, 4));
+        // The ones before these are gone, and new ones are turned as well.
+        hear(&mut own, 100, 200, Some(5), false);
+        assert_eq!(seen(&mut own, 35), None);
+        assert_eq!(seen(&mut own, 150), Some(1));
+        own.hear(News::Chosen(None));
+        assert_eq!(seen(&mut own, 150), None);
     }
 
     #[test]

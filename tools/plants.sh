@@ -234,7 +234,7 @@ plant_copy_is_of_nothing() { sed -i 's/^    if own == Key::Char(.c.) \&\& is_wit
 plant_lightest_and_mean_swapped() { sed -i 's/^        if let Some(most) = own.most {$/        if let Some(most) = own.mean {/' "$about_helper"; }
 plant_menu_copies_the_other() { sed -i 's/item(MenuItem::new("Copy all", copy(true)))/item(MenuItem::new("Copy all", copy(false)))/' "$about_app"; }
 plant_texts_without_room_unsaid() { sed -i 's/^            return (all, until.min(own.from));$/            return (all, until);/' "$talk_texts"; }
-plant_same_texts_for_ever() { sed -i 's/ if number == asked \&\& until > at => {$/ if number == asked \&\& until >= at => {/' "$speller"; }
+plant_same_texts_for_ever() { sed -i 's/if number != asked || until <= at {$/if number != asked || until < at {/' "$speller"; }
 plant_older_text_missed() { sed -i 's/^const BEFORE: u64 = 10 \* SECOND;$/const BEFORE: u64 = SECOND \/ 10;/' "$texts"; }
 plant_text_past_its_end() { sed -i 's/ \&\& self.at < own.until);$/ \&\& self.at <= own.until);/' "$subtitles"; }
 plant_subtitles_of_another_film() { sed -i 's/^            \&\& rest.is_some_and(|own| own.first() == Some(\&b.\..))$/            \&\& rest.is_some_and(|own| !own.is_empty())/' "$subtitles"; }
@@ -322,3 +322,9 @@ plant_monkey_passed_not_counted() { sed -i 's/^                passed = end;/   
 plant_monkey_last_frame_too_long() { sed -i 's/|own| own.saturating_sub(shown))/|own| own.saturating_add(shown).saturating_add(1))/' crates/helper/src/sound.rs; }
 plant_monkey_wanted_frame_passed() { sed -i 's/self.place(own) <= self.wanted())/self.place(own) >= self.wanted())/' crates/helper/src/sound.rs; }
 plant_speex_not_made_ready() { sed -i 's/^const LEAD_OF_SPEEX: usize = 50;/const LEAD_OF_SPEEX: usize = 10;/' crates/helper/src/voice.rs; }
+plant_drawing_in_a_colour_that_is_not_there() { sed -i 's/usize::from(\*own) < self.colours.len())/usize::from(*own) <= self.colours.len())/' crates/talk/src/drawings.rs; }
+plant_drawing_of_the_one_before() { sed -i 's/is_some_and(|own| own <= at));/is_some_and(|own| own < at));/' crates/helper/src/texts.rs; }
+plant_drawing_without_what_came_before() { sed -i 's/load(\*own, &mut bytes) && decoder.begins(&bytes));/load(*own, \&mut bytes) \&\& !bytes.is_empty());/' crates/helper/src/texts.rs; }
+plant_drawing_not_turned_with_the_film() { sed -i 's/Rect::new(below(\*place), place.x(), place.h(), place.w()),/Rect::new(below(*place), place.y(), place.h(), place.w()),/' crates/app/src/overlays.rs; }
+plant_drawing_squeezed_into_a_cut_film() { sed -i 's/    if !is_square || wide <= 0/    if is_square || wide <= 0/' crates/app/src/overlays.rs; }
+plant_subtitles_key_lost_at_first() { sed -i 's/            self.early = self.early.saturating_add(1);/            self.early = self.early.saturating_sub(1);/' crates/app/src/subtitles.rs; }

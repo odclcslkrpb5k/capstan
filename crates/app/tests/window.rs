@@ -797,6 +797,75 @@ mod window {
         see("none after the last", false);
     }
 
+    /// Where a grey film has something white on it, in hundredths of its picture: the first and last column, and the first and last row. The picture is
+    /// all that is not black, and whatever is white has grey beside it.
+    #[expect(clippy::arithmetic_side_effects, reason = "in a test, a panic is the report")]
+    fn white_on_grey(screen: &Screen, window: u32) -> Option<[usize; 4]> {
+        let (width, height) = screen.size(window);
+        let at =
+            screen.x.translate_coordinates(window, screen.root, 0, 0).unwrap().reply().unwrap();
+        let format = ImageFormat::Z_PIXMAP;
+        let image = screen.x.get_image(format, screen.root, at.dst_x, at.dst_y, width, height, !0);
+        let image = image.unwrap().reply().unwrap().data;
+        let wide = usize::from(width);
+        let around = |is_one: &dyn Fn(u8) -> bool| {
+            let all =
+                image.chunks(4).enumerate().filter(|own| own.1[..3].iter().all(|own| is_one(*own)));
+            all.fold(None, |own: Option<[usize; 4]>, (at, _)| {
+                let (x, y) = (at % wide, at / wide);
+                let [left, right, top, bottom] = own.unwrap_or([x, x, y, y]);
+                Some([left.min(x), right.max(x), top.min(y), bottom.max(y)])
+            })
+        };
+        let film = around(&|own| (100..160).contains(&own))?;
+        let white = around(&|own| own > 250)?;
+        let part = |own: usize, from: usize, to: usize| {
+            own.saturating_sub(from) * 100 / (to - from).max(1)
+        };
+        Some([
+            part(white[0], film[0], film[1]),
+            part(white[1], film[0], film[1]),
+            part(white[2], film[2], film[3]),
+            part(white[3], film[2], film[3]),
+        ])
+    }
+
+    /// The film is grey, of 160 by 90, and in its first second a disc's subtitles have a white box there of 38 by 18 dots, from (31, 61) on.
+    #[test]
+    fn subtitles_that_are_pictures_are_seen_where_they_belong() {
+        let film = bytes(include_str!("../../helper/films/pictures.mkv.hex"));
+        let screen = Screen::with("800x600", "discs.mkv", &film, &["--at", "0.4"], |_| None);
+        let (window, _) = screen.window();
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        // The controls have white too, and go.
+        screen.rest(window);
+        let see = |what: &str, wanted: Option<[usize; 4]>| {
+            wait_for(what, || match (white_on_grey(&screen, window), wanted) {
+                (None, None) => Some(()),
+                (Some(own), Some(wanted)) => own
+                    .iter()
+                    .zip(wanted)
+                    .all(|(own, wanted)| own.abs_diff(wanted) <= 2)
+                    .then_some(()),
+                _ => None,
+            });
+        };
+        let [v, r, home, right] = [0x76, 0x72, 0xff50, 0xff53];
+        see("none before any are wanted", None);
+        screen.key(v);
+        see("the box", Some([19, 43, 67, 87]));
+        // Clockwise: what was below is on the left.
+        screen.key(r);
+        see("the box, turned", Some([12, 32, 19, 43]));
+        // Five seconds on there is another, at (9, 5) and of 22 by 10 dots.
+        screen.key(right);
+        see("the other one, turned", Some([83, 94, 5, 19]));
+        screen.key(home);
+        see("the first one again", Some([12, 32, 19, 43]));
+        screen.key(v);
+        see("none after the last", None);
+    }
+
     /// The list is off, the file beside the film, and the film's own.
     #[test]
     fn subtitles_are_chosen_from_a_list() {

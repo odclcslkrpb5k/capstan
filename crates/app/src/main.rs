@@ -3,6 +3,7 @@
 mod about;
 mod args;
 mod loud;
+mod overlays;
 mod pace;
 mod player;
 mod scales;

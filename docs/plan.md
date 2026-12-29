@@ -392,7 +392,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   The helper names the languages of all at once, so that nothing has to be opened for the list.
   A helper of its own reads them, some ten seconds ahead, and what breaks over them breaks neither picture nor sound (Eliminate). The player sees that what it says
   is UTF-8, of a limited length, and of a time after the one asked for (Engineer), and shows a text from the first picture in its time to the last. After a jump in a long film a text that
-  began more than ten seconds before is missed if another began after it. Pictures of text, as discs have them, are not read yet), installing (from a checkout done 2026-12-27, `tools/install`: the player and its helper are put in place as a pair, and
+  began more than ten seconds before is missed if another began after it. Those that are pictures, as Blu-rays and DVDs have them, since 2026-12-29:
+  the same helper decodes them and hands over dots of 256 colours at the most, of one change at a time and until when it holds, and the player refuses what does not
+  fit its frame, its colours or a disc's limits (Engineer). The window's toolkit blends them onto the film. A frame of 16 by 9 lies in the middle of a film of
+  another shape, as copies have the black cut off; a DVD's is as large as the film), installing (from a checkout done 2026-12-27, `tools/install`: the player and its helper are put in place as a pair, and
   the pair before stays for players that still run), releases. Whether a release has the formats under patents is the owner's to decide.
   What is known of a film (done 2026-12-27: `i`; any of it, or all, can be copied, by keys, buttons or the menu of a row): its format, profile, level, sizes, colours, light, rates and times, and its own notes, with the place where it was made. A third
   helper reads that when it is asked for, and ends with the answer (Eliminate: opening a film takes no longer for it, and whatever it breaks over, the film goes on).

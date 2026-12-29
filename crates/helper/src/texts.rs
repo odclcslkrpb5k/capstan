@@ -5,13 +5,15 @@ use std::fs::File;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
 
 use capstan_talk::{
-    Cue, Cued, LENGTH, LONGEST_CUE, Language, Look, MOST_CUES, Place, Reason, write_cues,
-    write_languages,
+    Cue, Cued, Drawing, LENGTH, LONGEST_CUE, LONGEST_FRAME, Language, Look, MOST_CUES, MOST_DOTS,
+    Part, Place, Reason, write_cues, write_drawing, write_languages,
 };
 use capstan_time::Offset;
 use paranoid_film::{Film, Kind, Reader, Shown, Track};
+use paranoid_subtitles::pictures::{self, Event};
 use paranoid_subtitles::{Decoder, Limits, Style, Text};
 
 use crate::contained;
@@ -43,6 +45,10 @@ const ON: u64 = 128 << 20;
 /// The most bytes that a text may lie among: in packets, those of the pictures are between them.
 const SPREAD: u32 = 12 << 20;
 
+/// So many packets at the most is one looked for that can be read without those before it. Discs have one at least each time that something new is
+/// seen; between are changes of colour, of which a picture that fades has some 25 in a second.
+const BEFORE_IT: usize = 256;
+
 pub(crate) struct Texts<'a> {
     way: Way<'a>,
     /// What the player is told of them.
@@ -57,11 +63,24 @@ enum Way<'a> {
     Film(Box<Own<'a>>),
 }
 
+/// What a track says is read as words, or is seen as pictures.
+enum Speller {
+    Words(Decoder),
+    Pictures(Box<pictures::Decoder>),
+}
+
+/// What there is for some time.
+enum Seen {
+    Words(Vec<Cue>),
+    /// All that time the same, or nothing.
+    Picture(Option<Drawing>),
+}
+
 /// A track of a film.
 struct Own<'a> {
     index: Index<'a>,
     track: usize,
-    decoder: Decoder,
+    decoder: Speller,
     /// The track by which is known how far a long film was read: texts are far between.
     guide: usize,
     /// Around the time that was asked for last, in a long one, and that time.
@@ -144,22 +163,34 @@ impl<'a> Texts<'a> {
             let asked = Look::read(&message)?;
             // What goes wrong costs the texts of that time.
             let found = contained(|| self.look(asked.at));
-            let (cues, until) =
-                found.unwrap_or_else(|_reason| (Vec::new(), after(asked.at, AHEAD)));
-            let (bytes, until) = write_cues(&cues, until);
-            shared.write_all_at(&bytes, 0)?;
-            let bytes = u32::try_from(bytes.len())?;
-            talk.write_all(&Cued::Cues { number: asked.number, bytes, until }.write())?;
+            let (seen, until) =
+                found.unwrap_or_else(|_reason| (Seen::Words(Vec::new()), after(asked.at, AHEAD)));
+            let number = asked.number;
+            let told = match seen {
+                Seen::Words(cues) => {
+                    let (bytes, until) = write_cues(&cues, until);
+                    shared.write_all_at(&bytes, 0)?;
+                    Cued::Cues { number, bytes: u32::try_from(bytes.len())?, until }
+                }
+                Seen::Picture(own) => {
+                    // One that no disc can have is not seen.
+                    let bytes = own.as_ref().and_then(write_drawing).unwrap_or_default();
+                    shared.write_all_at(&bytes, 0)?;
+                    Cued::Drawn { number, bytes: u32::try_from(bytes.len())?, until }
+                }
+            };
+            talk.write_all(&told.write())?;
         }
     }
 
     /// What is to be read at some moment from a time on, and until when that is all. In the order in which they begin.
-    fn look(&mut self, at: Offset) -> Result<(Vec<Cue>, Offset), Reason> {
+    fn look(&mut self, at: Offset) -> Result<(Seen, Offset), Reason> {
         let end = after(at, AHEAD);
         match &mut self.way {
             Way::File(all) => {
                 let own = all.iter().filter(|own| own.until > at && own.from < end);
-                Ok((own.take(MOST_CUES.saturating_add(1)).cloned().collect(), end))
+                let own = own.take(MOST_CUES.saturating_add(1)).cloned().collect();
+                Ok((Seen::Words(own), end))
             }
             Way::Film(own) => own.look(at, end),
         }
@@ -167,9 +198,16 @@ impl<'a> Texts<'a> {
 }
 
 impl Own<'_> {
-    fn look(&mut self, at: Offset, end: Offset) -> Result<(Vec<Cue>, Offset), Reason> {
+    fn look(&mut self, at: Offset, end: Offset) -> Result<(Seen, Offset), Reason> {
         let end = if self.index.is_long() { self.go(at, end)? } else { end };
         let film = self.window.as_ref().map_or(self.index.film(), |own| own.1.film());
+        let decoder = match &mut self.decoder {
+            Speller::Words(own) => own,
+            Speller::Pictures(own) => {
+                let (own, until) = picture(own, &self.index, film, self.track, at);
+                return Ok((Seen::Picture(own), until.min(end)));
+            }
+        };
         let mut all = Vec::new();
         for number in 0..film.count(self.track) {
             let Some(own) = film.sample(self.track, number) else { break };
@@ -182,7 +220,7 @@ impl Own<'_> {
             let (mut bytes, mut texts) = (Vec::new(), Vec::new());
             self.index.load_aside(film, self.track, number, &mut bytes)?;
             // One that cannot be read is none, and says nothing of the others.
-            if self.decoder.sample(&bytes, &mut texts).is_ok() {
+            if decoder.sample(&bytes, &mut texts).is_ok() {
                 all.extend(texts.iter().map(|own| cue(own, from, until)));
             }
             if all.len() > MOST_CUES {
@@ -190,7 +228,7 @@ impl Own<'_> {
             }
         }
         all.sort_by_key(|own| own.from);
-        Ok((all, end))
+        Ok((Seen::Words(all), end))
     }
 
     /// Has a long film known from a time until another, or as far as can be had for some work. Says until when.
@@ -277,14 +315,101 @@ fn why(error: paranoid_subtitles::Error) -> Reason {
     }
 }
 
-/// None for one that is of pictures, or of another kind that is not known.
-fn decoder(track: &Track) -> Option<Decoder> {
+/// What is seen at a time of a track of pictures, and until when nothing changes, if the film is known until then.
+///
+/// Each packet says all that is seen from its time on. Some say only what is new, so that it is read from one on that needs none before it.
+fn picture(
+    decoder: &mut pictures::Decoder,
+    index: &Index<'_>,
+    film: &Film,
+    track: usize,
+    at: Offset,
+) -> (Option<Drawing>, Offset) {
+    let time =
+        |number: usize| film.sample(track, number).map(|own| Own::offset(film, track, own.shown));
+    let count = film.count(track);
+    // The packets are in the order of their times: this many are of before, or of now.
+    let known = count_until(count, |own| time(own).is_some_and(|own| own <= at));
+    let mut until = time(known).unwrap_or(Offset::from_nanos(u64::MAX));
+    let mut bytes = Vec::new();
+    let load = |number: usize, bytes: &mut Vec<u8>| {
+        bytes.clear();
+        let is_small = film.sample(track, number).is_some_and(|own| own.size <= SPREAD);
+        is_small && index.load_aside(film, track, number, bytes).is_ok()
+    };
+    let first = (known.saturating_sub(BEFORE_IT)..known).rev();
+    let first = first.into_iter().find(|own| load(*own, &mut bytes) && decoder.begins(&bytes));
+    let mut seen = None;
+    decoder.reset();
+    for number in first.unwrap_or(known)..known {
+        let (Some(from), true) = (time(number), load(number, &mut bytes)) else { continue };
+        // One that cannot be read is none, and says nothing of the others.
+        let Ok(event) = decoder.packet(&bytes) else { continue };
+        let begins = after(from, nanos(event.from));
+        if begins > at {
+            until = until.min(begins);
+            break;
+        }
+        let ends = event.until.map(|own| after(from, nanos(own)));
+        seen = Some((drawing(&event), ends));
+    }
+    let (own, ends) = seen.unwrap_or_default();
+    match ends {
+        Some(ends) if ends <= at => (None, until),
+        ends => (own, until.min(ends.unwrap_or(until))),
+    }
+}
+
+/// How many of so many are of before, where all of those come first.
+fn count_until(count: usize, is_before: impl Fn(usize) -> bool) -> usize {
+    let (mut low, mut high) = (0, count);
+    while low < high {
+        let middle = low.midpoint(high);
+        if is_before(middle) { low = middle.saturating_add(1) } else { high = middle }
+    }
+    low
+}
+
+fn nanos(own: Duration) -> u64 {
+    u64::try_from(own.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// What a packet shows, as the player is told of it. None if that is nothing, or cannot be.
+fn drawing(event: &Event<'_>) -> Option<Drawing> {
+    let word = |own: u32| u16::try_from(own).ok();
+    let part = |own: pictures::Object<'_>| {
+        let mut dots = Vec::new();
+        for row in 0..own.height {
+            let row = own.row(row);
+            dots.try_reserve(row.len()).ok()?;
+            dots.extend(row);
+        }
+        let (at, size) = ((word(own.x)?, word(own.y)?), (word(own.width)?, word(own.height)?));
+        Some(Part { at, size, is_forced: own.is_forced, dots })
+    };
+    let parts = event.objects().map(part).collect::<Option<Vec<_>>>()?;
+    let frame = (word(event.canvas.0)?, word(event.canvas.1)?);
+    (!parts.is_empty()).then(|| Drawing { frame, colours: event.palette.to_vec(), parts })
+}
+
+/// None for one of a kind that is not known.
+fn decoder(track: &Track) -> Option<Speller> {
+    if matches!(&track.codec, b"pgs " | b"mp4s") {
+        let limits = pictures::Limits {
+            side: LONGEST_FRAME.into(),
+            pixels: MOST_DOTS,
+            ..pictures::Limits::default()
+        };
+        let setup = track.setup(*b"priv").unwrap_or_default();
+        let own = pictures::Decoder::new(track.codec, setup, limits).ok()?;
+        return Some(Speller::Pictures(Box::new(own)));
+    }
     let setup = match &track.codec {
         b"ass " | b"ssa " => track.setup(*b"priv"),
         b"tx3g" => track.setup(*b"tx3g"),
         _ => None,
     };
-    Decoder::new(track.codec, setup.unwrap_or_default()).ok()
+    Decoder::new(track.codec, setup.unwrap_or_default()).ok().map(Speller::Words)
 }
 
 /// A text as the player shows it: all of it in one way, if the film has all of it so.
@@ -337,24 +462,31 @@ mod tests {
         (own, u64::try_from(bytes.len()).unwrap())
     }
 
+    fn words(own: &mut Texts<'_>, at: Offset) -> (Vec<Cue>, Offset) {
+        match own.look(at).unwrap() {
+            (Seen::Words(own), until) => (own, until),
+            (Seen::Picture(_), _) => panic!("these are no words"),
+        }
+    }
+
     /// Texts, with when they begin and end in thousandths of a second.
     fn found(own: &mut Texts<'_>, at: u64) -> Vec<(u64, u64, String)> {
-        let (cues, until) = own.look(Offset::from_nanos(at * THOUSANDTH)).unwrap();
+        let (cues, until) = words(own, Offset::from_nanos(at * THOUSANDTH));
         assert!(until.nanos() > at * THOUSANDTH);
         let time = |own: Offset| own.nanos() / THOUSANDTH;
         let cues = cues.into_iter().filter(|own| own.from < until);
         cues.map(|own| (time(own.from), time(own.until), own.text)).collect()
     }
 
-    /// The film of `slow-texts.mkv`, which does not say where its texts are, with a megabyte of nothing before each of its clusters.
-    fn long() -> Vec<u8> {
+    /// Such a film as `slow-texts.mkv`, which does not say where its texts are, with a megabyte of nothing before each of its clusters.
+    fn long(film: &str) -> Vec<u8> {
         /// What a cluster begins with.
         const CLUSTER: [u8; 4] = [0x1F, 0x43, 0xB6, 0x75];
         const LONG: usize = 1 << 20;
         let mut nothing = vec![0xEC, 1, 0, 0, 0];
         nothing.extend(u32::try_from(LONG).unwrap().to_be_bytes());
         nothing.extend(vec![0; LONG]);
-        let film = bytes(include_str!("../films/slow-texts.mkv.hex"));
+        let film = bytes(film);
         let mut all = Vec::new();
         for (at, own) in film.iter().enumerate() {
             if film[at..].starts_with(&CLUSTER) {
@@ -368,7 +500,7 @@ mod tests {
     /// ffmpeg made the film, of these texts.
     #[test]
     fn a_long_film_has_the_same_texts_as_it_is_read_whole() {
-        let (film, length) = file(&long());
+        let (film, length) = file(&long(include_str!("../films/slow-texts.mkv.hex")));
         let most = Most { short: 0, head: 1 << 20 };
         let mut own = Texts::open_most(&film, length, None, most).unwrap();
         assert!(matches!(&own.way, Way::Film(own) if own.index.is_long()));
@@ -396,11 +528,38 @@ mod tests {
         }
     }
 
+    /// What a long film shows is known for less time at once, but is the same, forth and back.
+    #[test]
+    fn a_long_film_has_the_same_pictures_as_it_is_read_whole() {
+        for (name, bytes) in [
+            ("Matroska", long(include_str!("../films/pictures.mkv.hex"))),
+            ("packets", bytes(include_str!("../films/pictures.m2ts.hex"))),
+        ] {
+            let (film, length) = file(&bytes);
+            let most = Most { short: 0, head: 1 << 20 };
+            let mut own = Texts::open_most(&film, length, None, most).unwrap();
+            let mut whole = Texts::open(&film, length, None).unwrap();
+            for at in [0, 500, 1500, 2500, 3500, 4500, 5500, 3200, 100, 5999] {
+                let at = Offset::from_nanos(at * THOUSANDTH);
+                let [(one, until), (other, end)] =
+                    [&mut own, &mut whole].map(|own| match own.look(at) {
+                        Ok((Seen::Picture(own), until)) => (own, until),
+                        _ => panic!("{name}: no pictures"),
+                    });
+                assert!(one == other, "{name}: {one:?}, not {other:?}, at {at:?}");
+                assert!(
+                    at < until && until <= end,
+                    "{name}: until {until:?}, not {end:?}, at {at:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_text_that_is_all_in_one_way_is_shown_so() {
         let (own, length) = file(b"1\n00:00:01,000 --> 00:00:02,000\n<i>All of\nit</i>\n\n2\n00:00:02,000 --> 00:00:03,000\n<i>Some</i> of it\n\n3\n00:00:03,000 --> 00:00:04,000\n{\\an8}<font color=\"#102030\">Above</font>\n");
         let mut own = Texts::open(&own, length, None).unwrap();
-        let (cues, _) = own.look(Offset::default()).unwrap();
+        let (cues, _) = words(&mut own, Offset::default());
         let looks: Vec<_> = cues.iter().map(|own| (own.is_italic, own.colour, own.place)).collect();
         let below = Place::Bottom;
         let above = (false, Some([16, 32, 48]), Place::Top);
@@ -412,7 +571,7 @@ mod tests {
         let text = "\u{5d0}".repeat(LONGEST_CUE);
         let (own, length) = file(format!("1\n00:00:01,000 --> 00:00:02,000\na{text}\n").as_bytes());
         let mut own = Texts::open(&own, length, None).unwrap();
-        let (cues, _) = own.look(Offset::default()).unwrap();
+        let (cues, _) = words(&mut own, Offset::default());
         assert_eq!(cues[0].text.len(), LONGEST_CUE - 1);
     }
 }

@@ -5,6 +5,7 @@
 //! The player believes nothing: what is read here is well formed, and still has to be compared with
 //! what was asked.
 
+mod drawings;
 mod handover;
 mod sound;
 mod texts;
@@ -13,6 +14,10 @@ use std::fmt;
 
 use capstan_time::Offset;
 
+pub use drawings::{
+    Drawing, LONGEST_DRAWING, LONGEST_FRAME, MOST_COLOURS, MOST_DOTS, MOST_PARTS, Part,
+    read_drawing, write_drawing,
+};
 pub use handover::{hand_over, take_over};
 pub use sound::{
     ABOUT, BLOCK, BLOCK_BYTES, CHANNELS, CHIP, CHIP_LATER, LONGEST_ABOUT, Language, Listen, Rate,
@@ -366,7 +371,14 @@ impl std::error::Error for Malformed {}
 /// Bytes of a message that are still to be read, from the front.
 struct Reader<'a>(&'a [u8]);
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    /// So many bytes, if they are there.
+    fn part(&mut self, length: usize) -> Result<&'a [u8], Malformed> {
+        let (own, rest) = self.0.split_at_checked(length).ok_or(Malformed)?;
+        self.0 = rest;
+        Ok(own)
+    }
+
     fn take<const N: usize>(&mut self) -> Result<[u8; N], Malformed> {
         let (own, rest) = self.0.split_first_chunk::<N>().ok_or(Malformed)?;
         self.0 = rest;
@@ -383,6 +395,10 @@ impl Reader<'_> {
             1 => Ok(true),
             _ => Err(Malformed),
         }
+    }
+
+    fn u16(&mut self) -> Result<u16, Malformed> {
+        self.take().map(u16::from_le_bytes)
     }
 
     fn u32(&mut self) -> Result<u32, Malformed> {

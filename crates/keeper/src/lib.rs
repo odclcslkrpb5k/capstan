@@ -28,7 +28,7 @@ pub use about::about;
 use chip::Chip;
 use helper::{End, Helper};
 pub use listener::Listener;
-pub use speller::{Speller, Texts};
+pub use speller::{Seen, Speller, Texts};
 
 /// Helpers in a row that may break with no picture in between. After that it is the film, or the
 /// system, and one more helper would not do better.

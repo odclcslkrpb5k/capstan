@@ -5,7 +5,7 @@
 
 use capstan_time::Offset;
 
-use crate::{Language, Malformed, Message, Reader, Reason, message};
+use crate::{LONGEST_DRAWING, Language, Malformed, Message, Reader, Reason, message};
 
 /// What the helper is told after the name of the film, or of a file of subtitles, to be the one for these. The number of a track may follow.
 pub const TEXT: &str = "text";
@@ -58,6 +58,9 @@ pub enum Cued {
     Nothing(Reason),
     /// Those that are to be read at some moment from the time that was asked for until this one are where both can see them.
     Cues { number: u64, bytes: u32, until: Offset },
+    /// Instead of that, where they are pictures: what is seen from the time that was asked for until this one, all that time the same, lies where both
+    /// can see it. Of no bytes: nothing is.
+    Drawn { number: u64, bytes: u32, until: Offset },
 }
 
 impl Look {
@@ -95,6 +98,12 @@ impl Cued {
                 &bytes.to_le_bytes(),
                 &until.nanos().to_le_bytes(),
             ]),
+            Self::Drawn { number, bytes, until } => message(&[
+                &[13],
+                &number.to_le_bytes(),
+                &bytes.to_le_bytes(),
+                &until.nanos().to_le_bytes(),
+            ]),
         }
     }
 
@@ -121,6 +130,13 @@ impl Cued {
                     return Err(Malformed);
                 }
                 own
+            }
+            13 => {
+                let (number, bytes, until) = (rest.u64()?, rest.u32()?, rest.time()?);
+                if usize::try_from(bytes).map_or(true, |own| own > LONGEST_DRAWING) {
+                    return Err(Malformed);
+                }
+                Self::Drawn { number, bytes, until }
             }
             _ => return Err(Malformed),
         };
@@ -183,8 +199,7 @@ pub fn read_cues(bytes: &[u8]) -> Result<Vec<Cue>, Malformed> {
         let (is_italic, has_colour) = (rest.flag()?, rest.flag()?);
         let colour = rest.take()?;
         let length = usize::try_from(rest.u32()?).map_err(|_too_many| Malformed)?;
-        let (own, after) = rest.0.split_at_checked(length).ok_or(Malformed)?;
-        rest.0 = after;
+        let own = rest.part(length)?;
         let text = std::str::from_utf8(own).map_err(|_error| Malformed)?.to_owned();
         let is_one = until > from && (1..=LONGEST_CUE).contains(&length);
         if !is_one || (!has_colour && colour != [0; 3]) || all.len() >= MOST_CUES {
@@ -264,10 +279,13 @@ mod tests {
             Cued::Texts { number: 0, count: 1, language: None },
             Cued::Nothing(Reason::Unsupported),
             Cued::Cues { number: 9, bytes: 65_536, until: END },
+            Cued::Drawn { number: 9, bytes: 2_074_649, until: END },
         ] {
             assert_eq!(Cued::read(&own.write()), Ok(own));
         }
         let wrong = Cued::Texts { number: 2, count: 2, language };
+        assert_eq!(Cued::read(&wrong.write()), Err(Malformed));
+        let wrong = Cued::Drawn { number: 9, bytes: 2_074_650, until: END };
         assert_eq!(Cued::read(&wrong.write()), Err(Malformed));
         let wrong = Cued::Cues { number: 9, bytes: 65_537, until: END };
         assert_eq!(Cued::read(&wrong.write()), Err(Malformed));

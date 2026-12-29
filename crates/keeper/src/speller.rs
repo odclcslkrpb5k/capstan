@@ -1,12 +1,14 @@
 //! The player's side of the helper for subtitles. They are asked for some seconds ahead, by a thread that may wait.
 
+use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use capstan_talk::{
-    Cue, Cued, Language, Look, Malformed, Message, Reason, TEXT, read_cues, read_languages,
+    Cue, Cued, Drawing, Language, Look, Malformed, Message, Reason, TEXT, read_cues, read_drawing,
+    read_languages,
 };
 use capstan_time::Offset;
 
@@ -22,6 +24,15 @@ pub struct Texts {
     pub language: Option<Language>,
 }
 
+/// What there is of subtitles for some time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seen {
+    /// All that are to be read at some moment of it.
+    Texts(Vec<Cue>),
+    /// What is seen all that time, if anything is.
+    Drawing(Option<Drawing>),
+}
+
 #[derive(Debug)]
 struct Spelling;
 
@@ -33,7 +44,7 @@ impl Duty for Spelling {
         match Cued::read(message)? {
             Cued::Texts { number, count, language } => Ok(Ok(Texts { number, count, language })),
             Cued::Nothing(reason) => Ok(Err(reason)),
-            Cued::Cues { .. } => Err(Malformed),
+            Cued::Cues { .. } | Cued::Drawn { .. } => Err(Malformed),
         }
     }
 }
@@ -65,7 +76,7 @@ impl Speller {
         self.0.its()
     }
 
-    /// The languages of all there are, in the order of their numbers. To be asked before any [`Self::cues`], which take the place where these lie:
+    /// The languages of all there are, in the order of their numbers. To be asked before any [`Self::look`], whose answers take the place where these lie:
     /// after that they are not known.
     ///
     /// # Errors
@@ -77,24 +88,39 @@ impl Speller {
         Ok(own.unwrap_or_else(|_error| vec![None; count]))
     }
 
-    /// What is to be read at some moment from a time on, and until when that is all: always later than that time. None where helpers break
-    /// over it.
+    /// What is to be read or seen from a time on, and until when that is all: always later than that time. None where helpers break over it.
     ///
     /// # Errors
     /// Why there will be no more.
-    pub fn cues(&mut self, at: Offset) -> Result<Option<(Vec<Cue>, Offset)>, Why> {
+    pub fn look(&mut self, at: Offset) -> Result<Option<(Seen, Offset)>, Why> {
+        // As many bytes as were read as a number that is not too large. They are copied first: the helper could still change them.
+        let copied = |shared: &File, bytes: u32| {
+            let length = usize::try_from(bytes).map_err(|_too_many| Broken::Nonsense)?;
+            let mut own = vec![0; length];
+            shared.read_exact_at(&mut own, 0).map_err(|_error| Broken::Nonsense)?;
+            Ok(own)
+        };
         self.0.ask(
             |number| Look { number, at }.write(),
-            |asked, told, shared| match Cued::read(told) {
-                Ok(Cued::Cues { number, bytes, until }) if number == asked && until > at => {
-                    // As many as were read as a number that is not too large. They are copied first: the helper could still change them.
-                    let mut own =
-                        vec![0; usize::try_from(bytes).map_err(|_too_many| Broken::Nonsense)?];
-                    shared.read_exact_at(&mut own, 0).map_err(|_error| Broken::Nonsense)?;
-                    let cues = read_cues(&own).map_err(|_malformed| Broken::Nonsense)?;
-                    Ok((cues, until))
+            |asked, told, shared| {
+                let (number, bytes, until, is_drawn) = match Cued::read(told) {
+                    Ok(Cued::Cues { number, bytes, until }) => (number, bytes, until, false),
+                    Ok(Cued::Drawn { number, bytes, until }) => (number, bytes, until, true),
+                    _ => return Err(Broken::Nonsense),
+                };
+                // From a time that is not later it would be asked for ever.
+                if number != asked || until <= at {
+                    return Err(Broken::Nonsense);
                 }
-                _ => Err(Broken::Nonsense),
+                let own = copied(shared, bytes)?;
+                let seen = if !is_drawn {
+                    read_cues(&own).map(Seen::Texts)
+                } else if own.is_empty() {
+                    Ok(Seen::Drawing(None))
+                } else {
+                    read_drawing(&own).map(|own| Seen::Drawing(Some(own)))
+                };
+                Ok((seen.map_err(|_malformed| Broken::Nonsense)?, until))
             },
         )
     }

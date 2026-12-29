@@ -19,7 +19,7 @@ use capstan_time::Offset;
 use paranoid_ui::{
     App, Buffer, Buffers, Button, Dropdown, Entry, FilmNews, Icon, Id, Image, KeepAlive, Key,
     Label, Moment, MouseButton, Options, Panel, Program, Rect, Row, Showing, Shuttle, Shuttling,
-    Size, Stills, Surface, SurfaceLabel, Time, Ui, UiError, Window, WindowId, run,
+    Size, Stills, SubtitlePicture, Surface, SurfaceLabel, Time, Ui, UiError, Window, WindowId, run,
 };
 
 use crate::about::{self, Facts};
@@ -746,6 +746,7 @@ impl Player {
         let Some(film) = self.film.filter(|_| self.drawn_of.is_none()) else { return Ok(()) };
         self.film = Some(Size::new(film.h(), film.w()));
         self.turn = self.turn.turned(is_back);
+        self.subtitles.turn(self.turn);
         self.look_anew();
         // A small one that is still on its way is known by its number.
         self.strip.number = self.strip.number.saturating_add(1);
@@ -1025,7 +1026,10 @@ impl Player {
         let Some((window, own)) = self.shown else { return Ok(()) };
         let Some(ui) = program.window(window) else { return Ok(()) };
         let [above, below] = self.subtitles.shown();
-        ui.set_subtitles(own.surface, above, below)
+        ui.set_subtitles(own.surface, above, below)?;
+        let drawn = self.film.map(|film| self.subtitles.overlays(film)).unwrap_or_default();
+        let drawn = drawn.into_iter().map(|own| SubtitlePicture::new(own.image, own.place, own.of));
+        ui.set_subtitle_pictures(own.surface, drawn.collect())
     }
 
     /// Looks for the film's sound and subtitles, the first time.

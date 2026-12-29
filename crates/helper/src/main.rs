@@ -42,8 +42,8 @@ use std::{env, panic, thread};
 use capstan_confine::{Chip, Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Turn, paint, paint_part};
 use capstan_talk::{
-    ABOUT, Answer, BLOCK_BYTES, CHIP, CHIP_LATER, Cued, LONGEST_ABOUT, LONGEST_CUES, LONGEST_SIDE,
-    Reason, SOUND, Size, TEXT, Told, Which, Wish, take_over,
+    ABOUT, Answer, BLOCK_BYTES, CHIP, CHIP_LATER, Cued, LONGEST_ABOUT, LONGEST_CUES,
+    LONGEST_DRAWING, LONGEST_SIDE, Reason, SOUND, Size, TEXT, Told, Which, Wish, take_over,
 };
 use capstan_time::Offset;
 
@@ -142,7 +142,10 @@ fn listen(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
 fn spell(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
     let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let shared = take_over(&talk)?.map(File::from);
-    let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(LONGEST_CUES)? };
+    let limits = Limits {
+        memory: MEMORY_OF_SOUND,
+        buffer: u64::try_from(LONGEST_CUES.max(LONGEST_DRAWING))?,
+    };
     let film = lock(path, &talk, &shared, None, limits)?;
     let opened = film
         .as_ref()

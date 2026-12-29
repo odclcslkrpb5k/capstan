@@ -13,9 +13,9 @@ use std::{env, process, thread};
 
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_talk::{
-    ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, CHIP, CHIP_LATER, Cue, Cued, Glimpse, LENGTH,
-    LONGEST_ABOUT, LONGEST_CUES, Listen, Look, Place, Rate, Reason, SOUND, Size, TEXT, Told, Track,
-    Wish, take_over, write_cues,
+    ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, CHIP, CHIP_LATER, Cue, Cued, Drawing, Glimpse, LENGTH,
+    LONGEST_ABOUT, LONGEST_CUES, Listen, Look, Part, Place, Rate, Reason, SOUND, Size, TEXT, Told,
+    Track, Wish, take_over, write_cues, write_drawing,
 };
 use capstan_time::Offset;
 
@@ -201,6 +201,25 @@ fn texts(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
             "never_later" => until = at,
             "another_number" => number = number.saturating_add(1),
             _ => {}
+        }
+        if case.starts_with("drawn") {
+            let dots = vec![0, 1];
+            let part = Part { at: (3, 4), size: (2, 1), is_forced: false, dots };
+            let colours = vec![[1, 2, 3, 4], [5, 6, 7, 8]];
+            let own = Drawing { frame: (5, 5), colours, parts: vec![part] };
+            bytes = write_drawing(&own).ok_or("no drawing")?;
+            told = u32::try_from(bytes.len())?;
+            match case {
+                "drawn_in_no_colour" => *bytes.last_mut().ok_or("no dots")? = 2,
+                "drawn_by_half" => told = told.saturating_sub(1),
+                "drawn_nothing" => told = 0,
+                "drawn_never_later" => until = at,
+                "drawn_for_another" => number = number.saturating_add(1),
+                _ => {}
+            }
+            shared.write_all_at(&bytes, 0)?;
+            talk.write_all(&Cued::Drawn { number, bytes: told, until }.write())?;
+            continue;
         }
         shared.write_all_at(&bytes, 0)?;
         talk.write_all(&Cued::Cues { number, bytes: told, until }.write())?;
