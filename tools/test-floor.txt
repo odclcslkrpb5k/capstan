@@ -9,7 +9,7 @@ capstan-graph 12
 capstan-helper::about 6
 capstan-helper::bin/capstan-helper 50
 capstan-helper::drawn 6
-capstan-helper::helper 44
+capstan-helper::helper 45
 capstan-helper::sound 39
 capstan-helper::texts 7
 capstan-keeper 0

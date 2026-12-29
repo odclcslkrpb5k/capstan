@@ -988,6 +988,42 @@ fn films_of_vc1_are_as_exact() {
     }
 }
 
+/// `RealVideo` 3 and 4: films by lot of paranoid-codecs' making, in which some pictures are seen before others that are stored earlier. What `FFmpeg` makes of
+/// them is beside them: how light each picture is, in parts of 8 by 8. The time in the head of each is what counts.
+#[test]
+#[cfg(feature = "realvideo")]
+fn later_films_of_real_are_as_exact() {
+    let folder = Folder::new("later-real");
+    let third = (include_str!("../films/rv30.rm.hex"), include_str!("../films/rv30.light.hex"));
+    let fourth = (include_str!("../films/rv40.rm.hex"), include_str!("../films/rv40.light.hex"));
+    let times = [0, 61, 135, 197, 268, 299, 372, 445, 520, 568, 604].map(|own| own * 1_000_000);
+    for (name, (film, light)) in [("third.rm", third), ("fourth.rmvb", fourth)] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
+        let light = bytes(light);
+        let all: Vec<_> = light.chunks(48).collect();
+        for (number, picture) in (1..).zip([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 4, 1, 8, 2, 10, 0]) {
+            player.want(number, times[picture], Which::Exact, (64, 48));
+            let (pixels, from, _) = player.picture(number, (64, 48));
+            assert_eq!(from, times[picture], "{name}: {picture}");
+            let mut own = [0_u64; 48];
+            for (at, [blue, green, red, _]) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                let [blue, green, red] = [blue, green, red].map(|own| u64::from(*own));
+                // By BT.601, as so small a film has it.
+                let light = 16_000 + (114 * blue + 587 * green + 299 * red) * 219 / 255;
+                own[at / 64 / 8 * 8 + at % 64 / 8] += light;
+            }
+            let far = |light: &&[u8]| -> u64 {
+                let each = own.iter().zip(*light);
+                each.map(|(own, light)| (own / 64_000).abs_diff(u64::from(*light))).sum()
+            };
+            let least = all.iter().map(far).min();
+            assert_eq!(Some(far(&all[picture])), least, "{name}: picture {picture}");
+        }
+    }
+}
+
 /// That a pixel is as these three say it, or nearly.
 fn is_near(pixels: &[u8], at: usize, wanted: [u8; 3]) {
     let own = &pixels[at * 4..at * 4 + 3];

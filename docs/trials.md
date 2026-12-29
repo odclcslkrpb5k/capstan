@@ -867,3 +867,17 @@ paranoid-codecs' own measurement has it 16 to 27% faster without them.
 On a laptop (i7-8650U, 15 W, two rounds in turn while a browser was open, load 1 to 4.5) no difference is to be told from the others: every film was 3 to 19% slower in the second round,
 with both versions. Pictures a second, before and now, in each round: AV1 2160p 22.9 and 19.7, 19.3 and 19.2; AV1 1080p 51.9 and 56.3, 47.0 and 45.7; VP9 2160p 29.9 and 30.7, 25.5 and
 25.3. H.264 2160p, which was not changed, had 23.0 and 24.6, 20.4 and 21.5. So AV1 at 2160p with 24 pictures a second is still a little too much for its processor.
+
+## The pause between two files of a list (2026-12-29)
+
+Eleven WAV files of two seconds, played as one list by the release build, with PulseAudio and a device that nobody hears, on a desktop (i7-6700T, three of its
+processors, load 1.5 to 2). Each sample said its own place, and the device was recorded. No file lost its end, and none had a hole. The silence between two was
+83 ms (median of 10; the shortest 49, the longest 116). What the recorder had written down as silence before a file began, up to 37 ms, is taken off. A real device may
+take longer to begin.
+
+## RealVideo 3 and 4, and the times of RealVideo 2 (2026-12-29)
+
+31 real films of versions 3 and 4 from FFmpeg's collection, each at 2, 8 and 15 seconds, were compared with what FFmpeg shows at that time, both as RGB of the film's size. Of 89
+pictures 83 are 40 dB from it or closer, and the other six 31 to 39 dB; four more could not be compared, as those films were cut from longer ones, and begin at 4.4 and 3951 seconds.
+In four films of version 2 with pictures between others, one picture each 0.1 s for three seconds was looked for among all of FFmpeg's. Each is there, and they follow each other. (FFmpeg's own times
+overlap in these films.)

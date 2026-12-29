@@ -48,6 +48,9 @@ pub(crate) enum Codec {
     #[cfg(feature = "hevc")]
     Hevc,
     /// Windows Media Video 9 as files have had it, which says little of itself; and its later kind, also on discs.
+    /// `RealVideo` 3 and 4, a codec of its own.
+    #[cfg(feature = "realvideo")]
+    LaterReal,
     #[cfg(feature = "vc1")]
     Wmv9,
     #[cfg(feature = "vc1")]
@@ -75,6 +78,8 @@ impl Codec {
             b"avc1" | b"avc3" => Some(Self::H264),
             #[cfg(feature = "hevc")]
             b"hvc1" | b"hev1" => Some(Self::Hevc),
+            #[cfg(feature = "realvideo")]
+            b"rv30" | b"rv40" => Some(Self::LaterReal),
             #[cfg(feature = "vc1")]
             b"wmv3" => Some(Self::Wmv9),
             #[cfg(feature = "vc1")]
@@ -92,6 +97,8 @@ impl Codec {
             Self::H264 => true,
             #[cfg(feature = "hevc")]
             Self::Hevc => true,
+            #[cfg(feature = "realvideo")]
+            Self::LaterReal => true,
             #[cfg(feature = "vc1")]
             Self::Wmv9 | Self::Vc1 => true,
             Self::Av1
@@ -116,6 +123,8 @@ impl Codec {
             Self::H264 => 17,
             #[cfg(feature = "hevc")]
             Self::Hevc => 17,
+            #[cfg(feature = "realvideo")]
+            Self::LaterReal => 3,
             #[cfg(feature = "vc1")]
             Self::Wmv9 | Self::Vc1 => 3,
         }
@@ -217,6 +226,8 @@ impl Codec {
                 }
                 Ok(Run::Hevc(Box::new(run)))
             }
+            #[cfg(feature = "realvideo")]
+            Self::LaterReal => later_real(track, max_pixels),
             #[cfg(feature = "vc1")]
             Self::Wmv9 | Self::Vc1 => {
                 let limits =
@@ -272,8 +283,20 @@ why!(paranoid_prores::Error);
 why!(paranoid_h264::Error);
 #[cfg(feature = "hevc")]
 why!(paranoid_hevc::Error);
+#[cfg(feature = "realvideo")]
+why!(paranoid_realvideo::Error);
 #[cfg(feature = "vc1")]
 why!(paranoid_vc1::Error);
+
+/// A decoder of `RealVideo` 3 or 4. It has no use for more than one thread.
+#[cfg(feature = "realvideo")]
+fn later_real(track: &Track, max_pixels: u64) -> Result<Run, Reason> {
+    let limits = paranoid_realvideo::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+    let head = track.setup(*b"priv").ok_or(Reason::Damaged)?;
+    let run = paranoid_realvideo::Run::new(limits, head)
+        .map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+    Ok(Run::Real(Box::new(run)))
+}
 
 /// What is still to be decoded for a picture.
 #[derive(Debug, Clone, Copy, Default)]
@@ -301,6 +324,8 @@ pub(crate) enum Run {
     ChipHevc(Box<ChipRun<paranoid_hevc::Run>>),
     #[cfg(feature = "hevc")]
     Hevc(Box<paranoid_hevc::Run>),
+    #[cfg(feature = "realvideo")]
+    Real(Box<paranoid_realvideo::Run>),
     #[cfg(feature = "vc1")]
     Vc1(Box<paranoid_vc1::Run>),
 }
@@ -324,6 +349,8 @@ macro_rules! each {
             Self::ChipHevc($run) => $does,
             #[cfg(feature = "hevc")]
             Self::Hevc($run) => $does,
+            #[cfg(feature = "realvideo")]
+            Self::Real($run) => $does,
             #[cfg(feature = "vc1")]
             Self::Vc1($run) => $does,
         }
@@ -370,6 +397,8 @@ impl Run {
             Self::Chip(_) => {}
             #[cfg(all(feature = "chip", feature = "hevc"))]
             Self::ChipHevc(_) => {}
+            #[cfg(feature = "realvideo")]
+            Self::Real(_) => {}
             #[cfg(feature = "vc1")]
             Self::Vc1(_) => {}
         }
@@ -398,6 +427,8 @@ impl Run {
             Self::ChipHevc(_) => Some(sample),
             #[cfg(feature = "hevc")]
             Self::Hevc(run) => run.place(sample),
+            #[cfg(feature = "realvideo")]
+            Self::Real(run) => run.place(sample),
             #[cfg(feature = "vc1")]
             Self::Vc1(run) => run.place(sample),
         }
@@ -486,6 +517,11 @@ impl Run {
                 .still(sample, data, stop, worth, each)
                 .map(|own| own.map(|own| Picture::Hevc(Box::new(StillPlane::all(&own)))))
                 .map_err(Why::why),
+            #[cfg(feature = "realvideo")]
+            Self::Real(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Real))
+                .map_err(Why::why),
             #[cfg(feature = "vc1")]
             Self::Vc1(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -548,6 +584,8 @@ pub(crate) enum Picture {
     #[cfg(feature = "hevc")]
     /// As that one.
     Hevc(Box<[StillPlane<paranoid_hevc::Still>; 3]>),
+    #[cfg(feature = "realvideo")]
+    Real(paranoid_realvideo::Picture),
     #[cfg(feature = "vc1")]
     Vc1(paranoid_vc1::Picture),
 }
@@ -639,8 +677,33 @@ impl Picture {
             Self::Hevc(own) => of_still_hevc(own, colour),
             #[cfg(feature = "vc1")]
             Self::Vc1(own) => of_vc1(own, colour),
+            #[cfg(feature = "realvideo")]
+            Self::Real(own) => of_real(own, colour),
         }
     }
+}
+
+/// [`Picture::to_paint`] for a picture of `RealVideo` 3 or 4. It says nothing of colours, and knows no fields.
+#[cfg(feature = "realvideo")]
+fn of_real(
+    own: &paranoid_realvideo::Picture,
+    colour: impl Fn(Colour) -> Colour,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let (light, colours) = parts(&own.planes, |own| Plane {
+        width: own.width,
+        height: own.height,
+        samples: Samples::Narrow(&own.samples),
+    })?;
+    Ok(capstan_paint::Picture {
+        light,
+        colours,
+        halved: (true, true),
+        depth: 8,
+        colour: colour(Colour::UNSAID),
+        full: false,
+        place: Place::Left,
+        fields: Fields::One,
+    })
 }
 
 /// [`Picture::to_paint`] for a picture of VC-1. Some are stored smaller than others of their film, and stretched as they are painted.

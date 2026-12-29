@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What a plain `cargo build` makes: the helper without H.264, HEVC, AAC, DTS, TrueHD, VC-1 and WMA, which are under patents and only there
+# What a plain `cargo build` makes: the helper without H.264, HEVC, AAC, DTS, TrueHD, RealVideo 3 and 4, VC-1 and WMA, which are under patents and only there
 # when they are asked for (docs/plan.md, section 8), and without what speaks to a driver. It must have none of them, compile unwarned, and pass its tests.
 {
 set -euo pipefail
@@ -13,7 +13,7 @@ crates() {
 }
 plain=$(crates)
 all=$(crates --all-features)
-for name in paranoid-h264 paranoid-hevc paranoid-aac paranoid-dts paranoid-truehd paranoid-vc1 paranoid-wma paranoid-amr cros-libva; do
+for name in paranoid-h264 paranoid-hevc paranoid-aac paranoid-dts paranoid-truehd paranoid-realvideo paranoid-vc1 paranoid-wma paranoid-amr cros-libva; do
   # It is there when asked for, or its name is another, and nothing would be found below.
   if ! grep -q "^$name v" <<<"$all"; then
     printf 'no %s with all options on\n' "$name"
