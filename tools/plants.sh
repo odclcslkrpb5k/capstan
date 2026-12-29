@@ -337,5 +337,9 @@ plant_halves_later_than_they_belong() { sed -i 's/early.saturating_add(self.halv
 plant_halves_end_too_early() { sed -i 's/self.halves.go(all, is_last)/self.halves.go(all, is_last \&\& early < 0)/' crates/helper/src/sound.rs; }
 plant_halves_let_all_tones_through() { sed -i 's/^const SOFT: f64 = 8.0;/const SOFT: f64 = 1.0;/' crates/helper/src/halves.rs; }
 plant_packed_disc_taken_for_plain() { sed -i 's/if track.codec == \*b"DST "/if track.codec == *b"DST_"/' crates/helper/src/voice.rs; }
+plant_two_helpers_at_once() { sed -i 's/^            drop(before.map(JoinHandle::join));/            drop(before);/' crates/keeper/src/lib.rs; }
+plant_stops_after_one_file() { sed -i 's/^            return is_over;/            return is_over \&\& self.place > 9;/' crates/app/src/player.rs; }
+plant_stops_at_what_is_no_film() { sed -i 's/^const SKIP: Duration = Duration::from_secs(3);/const SKIP: Duration = Duration::from_secs(300);/' crates/app/src/player.rs; }
+plant_buffer_lost_with_its_film() { sed -i 's/^        own.free.extend(self.asked.take().into_iter()/        own.free.extend(None.into_iter()/' crates/app/src/player.rs; }
 plant_real_not_known() { sed -i 's/^            b"cook" | b"28_8" => real(track),/            b"cook" | b"28.8" => real(track),/' crates/helper/src/voice.rs; }
 plant_real_second_not_made_ready() { sed -i 's/^const LEAD_OF_SECOND: u32 = 150 \* 160;/const LEAD_OF_SECOND: u32 = 5 * 160;/' crates/helper/src/voice.rs; }

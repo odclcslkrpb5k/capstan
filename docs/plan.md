@@ -244,8 +244,9 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
   - Sound that comes to a film which went on without it leaves out what was missed, in the same stream. To begin
     anew would not do: the device may take as long again. **Open:** whether real ones take so long at each seek.
   - Volume is ours: each sample is multiplied as it goes to the server, over 10 ms, so that no change clicks. It
-    is heard some 0.4 s late, as the server has that much in hand. **Open:** to ask the server for it, which is heard at
-    once, but which the client cannot do yet.
+    is heard some 0.4 s late, as the server has that much in hand. To ask the server for it would be heard at
+    once, and is not done (2026-12-29): the client cannot, so that it would take a connection of our own, and servers that tie the volume of a program to that of
+    the device could then make all of the computer louder.
   - A thread of its own keeps four seconds of sound decoded, more than it takes to replace a helper that hangs.
   - [Measured](trials.md): what is heard and seen come within 25 ms of each other, on a virtual screen
     and device.
@@ -402,7 +403,12 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   It is text, of 256 KiB at the most, and it may be anybody's: the player checks that it is UTF-8 and shows signs that are invisible, turn the direction of writing or
   command a terminal as their numbers (Engineer). What is left of the risk is that the toolkit lays out words that a stranger chose, as it does with the names of files. The place is
   shown and copied, and sent nowhere.
-- **Stretch goals:** playlists and network streams. A stream brings its own hostile input, so it
+- **Stretch goals:** playlists and network streams. **Several files on the command line are played one after the other (2026-12-29),**
+  with keys and buttons for the next and the one before; the menu entry takes several too. There is no format of a list to read, and so none that could be hostile
+  (Eliminate). The window stays, with its size, the volume and the scales; all else begins anew, as what the player knows of a film is made anew and only what
+  stays is named (`Player::open`, Eliminate). The next film has the same buffers, so its keeper first waits for the thread of the one before, which
+  kills its helper: no two ever write to them (Eliminate). A file that cannot be played says why for three seconds and is passed over, if the list plays
+  (Protect: it is somebody's file, and one of many should not end the music). Files that hold lists (`.m3u`) are not read. A stream brings its own hostile input, so it
   will need a process of its own that talks to the network and to nothing else. And files of sound
   alone, as paranoid-codecs brings them, with pictures of the sound if they are wanted: its waveform and
   its spectrum, drawn as measurements that can be read, with scales, as an editor of sound has them, and

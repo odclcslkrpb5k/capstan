@@ -57,6 +57,13 @@ const NO_FILM: Size = Size::new(640, 360);
 /// The least that a window shows, so that the controls have room: with a slider and subtitles their row is some 430 wide.
 const LEAST: Size = Size::new(440, 180);
 
+/// With more files than one there are two buttons more.
+const LEAST_OF_LIST: Size = Size::new(520, 180);
+
+/// A file of a list that cannot be played stands for so long, with the reason, before the next one: so one of many does not end the
+/// music, and what is said can be read.
+const SKIP: Duration = Duration::from_secs(3);
+
 /// The controls go with the pointer, after this long without a movement.
 const REST: Duration = Duration::from_secs(2);
 
@@ -89,13 +96,14 @@ enum Texts {
     Next,
     /// Those with this key among the choices.
     Choose(u64),
-    /// What their thread says.
-    News(subtitles::News),
+    /// What the thread for them says, of the film that was opened as this one.
+    News(u64, subtitles::News),
 }
 
 #[derive(Clone, Debug)]
 enum Message {
-    Helper(Event),
+    /// Of the film that was opened as this one, counted from 0.
+    Helper(u64, Event),
     Screen(FilmNews),
     /// From the voice with this number.
     Sound(u64, News),
@@ -135,7 +143,11 @@ enum Message {
     /// What is known of the film: to see it, or not any more.
     About,
     /// It is there. With the key that asked for it.
-    Known(Result<String, capstan_keeper::Why>, Option<Moment>),
+    Known(u64, Result<String, capstan_keeper::Why>, Option<Moment>),
+    /// To the next film of the list, or the one before.
+    Film(bool),
+    /// The film that was opened as this one could not be shown some time ago.
+    Skip(u64),
     /// To have the value on the clipboard that is selected there.
     /// Or all of it.
     Copy(bool),
@@ -161,6 +173,8 @@ struct Widgets {
     shuttle: Id<Shuttle<Message>>,
     clock: Id<Label>,
     play: Id<Button<Message>>,
+    /// To the film before, and the next.
+    beside: [Id<Button<Message>>; 2],
     sound: Id<Button<Message>>,
     volume: Id<Shuttle<Message>>,
     /// How loud that is, in words.
@@ -184,7 +198,47 @@ struct Strip {
     number: u64,
 }
 
+/// What all films of the list have in common.
+#[derive(Clone)]
+struct List {
+    films: Rc<[PathBuf]>,
+    /// The program that reads them.
+    helper: PathBuf,
+    decode: Decode,
+    buffers: Rc<Buffers>,
+    /// Whether anything went wrong, for the status at the end.
+    failed: Rc<Cell<bool>>,
+}
+
+impl List {
+    /// What the keeper of a film needs.
+    fn setup(&self, film: &Path) -> Result<Setup, String> {
+        let buffers = files(&self.buffers);
+        let buffers = buffers.map_err(|error| format!("no more files can be open: {error}"))?;
+        Ok(Setup {
+            chip: chip(self.decode, &self.helper),
+            program: self.helper.clone(),
+            film: film.into(),
+            buffers,
+            patience: PATIENCE,
+        })
+    }
+
+    /// That the graphics processor has no part in it is news only to who asked for that.
+    fn is_news(decode: Decode, event: &Event) -> bool {
+        decode == Decode::Gpu || *event != Event::Alone
+    }
+}
+
+/// A film that is played, and the window, which stays for the next one: [`Player::open`] says what else does.
 struct Player {
+    list: List,
+    /// Its place in the list.
+    place: usize,
+    /// So many were opened before it.
+    opened: u64,
+    /// The window says why nothing is seen of the film that was opened as this one.
+    broken: Option<u64>,
     keeper: Keeper,
     /// What reads the film's sound, and the film.
     source: (PathBuf, PathBuf),
@@ -206,7 +260,6 @@ struct Player {
     subtitles: Subtitles,
     /// What the controls say already.
     said: Option<Said>,
-    buffers: Buffers,
     name: String,
     seeker: Seeker,
     /// As large as it is seen, turned as the user wants it.
@@ -237,8 +290,6 @@ struct Player {
     about: about::Page<Message>,
     /// Until there is a window.
     alive: Option<KeepAlive>,
-    /// Whether anything went wrong, for the status at the end.
-    failed: Rc<Cell<bool>>,
 }
 
 /// Plays a film until its window is closed. The status is a failure if anything of it could not be shown,
@@ -261,65 +312,30 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
     let buffers = Buffers::new().map_err(|error| format!("no memory for pictures: {error}"))?;
     let (say, heard) = channel();
     let program = helper().map_err(|error| format!("where is {HELPER}? {error}"))?;
-    let files = files(&buffers).map_err(|error| format!("no more files can be open: {error}"))?;
-    let source = (program.clone(), request.file.clone());
-    let setup = Setup {
-        chip: chip(request.decode, &program),
-        program,
-        film: request.file.clone(),
-        buffers: files,
-        patience: PATIENCE,
+    let films: Rc<[_]> = request.files.as_slice().into();
+    let film = films.first().cloned().unwrap_or_default();
+    let (decode, failed) = (request.decode, Rc::new(Cell::new(false)));
+    let list = List {
+        films,
+        helper: program,
+        decode,
+        buffers: Rc::new(buffers),
+        failed: Rc::clone(&failed),
     };
     // Before anything else: the film is read while the window system is asked for.
-    // That the graphics processor has no part in it is news only to who asked for that.
-    let is_news = request.decode == Decode::Gpu;
     let hear = move |event| {
-        if is_news || event != Event::Alone {
+        if List::is_news(decode, &event) {
             say.send(event).unwrap_or_default();
         }
     };
-    let keeper =
-        Keeper::start(setup, hear).map_err(|error| format!("the film cannot be read: {error}"))?;
-    let failed = Rc::new(Cell::new(false));
-    let mut pace = Pace::default();
-    pace.set_on(!request.is_paused);
+    let keeper = Keeper::start(list.setup(&film)?, hear)
+        .map_err(|error| format!("the film cannot be read: {error}"))?;
+    let (at, is_on) = (request.at, !request.is_paused);
     let player = |program: &mut Program<Message>| {
         forward(program, heard)?;
-        Ok(Player {
-            keeper,
-            source,
-            is_silent: true,
-            voice: None,
-            voices: 0,
-            track: None,
-            is_alone: false,
-            early: 0,
-            volume: Volume::default(),
-            hearing: Hearing::default(),
-            is_partial: false,
-            subtitles: Subtitles::default(),
-            said: None,
-            buffers,
-            name: words::name(&request.file),
-            seeker: Seeker::new(request.at),
-            film: None,
-            drawn_of: None,
-            scales: Scales::default(),
-            scaled: None,
-            turn: Quarters::default(),
-            room: None,
-            asked: None,
-            pace,
-            coming: None,
-            next: None,
-            strip: Strip::default(),
-            free: Buffer::ALL.to_vec(),
-            waiting: None,
-            shown: None,
-            about: about::Page::Closed,
-            alive: Some(program.keep_alive()),
-            failed: Rc::clone(&failed),
-        })
+        let mut own = Player::new(list, film, keeper, at, is_on);
+        own.alive = Some(program.keep_alive());
+        Ok(own)
     };
     run(Options::new("capstan"), player).map_err(|error| error.to_string())?;
     Ok(if failed.get() { ExitCode::FAILURE } else { ExitCode::SUCCESS })
@@ -362,7 +378,7 @@ fn forward(program: &Program<Message>, heard: Receiver<Event>) -> Result<(), UiE
     let proxy = program.proxy();
     let listener = thread::Builder::new().spawn(move || {
         for event in heard {
-            if proxy.send(Message::Helper(event)).is_err() {
+            if proxy.send(Message::Helper(0, event)).is_err() {
                 return;
             }
         }
@@ -415,6 +431,8 @@ fn key(own: Key) -> Option<Message> {
         Key::Right => Message::Leap(true),
         Key::Char(',') => Message::Step(false),
         Key::Char('.') => Message::Step(true),
+        Key::Char('n') | Key::PageDown => Message::Film(true),
+        Key::Char('p') | Key::PageUp => Message::Film(false),
         Key::Home => Message::Begin,
         Key::End => Message::End,
         Key::Char('f') => Message::Fullscreen,
@@ -434,8 +452,6 @@ fn key(own: Key) -> Option<Message> {
         | Key::Enter
         | Key::Backspace
         | Key::Delete
-        | Key::PageUp
-        | Key::PageDown
         | Key::Menu
         | Key::F(_) => return None,
     })
@@ -456,12 +472,14 @@ const WIDE: i32 = 150;
 /// A notch of the wheel over it is so many hundredths, as is a press of a key.
 const NOTCH: i64 = 5;
 
-fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
+fn build(ui: &mut Ui<Message>, list: &List) -> Result<Widgets, UiError> {
     ui.set_margin(0);
+    let is_list = list.films.len() > 1;
+    let least = if is_list { LEAST_OF_LIST } else { LEAST };
     let twice =
         |button, count| (button == MouseButton::Left && count == 2).then_some(Message::Fullscreen);
     let surface =
-        Surface::new(buffers).least(LEAST).on_news(Message::Screen).on_press(twice).on_wheel(
+        Surface::new(&list.buffers).least(least).on_news(Message::Screen).on_press(twice).on_wheel(
             |own| Some(Message::Scroll(scrolled(own.amount, own.by_fingers, own.held.shift))),
         );
     let surface = ui.add_expanding(ui.root(), surface)?;
@@ -478,7 +496,13 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
     ui.set_visible(note, false)?;
     // Above the shuttle and not beside it: that has all the width, and the window can still be small.
     let row = ui.add(controls, Row::new())?;
+    let before = ui.add(row, Button::new("", Message::Film(false)).icon(Icon::Previous))?;
     let play = ui.add(row, Button::new("", Message::Play).icon(Icon::Play))?;
+    let next = ui.add(row, Button::new("", Message::Film(true)).icon(Icon::Next))?;
+    for (own, tip) in [(before, "Previous file"), (next, "Next file")] {
+        ui.set_tip(own, tip)?;
+        ui.set_visible(own, is_list)?;
+    }
     let sound = ui.add(row, Button::new("", Message::Mute).icon(Icon::Sound))?;
     let volume = Shuttle::new(MOST.into()).on_move(Message::Slide).wheel(NOTCH);
     let volume = ui.add_view(row, volume, Size::new(NARROW, 0))?;
@@ -514,6 +538,7 @@ fn build(ui: &mut Ui<Message>, buffers: &Buffers) -> Result<Widgets, UiError> {
         shuttle,
         clock,
         play,
+        beside: [before, next],
         sound,
         volume,
         value,
@@ -546,6 +571,110 @@ fn theirs(size: Size) -> Option<capstan_talk::Size> {
 }
 
 impl Player {
+    /// A film that nothing is known of yet.
+    fn new(list: List, film: PathBuf, keeper: Keeper, at: Offset, is_on: bool) -> Self {
+        let mut pace = Pace::default();
+        pace.set_on(is_on);
+        Self {
+            place: 0,
+            opened: 0,
+            broken: None,
+            keeper,
+            name: words::name(&film),
+            source: (list.helper.clone(), film),
+            list,
+            is_silent: true,
+            voice: None,
+            voices: 0,
+            track: None,
+            is_alone: false,
+            early: 0,
+            volume: Volume::default(),
+            hearing: Hearing::default(),
+            is_partial: false,
+            subtitles: Subtitles::default(),
+            said: None,
+            seeker: Seeker::new(at),
+            film: None,
+            drawn_of: None,
+            scales: Scales::default(),
+            scaled: None,
+            turn: Quarters::default(),
+            room: None,
+            asked: None,
+            pace,
+            coming: None,
+            next: None,
+            strip: Strip::default(),
+            free: Buffer::ALL.to_vec(),
+            waiting: None,
+            shown: None,
+            about: about::Page::Closed,
+            alive: None,
+        }
+    }
+
+    /// The place of the film beside this one in the list, if there is one.
+    fn beside(&self, is_next: bool) -> Option<usize> {
+        let own = if is_next { self.place.checked_add(1) } else { self.place.checked_sub(1) };
+        own.filter(|own| *own < self.list.films.len())
+    }
+
+    /// Goes to the film beside this one, if there is one. It plays if this one did, to its end or not.
+    fn open(&mut self, program: &mut Program<Message>, is_next: bool) -> Result<(), UiError> {
+        let Some(place) = self.beside(is_next) else { return Ok(()) };
+        let Some(film) = self.list.films.get(place).cloned() else { return Ok(()) };
+        let (opened, decode) = (self.opened.saturating_add(1), self.list.decode);
+        let proxy = program.proxy();
+        let hear = move |event| {
+            if List::is_news(decode, &event) {
+                proxy.send(Message::Helper(opened, event)).unwrap_or_default();
+            }
+        };
+        let setup = self.list.setup(&film);
+        let keeper = setup.and_then(|own| {
+            self.keeper.follow(own, hear).map_err(|error| format!("no film can be read: {error}"))
+        });
+        let keeper = match keeper {
+            Ok(own) => own,
+            Err(why) => return self.fail(program, &why),
+        };
+        if let about::Page::Open(window, _) = self.about {
+            program.close(window);
+        }
+        let is_on = self.pace.is_on() || self.is_at_end();
+        let mut own = Self::new(self.list.clone(), film, keeper, Offset::default(), is_on);
+        // All that is not named here begins anew.
+        (own.place, own.opened, own.voices) = (place, opened, self.voices);
+        (own.volume, own.scales) = (self.volume, self.scales);
+        (own.shown, own.room, own.alive) = (self.shown, self.room, self.alive.take());
+        // The window gives back those that it has. The helper that had one is gone before there is another.
+        let made = [self.next.take(), self.waiting.take()].into_iter().flatten();
+        own.free = std::mem::take(&mut self.free);
+        own.free.extend(self.asked.take().into_iter().chain(made.map(|own| own.0.buffer)));
+        *self = own;
+        self.leave(program)?;
+        self.say(program, None)?;
+        self.set_beside(program)?;
+        self.set_controls(program)?;
+        self.set_choices(program)?;
+        self.set_subtitles(program)
+    }
+
+    /// Lets the window tell of this film, and forget the one before.
+    fn set_beside(&self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((window, own)) = self.shown else { return Ok(()) };
+        let Some(ui) = program.window(window) else { return Ok(()) };
+        ui.set_title(self.name.clone());
+        ui.set_labels(own.surface, Vec::new())?;
+        ui.update_view(own.shuttle, Shuttle::clear_stills)?;
+        ui.update_view(own.shuttle, |shuttle| shuttle.set_film_strip(None))?;
+        for (button, is_next) in own.beside.into_iter().zip([false, true]) {
+            ui.set_enabled(button, self.beside(is_next).is_some())?;
+        }
+        Ok(())
+    }
+
     /// The window, which opens if it is not there yet. None once it is closed.
     fn window<'a>(
         &mut self,
@@ -554,8 +683,9 @@ impl Player {
         if self.shown.is_none() {
             let window = Window::new(self.name.clone());
             let window = window.size(self.film.unwrap_or(NO_FILM)).fitting();
-            self.shown = program.open(window, |ui| build(ui, &self.buffers))?;
+            self.shown = program.open(window, |ui| build(ui, &self.list))?;
             self.alive = None;
+            self.set_beside(program)?;
             self.set_strip(program)?;
             // Before anyone can press on the shuttle: without an end it does not move.
             self.set_controls(program)?;
@@ -566,6 +696,7 @@ impl Player {
 
     /// Says something in the window, or nothing any more.
     fn say(&mut self, program: &mut Program<Message>, what: Option<&str>) -> Result<(), UiError> {
+        self.broken = None;
         let Some((ui, own)) = self.window(program)? else { return Ok(()) };
         if let Some(what) = what {
             ui.set_text(own.text, what)?;
@@ -662,10 +793,19 @@ impl Player {
     }
 
     fn fail(&mut self, program: &mut Program<Message>, why: &str) -> Result<(), UiError> {
-        self.failed.set(true);
+        self.list.failed.set(true);
         let what = format!("{}: {why}", self.name);
         drop(writeln!(io::stderr(), "capstan: {what}"));
-        self.say(program, Some(&what))
+        self.say(program, Some(&what))?;
+        self.broken = Some(self.opened);
+        let (proxy, opened) = (program.proxy(), self.opened);
+        // Without a thread it stands there until somebody goes on.
+        let skip = thread::Builder::new().spawn(move || {
+            thread::sleep(SKIP);
+            proxy.send(Message::Skip(opened)).unwrap_or_default();
+        });
+        drop(skip);
+        Ok(())
     }
 
     /// As large as there is room for it, in the shape of the film if that has one.
@@ -697,10 +837,10 @@ impl Player {
             about::Page::Coming => {}
             about::Page::Closed => {
                 let (helper, film) = self.source.clone();
-                let (proxy, moment) = (program.proxy(), program.moment());
+                let (proxy, moment, opened) = (program.proxy(), program.moment(), self.opened);
                 let look = move || {
                     let own = capstan_keeper::about(&helper, &film, PATIENCE_FOR_WORDS);
-                    proxy.send(Message::Known(own, moment)).unwrap_or_default();
+                    proxy.send(Message::Known(opened, own, moment)).unwrap_or_default();
                 };
                 if thread::Builder::new().name("about".into()).spawn(look).is_ok() {
                     self.about = about::Page::Coming;
@@ -806,24 +946,26 @@ impl Player {
         self.seeker.settled().is_some_and(|own| Some(own.1) >= self.seeker.length())
     }
 
-    /// Asks for the next picture, if the film plays and there is room for it.
-    fn roll(&mut self) {
-        let Some(own) = self.seeker.settled() else { return };
+    /// Asks for the next picture, if the film plays and there is room for it. Whether it has just played to its end.
+    fn roll(&mut self) -> bool {
+        let Some(own) = self.seeker.settled() else { return false };
         // The first one waits for the window, and it is that one that the film begins with.
         if !self.pace.runs() || self.next.is_some() || self.waiting.is_some() {
-            return;
+            return false;
         }
         if self.is_at_end() {
             let length = self.seeker.length().unwrap_or_default();
-            if self.pace.is_over(length, Time::now().nanos()) {
+            let is_over = self.pace.is_over(length, Time::now().nanos());
+            if is_over {
                 self.pace.set_on(false);
             }
-            return;
+            return is_over;
         }
         let (at, way) = self.pace.next(own, Time::now().nanos());
         // Pictures of sound cost as much one by one as with others between them.
         self.seeker.go(at, if self.drawn_of.is_some() { Way::Step } else { way });
         self.want();
+        false
     }
 
     /// Shows at once what was to come in its time: so the last picture that came is the one that is seen.
@@ -1000,7 +1142,7 @@ impl Player {
         news: Texts,
     ) -> Result<(), UiError> {
         match news {
-            Texts::News(own) => {
+            Texts::News(_, own) => {
                 self.subtitles.hear(own);
                 self.set_choices(program)?;
             }
@@ -1037,9 +1179,9 @@ impl Player {
         if std::mem::take(&mut self.is_silent) {
             self.listen(program, None);
             let (helper, film) = self.source.clone();
-            let proxy = program.proxy();
+            let (proxy, opened) = (program.proxy(), self.opened);
             let hear = move |own| {
-                proxy.send(Message::Subtitles(Texts::News(own))).unwrap_or_default();
+                proxy.send(Message::Subtitles(Texts::News(opened, own))).unwrap_or_default();
             };
             self.subtitles.start(helper, film, hear);
         }
@@ -1131,10 +1273,11 @@ impl Player {
                 self.fail(program, why)
             }
             FilmNews::Shown { buffer, .. } => {
-                self.begin_sound(program);
+                // It may be the last one of the film before.
                 let Some((_, at)) = self.coming.take_if(|own| own.0 == buffer) else {
                     return Ok(());
                 };
+                self.begin_sound(program);
                 self.subtitles.see(at);
                 self.set_subtitles(program)?;
                 self.show_next(program)
@@ -1167,8 +1310,10 @@ impl App for Player {
         message: Message,
     ) -> Result<(), UiError> {
         self.act(program, message)?;
-        // Whatever it was, there may be room now for the next picture.
-        self.roll();
+        // Whatever it was, there may be room now for the next picture. After the last one comes the next film.
+        if self.roll() {
+            self.open(program, true)?;
+        }
         // And what is heard goes with what is seen, by the one rule for both.
         if let Some(voice) = &self.voice {
             voice.want(self.pace.sound());
@@ -1179,6 +1324,21 @@ impl App for Player {
 }
 
 impl Player {
+    /// Some seconds on, or back.
+    fn leap(&mut self, program: &mut Program<Message>, is_forward: bool) -> Result<(), UiError> {
+        let at = self.seeker.at().nanos();
+        let to = if is_forward { at.saturating_add(LEAP) } else { at.saturating_sub(LEAP) };
+        self.go(program, Offset::from_nanos(to), Way::Jump)
+    }
+
+    /// To the whole screen, or back.
+    fn fullscreen(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        if let Some((ui, _)) = self.window(program)? {
+            ui.set_fullscreen(!ui.is_fullscreen());
+        }
+        Ok(())
+    }
+
     fn act(&mut self, program: &mut Program<Message>, message: Message) -> Result<(), UiError> {
         if let Message::Shuttle(own) = &message {
             self.pace.set_held(matches!(own, Shuttling::Pressed(_) | Shuttling::Dragged(_)));
@@ -1194,7 +1354,13 @@ impl Player {
                 self.ask_about(program);
                 Ok(())
             }
-            Message::Known(told, moment) => self.show_about(program, &told, moment),
+            Message::Known(opened, told, moment) if opened == self.opened => {
+                self.show_about(program, &told, moment)
+            }
+            Message::Film(is_next) => self.open(program, is_next),
+            Message::Skip(opened) if self.broken == Some(opened) && self.pace.is_on() => {
+                self.open(program, true)
+            }
             Message::Copy(is_all) => self.in_about(program, |ui, own| about::copy(ui, own, is_all)),
             Message::AboutRow(part) => {
                 self.in_about(program, |ui, own| about::open_menu(ui, own, part, Message::Copy))
@@ -1224,18 +1390,23 @@ impl Player {
                 self.volume.mute();
                 Ok(())
             }
-            Message::Helper(event) => self.hear(program, event),
+            Message::Helper(opened, event) if opened == self.opened => self.hear(program, event),
             Message::Late if self.shown.is_none() => {
                 self.say(program, Some("Looking for the picture"))
             }
             Message::Screen(news) => self.hear_screen(program, news),
             Message::Sound(number, news) if number == self.voices => self.hear_sound(program, news),
+            Message::Subtitles(Texts::News(opened, _)) if opened != self.opened => Ok(()),
             Message::Subtitles(own) => self.hear_subtitles(program, own),
             Message::NextTrack => {
                 self.next_track(program, 1);
                 Ok(())
             }
+            // Some of these are of a film before this one.
             Message::Late
+            | Message::Known(..)
+            | Message::Skip(_)
+            | Message::Helper(..)
             | Message::Sound(..)
             | Message::Shuttle(Shuttling::Cancelled)
             | Message::Slide(Shuttling::Cancelled) => Ok(()),
@@ -1251,11 +1422,7 @@ impl Player {
                 Ok(())
             }
             Message::Step(is_forward) => self.step(program, is_forward),
-            Message::Leap(is_forward) => {
-                let at = self.seeker.at().nanos();
-                let to = if is_forward { at.saturating_add(LEAP) } else { at.saturating_sub(LEAP) };
-                self.go(program, Offset::from_nanos(to), Way::Jump)
-            }
+            Message::Leap(is_forward) => self.leap(program, is_forward),
             Message::Scroll(far) => {
                 let at = self.seeker.at().nanos().saturating_add_signed(far);
                 self.go(program, Offset::from_nanos(at), Way::Jump)
@@ -1265,12 +1432,7 @@ impl Player {
             Message::Ask(digit) => self.ask(program, digit),
             Message::Typed => self.go_typed(program),
             Message::Leave => self.leave(program),
-            Message::Fullscreen => {
-                if let Some((ui, _)) = self.window(program)? {
-                    ui.set_fullscreen(!ui.is_fullscreen());
-                }
-                Ok(())
-            }
+            Message::Fullscreen => self.fullscreen(program),
             Message::Rest(is_hidden) => match self.window(program)? {
                 Some((ui, own)) => ui.set_visible(own.controls, !is_hidden),
                 None => Ok(()),

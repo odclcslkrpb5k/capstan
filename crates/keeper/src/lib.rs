@@ -17,7 +17,7 @@ use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use capstan_talk::{Answer, Buffer, CHIP, CHIP_LATER, Glimpse, Rate, Reason, Size, Wish};
@@ -156,6 +156,8 @@ fn open(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
 pub struct Keeper {
     slot: Arc<Mutex<Slot>>,
     bell: UnixStream,
+    /// It ends after it has killed its last helper.
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Keeper {
@@ -164,6 +166,28 @@ impl Keeper {
     /// # Errors
     /// Where the system gives no thread or socket. That no helper can be started is an [`Event`].
     pub fn start(setup: Setup, hear: impl FnMut(Event) + Send + 'static) -> io::Result<Self> {
+        Self::after(None, setup, hear)
+    }
+
+    /// The keeper of another film, which may have the same buffers: nothing is started before the helper of this one is killed,
+    /// so that no two ever write to them. This one is over, and says nothing that is of use any more.
+    ///
+    /// # Errors
+    /// As with [`Self::start`].
+    pub fn follow(
+        &mut self,
+        setup: Setup,
+        hear: impl FnMut(Event) + Send + 'static,
+    ) -> io::Result<Self> {
+        self.end();
+        Self::after(self.thread.take(), setup, hear)
+    }
+
+    fn after(
+        before: Option<JoinHandle<()>>,
+        setup: Setup,
+        hear: impl FnMut(Event) + Send + 'static,
+    ) -> io::Result<Self> {
         let (bell, heard) = UnixStream::pair()?;
         bell.set_nonblocking(true)?;
         heard.set_nonblocking(true)?;
@@ -181,8 +205,13 @@ impl Keeper {
             pictured: None,
             hear,
         };
-        thread::Builder::new().name("keeper".into()).spawn(move || own.run())?;
-        Ok(Self { slot, bell })
+        let work = move || {
+            // If it panicked, its helper was killed all the same.
+            drop(before.map(JoinHandle::join));
+            own.run();
+        };
+        let thread = thread::Builder::new().name("keeper".into()).spawn(work)?;
+        Ok(Self { slot, bell, thread: Some(thread) })
     }
 
     /// Wants a picture, instead of any that was wanted before. Its number must be larger than those.
@@ -198,6 +227,11 @@ impl Keeper {
         self.ring();
     }
 
+    fn end(&self) {
+        open(&self.slot).end = true;
+        self.ring();
+    }
+
     fn ring(&self) {
         // If it is full, it has been rung and not yet heard: that is as good.
         drop((&self.bell).write(&[1]));
@@ -207,8 +241,7 @@ impl Keeper {
 impl Drop for Keeper {
     /// Does not wait: a helper that reads from a dead disk ends when the disk lets it.
     fn drop(&mut self) {
-        open(&self.slot).end = true;
-        self.ring();
+        self.end();
     }
 }
 

@@ -5,7 +5,7 @@
 use std::fs::{self, File};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -410,17 +410,20 @@ fn no_program_is_the_end() {
     keeper.want(wish(1));
 }
 
-/// Waits until so many helpers run for a film, by what the system says of all processes.
+/// How many helpers run for a film, by what the system says of all processes.
+fn running(film: &Path) -> usize {
+    let all = fs::read_dir("/proc").unwrap().filter_map(Result::ok);
+    all.filter(|own| {
+        let line = fs::read(own.path().join("cmdline")).unwrap_or_default();
+        String::from_utf8_lossy(&line).split('\0').nth(1) == film.to_str()
+    })
+    .count()
+}
+
+/// Waits until that is so many.
 fn await_running(player: &Player, count: usize) {
     let film = player.folder.join(&player.case);
-    let running = || {
-        let all = fs::read_dir("/proc").unwrap().filter_map(Result::ok);
-        all.filter(|own| {
-            let line = fs::read(own.path().join("cmdline")).unwrap_or_default();
-            String::from_utf8_lossy(&line).split('\0').nth(1) == film.to_str()
-        })
-        .count()
-    };
+    let running = || running(&film);
     let begun = Instant::now();
     while running() != count {
         assert!(begun.elapsed() < LONG, "{} run", running());
@@ -447,4 +450,37 @@ fn a_keeper_that_is_dropped_ends_its_helper() {
     assert!(begun.elapsed() < PATIENCE / 4);
     assert_eq!(player.heard.recv_timeout(LONG), Err(RecvTimeoutError::Disconnected));
     await_running(&player, 0);
+}
+
+/// They write to the same buffers. The first keeper takes its time here, as its thread may on a busy machine.
+#[test]
+fn the_helper_of_one_film_is_gone_before_that_of_the_next_begins() {
+    let mut player = Player::new("good");
+    let (one, next) = (player.folder.join("good"), player.folder.join("good_once"));
+    fs::write(&next, "film").unwrap();
+    let setup = |film: &Path| Setup {
+        program: env!("CARGO_BIN_EXE_capstan-keeper-proof").into(),
+        film: film.into(),
+        chip: None,
+        buffers: player.buffers.each_ref().map(|own| OwnedFd::from(own.try_clone().unwrap())),
+        patience: PATIENCE,
+    };
+    drop(player.keeper.take());
+    let (say, heard) = channel();
+    let slow = move |event| {
+        say.send(event).unwrap_or(());
+        std::thread::sleep(PATIENCE);
+    };
+    let mut first = Keeper::start(setup(&one), slow).unwrap();
+    assert_eq!(heard.recv_timeout(LONG).unwrap(), film());
+    assert!(running(&one) > 0);
+    let (say, heard) = channel();
+    let left = move |event| say.send((event, running(&one))).unwrap_or(());
+    let second = first.follow(setup(&next), left).unwrap();
+    assert_eq!(heard.recv_timeout(LONG).unwrap(), (film(), 0));
+    // The first is over, and the second goes on without it.
+    first.want(wish(1));
+    drop(first);
+    second.want(wish(2));
+    assert_eq!(heard.recv_timeout(LONG).unwrap(), (shown(2), 0));
 }

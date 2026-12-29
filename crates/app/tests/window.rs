@@ -131,6 +131,7 @@ mod window {
             let player = Command::new(env!("CARGO_BIN_EXE_capstan"))
                 .arg(folder.join(name))
                 .args(more)
+                .current_dir(&folder)
                 .env("DISPLAY", &display)
                 .env("XDG_CACHE_HOME", &folder)
                 .env("PULSE_SERVER", format!("unix:{}", folder.join(SOCKET).display()))
@@ -931,6 +932,70 @@ mod window {
         assert!(end.success(), "{end}");
     }
 
+    /// What is in the folder of the test beside its first film.
+    fn beside(all: &'static [(&str, &str)]) -> impl FnOnce(&Path) -> Option<Child> {
+        move |folder| {
+            for (name, film) in all {
+                fs::write(folder.join(name), bytes(film)).unwrap();
+            }
+            None
+        }
+    }
+
+    /// By keys, there and back and not past the ends; and each begins at its beginning, in the window as it is.
+    #[test]
+    fn keys_go_to_the_files_beside() {
+        let more = beside(&[("second.ivf", QUARTERS), ("third.ivf", GREYS)]);
+        let files = ["--at", "1.2513", "second.ivf", "third.ivf"];
+        let screen = Screen::with("800x600", "first.ivf", &bytes(GREYS), &files, more);
+        let (window, _) = screen.window_with("first.ivf");
+        see_picture(&screen, window, 30);
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        screen.rest(window);
+        let size = (560, 420);
+        let own = ConfigureWindowAux::new().width(560).height(420);
+        screen.x.configure_window(window, &own).unwrap().check().unwrap();
+        let [n, p, page_up, page_down] = [0x6e, 0x70, 0xff55, 0xff56];
+        screen.key(n);
+        assert_eq!(screen.window_with("second.ivf").0, window);
+        see_quarters(&screen, window, size);
+        screen.key(page_down);
+        screen.window_with("third.ivf");
+        see_picture(&screen, window, 0);
+        // There is none after it, and this one stays as it is.
+        screen.key(0xff57);
+        see_picture(&screen, window, 59);
+        screen.key(n);
+        screen.key(0x2c);
+        see_picture(&screen, window, 58);
+        // More quickly than any can be opened.
+        for key in [page_up, p, p, n, p] {
+            screen.key(key);
+        }
+        screen.window_with("first.ivf");
+        see_picture(&screen, window, 0);
+        assert_eq!(screen.size(window), size);
+    }
+
+    /// One after the other, and one that is no film does not end it.
+    #[test]
+    fn files_play_one_after_the_other() {
+        let letter = |folder: &Path| {
+            fs::write(folder.join("letter.txt"), b"This is no film.").unwrap();
+            beside(&[("last.ivf", GREYS)])(folder)
+        };
+        let files = ["--at", "2", "letter.txt", "last.ivf"];
+        let mut screen = Screen::playing("800x600", "first.ivf", &bytes(GREYS), &files, letter);
+        let (window, _) = screen.window();
+        screen.rest(window);
+        screen.window_with("letter.txt");
+        screen.window_with("last.ivf");
+        // From its beginning to its end, where it stays.
+        wait_for("a picture near the beginning", || (picture(&screen, window) < 40).then_some(()));
+        see_picture(&screen, window, 59);
+        assert!(screen.player.try_wait().unwrap().is_none());
+    }
+
     /// With sound or none, and with a server for it or none, it goes to its end by itself.
     #[test]
     fn a_film_plays_as_it_is_opened() {
@@ -957,6 +1022,26 @@ mod window {
         };
         let screen = Screen::playing("800x600", "heard.mp4", &film, &[], beside);
         let (window, _) = screen.window();
+        let (mut recorder, loud) = recorder.unwrap();
+        loud.recv_timeout(LONG).unwrap();
+        wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
+        recorder.kill().unwrap();
+        recorder.wait().unwrap();
+    }
+
+    /// The first has no sound.
+    #[test]
+    fn the_next_file_is_heard() {
+        let mut recorder = None;
+        let more = |folder: &Path| {
+            let server = sound_server(folder);
+            recorder = Some(when_loud(folder, 0.05));
+            beside(&[("next.mp4", include_str!("../../helper/films/ac3.mp4.hex"))])(folder);
+            Some(server)
+        };
+        let files = ["--at", "2", "next.mp4"];
+        let screen = Screen::playing("800x600", "silent.ivf", &bytes(GREYS), &files, more);
+        let (window, _) = screen.window_with("next.mp4");
         let (mut recorder, loud) = recorder.unwrap();
         loud.recv_timeout(LONG).unwrap();
         wait_for("the end", || (picture(&screen, window) == 59).then_some(()));

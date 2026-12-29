@@ -7,12 +7,13 @@ use std::path::PathBuf;
 use capstan_time::Offset;
 
 pub(crate) const USAGE: &str =
-    "usage: capstan [--at TIME] [--paused] [--decode auto|cpu|gpu] [--] FILE"; // Printed after an error.
+    "usage: capstan [--at TIME] [--paused] [--decode auto|cpu|gpu] [--] FILE..."; // Printed after an error.
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Request {
-    /// As it was given: a file's name need not be text.
-    pub(crate) file: PathBuf,
+    /// One at the least, to be played one after the other. As they were given: a file's name need not be text.
+    pub(crate) files: Vec<PathBuf>,
+    /// Where in the first.
     pub(crate) at: Offset,
     /// It shows its first picture and waits, instead of playing at once.
     pub(crate) is_paused: bool,
@@ -32,7 +33,6 @@ pub(crate) enum Decode {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Error {
     NoFile,
-    SecondFile,
     NoTime,
     SecondTime,
     BadTime(capstan_time::Error),
@@ -45,7 +45,6 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoFile => f.write_str("no file is named"),
-            Self::SecondFile => f.write_str("only one file can be played"),
             Self::NoTime => f.write_str("--at needs a time"),
             Self::SecondTime => f.write_str("--at is given twice"),
             Self::BadTime(error) => write!(f, "--at: {error}"),
@@ -64,7 +63,7 @@ impl std::error::Error for Error {}
 /// Reads the arguments that follow the program's name.
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, Error> {
     let mut args = args.into_iter();
-    let (mut file, mut at, mut decode) = (None, None, None);
+    let (mut files, mut at, mut decode) = (Vec::new(), None, None);
     let (mut options, mut is_paused) = (true, false);
     while let Some(arg) = args.next() {
         if options && arg == "--" {
@@ -92,16 +91,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request,
             }
         } else if options && arg.as_encoded_bytes().starts_with(b"-") {
             return Err(Error::Unknown(arg));
-        } else if file.replace(PathBuf::from(arg)).is_some() {
-            return Err(Error::SecondFile);
+        } else {
+            files.push(PathBuf::from(arg));
         }
     }
-    Ok(Request {
-        file: file.ok_or(Error::NoFile)?,
-        at: at.unwrap_or_default(),
-        is_paused,
-        decode: decode.unwrap_or_default(),
-    })
+    if files.is_empty() {
+        return Err(Error::NoFile);
+    }
+    Ok(Request { files, at: at.unwrap_or_default(), is_paused, decode: decode.unwrap_or_default() })
 }
 
 #[cfg(test)]
@@ -116,7 +113,7 @@ mod tests {
 
     fn request(file: &str, nanos: u64) -> Request {
         let at = Offset::from_nanos(nanos);
-        Request { file: file.into(), at, is_paused: false, decode: Decode::Auto }
+        Request { files: vec![file.into()], at, is_paused: false, decode: Decode::Auto }
     }
 
     #[test]
@@ -131,7 +128,13 @@ mod tests {
         assert_eq!(read(&["--", "--at"]), Ok(request("--at", 0)));
         assert_eq!(read(&["--", "--"]), Ok(request("--", 0)));
         let name = OsString::from_vec(b"\xff.mp4".to_vec());
-        assert_eq!(parse([name.clone()]).map(|own| own.file), Ok(name.into()));
+        assert_eq!(parse([name.clone()]).map(|own| own.files), Ok(vec![name.into()]));
+    }
+
+    #[test]
+    fn several_files_keep_their_order() {
+        let own = read(&["b", "--at", "1", "a", "--", "-c", "b"]).unwrap();
+        assert_eq!(own.files, ["b", "a", "-c", "b"].map(PathBuf::from));
     }
 
     #[test]
@@ -154,7 +157,6 @@ mod tests {
     fn anything_else_is_refused_with_its_reason() {
         for (args, reason) in [
             (&[][..], "no file is named"),
-            (&["a", "b"], "only one file can be played"),
             (&["a", "--at"], "--at needs a time"),
             (&["a", "--at", "1", "--at", "1"], "--at is given twice"),
             (&["a", "--at", "soon"], "--at: a time is written as 83, 1:23 or 1:23:45.678"),
