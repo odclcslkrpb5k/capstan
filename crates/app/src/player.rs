@@ -1076,7 +1076,9 @@ impl Player {
                 self.drawn_of = drawn_of;
                 self.film = Some(turned(ours(size), self.turn));
                 self.seeker.set_length(length);
+                // It is decoded while the window opens, which then says how large it is to be: so it is made only once.
                 self.want();
+                self.window(program)?;
                 self.set_strip(program)?;
                 self.set_controls(program)
             }
@@ -1443,6 +1445,9 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
+    use paranoid_ui::theme::CLASSIC;
+    use paranoid_ui::{Fonts, TextSize};
+
     use super::*;
 
     #[test]
@@ -1464,6 +1469,35 @@ mod tests {
         std::fs::write(folder.join(NEWER_HELPER), "").unwrap();
         assert_eq!([name(true), name(false)], [NEWER_HELPER, HELPER]);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Else the first picture of a film larger than the screen is made twice: as large as the film, and then as the window. (No program reads the film here.)
+    #[test]
+    fn the_window_opens_before_the_first_picture_is_made() {
+        let setup = |buffers| Setup {
+            chip: None,
+            program: "/bin/false".into(),
+            film: "/dev/null".into(),
+            buffers,
+            patience: PATIENCE,
+        };
+        let buffers = Buffers::new().unwrap();
+        let keeper = Keeper::start(setup(files(&buffers).unwrap()), |_| ()).unwrap();
+        let list = List {
+            films: Rc::from([PathBuf::from("a film")]),
+            helper: PathBuf::new(),
+            decode: Decode::Cpu,
+            buffers: Rc::new(buffers),
+            failed: Rc::default(),
+        };
+        let fonts = Fonts::system("sans-serif", TextSize::pixels(13)).unwrap();
+        let mut program = Program::new(fonts, CLASSIC).unwrap();
+        let mut own = Player::new(list, "a film".into(), keeper, Offset::default(), false);
+        let size = capstan_talk::Size::new(1920, 1080).unwrap();
+        let film = Event::Film { size, length: Offset::from_nanos(1), drawn_of: None };
+        own.act(&mut program, Message::Helper(0, film)).unwrap();
+        assert!(own.asked.is_some());
+        assert_eq!(program.windows().len(), 1);
     }
 
     /// A swipe of an inch, in the many small parts that a touchpad sends it in; and a step of a wheel.

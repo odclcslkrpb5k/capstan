@@ -881,3 +881,21 @@ take longer to begin.
 pictures 83 are 40 dB from it or closer, and the other six 31 to 39 dB; four more could not be compared, as those films were cut from longer ones, and begin at 4.4 and 3951 seconds.
 In four films of version 2 with pictures between others, one picture each 0.1 s for three seconds was looked for among all of FFmpeg's. Each is there, and they follow each other. (FFmpeg's own times
 overlap in these films.)
+
+## Startup, once more (2026-12-30)
+
+**Question:** is the player still as fast to start as it was four days and many features ago?
+
+**Answer: at 1080p it was not, and is faster than ever now: 82 ms, not 131.** The same desktop, films and method as [before](#startup-at-rest-2026-12-26), load 4 to 5. The build before the change and that
+after it in turn, 28 starts each. Milliseconds until the picture is on the screen, in four rounds of 7: the median of their medians, and that of their slowest starts.
+
+| | 720p, at 0 | 1080p, at 0 | 720p, at the last frame | 1080p, at the last frame |
+|---|---|---|---|---|
+| Before | 73, 82 | 131, 149 | 107, 115 | 164, 181 |
+| After | 65, 84 | 82, 98 | 99, 116 | 164, 181 |
+
+A film of 1080p on a screen of 1920x1200 opens in a window with 1904x1071 pixels for it. That was only known once the window was open, which waited for the first picture: so that was made as large as the film, thrown away, and
+made again, for which the helper had to end a frame that it was decoding ahead. This took 31 to 45 ms. Now the window opens when the size of the film is known, after 20 ms, and the first picture is made once (Eliminate).
+
+`startup.rs` itself had a mistake. In some rounds it saw no picture for 20 seconds, though there was one: the window had the same number as that of the player before, which the X server had not yet
+forgotten. It waits until that is gone now.

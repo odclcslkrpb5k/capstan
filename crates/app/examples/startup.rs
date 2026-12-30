@@ -43,15 +43,32 @@ fn middle(x: &RustConnection, root: u32, before: &[u32]) -> Outcome<Option<(i16,
     Ok(None)
 }
 
-/// How long until there is a window, and until there is a picture in it.
-fn start(x: &RustConnection, root: u32, words: &[String]) -> Outcome<(Duration, Duration)> {
+/// Waits until there are only these windows. The server may need a moment to notice that a player has ended, and the next one may then get a window of
+/// the same number: it would not be told from the last.
+fn wait_until_gone(x: &RustConnection, root: u32, before: &[u32]) -> Outcome<()> {
+    let began = Instant::now();
+    while x.query_tree(root)?.reply()?.children.iter().any(|own| !before.contains(own)) {
+        if began.elapsed() > LONG {
+            return Err("the last window stays".into());
+        }
+    }
+    Ok(())
+}
+
+/// How long until there is a window that was not there before, and until there is a picture in it.
+fn start(
+    x: &RustConnection,
+    root: u32,
+    before: &[u32],
+    words: &[String],
+) -> Outcome<(Duration, Duration)> {
     let [program, more @ ..] = words else { return Err("no program".into()) };
-    let before = x.query_tree(root)?.reply()?.children;
+    wait_until_gone(x, root, before)?;
     let began = Instant::now();
     let _player = Player(Command::new(program).args(more).spawn()?);
     let mut window = None;
     while began.elapsed() < LONG {
-        let Some((column, line)) = middle(x, root, &before)? else { continue };
+        let Some((column, line)) = middle(x, root, before)? else { continue };
         let window = *window.get_or_insert_with(|| began.elapsed());
         let image = x.get_image(ImageFormat::Z_PIXMAP, root, column, line, 1, 1, !0)?.reply()?;
         if image.data.iter().take(3).any(|own| *own > 24) {
@@ -86,10 +103,11 @@ fn main() -> Outcome<()> {
     let (x, screen) = RustConnection::connect(None)?;
     let root = x.setup().roots.get(screen).ok_or("no screen")?.root;
     // The first one warms the caches, of the font too.
-    start(&x, root, &words)?;
+    let before = x.query_tree(root)?.reply()?.children;
+    start(&x, root, &before, &words)?;
     let (mut windows, mut pictures) = (Vec::new(), Vec::new());
     for _ in 0..rounds {
-        let (window, picture) = start(&x, root, &words)?;
+        let (window, picture) = start(&x, root, &before, &words)?;
         windows.push(window);
         pictures.push(picture);
     }

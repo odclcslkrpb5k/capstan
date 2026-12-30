@@ -204,9 +204,9 @@ else from the one before that, which paranoid-film names (Engineer; `films_in_h2
 
 1. `main` starts the helper with the path and offset before anything else, then connects to X.
 2. The helper reads the index and answers with the size, then decodes only the target.
-3. The player makes the window at its final size and shows it with its first frame.
-   From starting the player to its first picture on the screen: 65 ms at 720p, 112 ms at 1080p
-   ([trials](trials.md)).
+3. The player opens the window as soon as the size of the film is known, while the first frame is decoded: empty at first, for some 60 ms. The window says how
+   much room there is, so that the frame is made once, at that size. (Until 2026-12-30 the window came with the first frame. A film of 1080p has no room on a screen of 1080p,
+   so its first frame was made twice.) From starting the player to its first picture on the screen: 65 ms at 720p, 82 ms at 1080p ([trials](trials.md)).
 4. If the frame is not ready 250 ms after launch, the window appears without it, answers keys, and
    says what it waits for. A slow disk or a distant keyframe must not look like a failed launch.
 
@@ -355,7 +355,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   the helper. Done 2026-12-26. Turned pictures, pixels that are not square and films that were cut
   are shown as they are meant, and of pictures whose file names a part to be seen (`clap` in MP4, the crop of Matroska) only that part, since 2026-12-28.
   What is held in memory is reckoned by what is decoded, so that a file cannot have more of it held by naming a small part (Eliminate). The window fits the screen,
-  and the picture follows its size. Still to come: startup measured on a machine at rest. The
+  and the picture follows its size. Still to come: the
   startup benchmark, with Cartouche's probe, which can time any program that shows a still picture.
   The helper can be killed at any moment: stand-ins that abort, hang, answer nonsense and die in the
   middle of a frame are among its first tests.
