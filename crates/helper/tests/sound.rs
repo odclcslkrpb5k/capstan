@@ -1196,3 +1196,40 @@ fn atrac3plus_is_where_the_film_has_it() {
         assert!(own == all[at..at + BLOCK * 2], "from {from}");
     }
 }
+
+/// `QDesign` Music 2, as of an old `QuickTime` film: two packets of tones and noise by lot, over and over, with four in each of the film's samples, and an index that
+/// is compressed. How loud it is, and what it is in two places, is what `FFmpeg` has for the same.
+#[test]
+fn qdesign_music_is_where_the_film_has_it() {
+    /// Where the packets begin.
+    const HEAD: usize = 317;
+    const TIMES: usize = 40;
+    let own = bytes(include_str!("../films/qdesign.mov.hex"));
+    let mut film = own[..HEAD].to_vec();
+    film.extend(own[HEAD..].repeat(TIMES));
+    let film = Film::new("qdesign.mov", &film);
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| own.rate.get()), Ok(44_100));
+    let all = all(&mut listener);
+    let left = side(&all, 0);
+    assert!((loudest(&left) / 0.559_967 - 1.0).abs() < 0.001, "{}", loudest(&left));
+    for (at, own) in [(5_000, -0.354_065), (5_100, -0.071_869)] {
+        assert!((left[at] - own).abs() < 1e-3, "{} at {at}", left[at]);
+    }
+    // (There is noise in it, which is another after a jump: up to 0.015.)
+    for from in [60_001, 8_191, 8_192, 100_000, 47_000] {
+        let at = usize::try_from(from * 2).unwrap();
+        let own = listener.block(from).unwrap();
+        let off = own.iter().zip(&all[at..]).map(|(own, all)| own - all).collect::<Vec<_>>();
+        assert!(loudest(&off) < 0.03, "from {from}: {}", loudest(&off));
+    }
+}
+
+/// The size of the tag at its beginning cannot be, for which the reader of paranoid-codecs 4ed77b1 asked for the same bytes for ever.
+#[test]
+fn a_tag_whose_size_cannot_be_is_said_to_be_damaged() {
+    let mut film = b"ea3\x03\0\0\xFF\xFF\xFF\xFF".to_vec();
+    film.resize(4096, 0);
+    let film = Film::new("tag.oma", &film);
+    assert_eq!(film.listen().track(), Err(Why::Said(Reason::Damaged)));
+}

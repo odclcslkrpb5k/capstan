@@ -58,6 +58,7 @@ paranoid-vc1 = { workspace = true, optional = true }
 paranoid-theora.workspace = true
 paranoid-ape.workspace = true
 paranoid-atrac.workspace = true
+paranoid-qdm.workspace = true
 paranoid-musepack.workspace = true
 paranoid-nellymoser.workspace = true
 paranoid-dsd.workspace = true

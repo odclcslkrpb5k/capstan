@@ -107,6 +107,8 @@ pub(crate) enum Voice {
     Speex(Box<paranoid_speex::Decoder>),
     /// The sound of Sony's discs and Walkmans: of so many channels, at a rate.
     Atrac(Box<paranoid_atrac::Decoder>, Vec<Place>, u32),
+    /// `QDesign` Music, of old `QuickTime` films, whose samples have several packets each.
+    Qdesign(Box<paranoid_qdm::Decoder>, Vec<Place>, u32),
     /// Cook, 28.8, 14.4 and Sipro, of `RealAudio`: for speakers at these places, at a rate.
     Real(Box<paranoid_realaudio::Decoder>, Vec<Place>, u32),
     /// Sound of one bit a sample, as on SACDs: for speakers at these places, at a rate.
@@ -205,6 +207,11 @@ impl Voice {
                 Some(Self::Speex(Box::new(own)))
             }
             b"atr1" | b"atr3" | b"at3p" | b"atrc" => atrac(track, first),
+            b"QDM2" => {
+                let own = paranoid_qdm::Decoder::new(track.codec, track.setup(*b"QDCA")?).ok()?;
+                let (places, rate) = (speakers(0, own.head().channels), own.head().rate);
+                Some(Self::Qdesign(Box::new(own), places, rate))
+            }
             b"dvc " => Some(Self::Dv(Emphasis::default())),
             b"ms\0\x31" | b"agsm" => {
                 let own = paranoid_gsm::Decoder::new(track.codec).ok()?;
@@ -250,6 +257,7 @@ impl Voice {
             Self::Gsm(..) => LEAD_OF_GSM,
             Self::Speex(_) => LEAD_OF_SPEEX,
             Self::Atrac(..) => paranoid_atrac::Decoder::LEAD,
+            Self::Qdesign(..) => paranoid_qdm::Decoder::LEAD,
             Self::Dsd(..) => LEAD_OF_DSD,
             Self::Real(own, ..) if own.lead() > 1 => {
                 return Lead { packets: 0, samples: LEAD_OF_SPEECH };
@@ -280,6 +288,7 @@ impl Voice {
             Self::Gsm(own, _) => own.reset(),
             Self::Speex(own) => own.reset(),
             Self::Atrac(own, ..) => own.reset(),
+            Self::Qdesign(own, ..) => own.reset(),
             Self::Dsd(own, ..) => own.reset(),
             Self::Real(own, ..) => own.reset(),
             #[cfg(feature = "amr")]
@@ -439,6 +448,7 @@ impl Voice {
                 let samples = parts(frame.samples, 24)?;
                 heard.push(laid(places, &samples, *rate)?);
             }
+            Self::Qdesign(own, places, rate) => heard.push(designed(own, bytes, (places, *rate))?),
             Self::Atrac(own, places, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 heard.push(laid(places, frame.samples, *rate)?);
@@ -953,6 +963,17 @@ fn speakers_of_sony(codec: [u8; 4], setup: &[u8], channels: usize) -> u32 {
         7 => SEVEN,
         _ => 0,
     }
+}
+
+/// The sound of all packets that a sample of a film has.
+fn designed(
+    own: &mut paranoid_qdm::Decoder,
+    packets: &[u8],
+    (places, rate): (&[Place], u32),
+) -> Result<Heard, Reason> {
+    // (What is damaged is silent there, and there is no more to be told of it here.)
+    let frame = own.frame(packets).map_err(|_error| Reason::TooMuch)?;
+    laid(places, frame.samples, rate)
 }
 
 /// Where so many channels are to be heard, by those bits. If they do not say it of each, it is as files have so many mostly.

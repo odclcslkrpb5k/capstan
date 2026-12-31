@@ -371,3 +371,4 @@ plant_far_beginning_not_counted() { sed -i 's/^        self.behind = self.next.s
 plant_atrac_set_up_by_others() { sed -i 's/^    const OWN: usize = 18;$/    const OWN: usize = 16;/' crates/helper/src/voice.rs; }
 plant_atrac3plus_not_known() { sed -i 's/ | b"at3p" | b"atrc" => atrac/ | b"atrc" => atrac/' crates/helper/src/voice.rs; }
 plant_sonys_last_of_four_is_low() { sed -i 's/^    const FOUR: u32 = 0x107;$/    const FOUR: u32 = 0x00F;/' crates/helper/src/voice.rs; }
+plant_qdesign_not_known() { sed -i 's/^            b"QDM2" => {$/            b"QDMX" => {/' crates/helper/src/voice.rs; }
