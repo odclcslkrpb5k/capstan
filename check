@@ -41,6 +41,7 @@ step "plants still apply" prove-checks --applies-only
 step "format" cargo fmt --all --check
 step "clippy" clippy
 step "dependencies" tools/deny
+step "third-party notices" tools/third-party --check
 step "release build" cargo build --workspace --release --all-features --locked
 step "tests" cargo nextest run --workspace --all-features --locked --no-fail-fast
 step "test floor" rust-checks test-floor --workspace --all-features
@@ -53,7 +54,9 @@ step "panic sites" panic-sites --check
 printf '\n== all checks passed\n'
 if [[ -n "$tree" && "$(committable_tree || true)" == "$tree" ]]; then
   mkdir -p .cache/gate
-  touch ".cache/gate/$tree"
+  # And which programs were tried: tools/publish releases no others.
+  release=.cache/target/release
+  sha256sum "$release"/capstan{,-helper,-chip} "$release/newer/capstan-helper-v3" >".cache/gate/$tree"
 fi
 exit
 }

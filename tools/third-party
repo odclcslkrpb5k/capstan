@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""THIRD-PARTY-NOTICES.md: the licences of every crate that is in the programs of a release, which has it beside them.
+
+  docker compose run --rm shell tools/third-party           writes it
+  tools/third-party --check                                 fails if it is not what would be written: a step of the gate
+
+They are the crates that are linked, without those that only run while it is built, each with the files of its package that say what may be
+done with it. A text that many have is there once. A crate from a repository that has several takes the text of that, if it has none itself.
+One that comes without any has it in data/licences, by its name, from where it is made.
+After Cartouche's tools/third-party.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+OUT = Path("THIRD-PARTY-NOTICES.md")
+OWN = Path("data/licences")
+PROGRAMS = ["capstan", "capstan-chip", "capstan-helper"]
+# What such files are called: LICENSE-MIT, COPYING, NOTICE.txt.
+NAME = re.compile(r"(licen[cs]e|copying|notice|copyright)([-._].*)?", re.IGNORECASE)
+HEAD = """# Third-party notices
+
+Capstan is under the MIT licence (LICENSE). Its programs are built with the crates below, which have their own licences.
+`tools/third-party` writes this, and the gate compares it.
+
+## Crates
+
+| Crate | Version | Licence |
+|---|---|---|
+"""
+
+
+def cargo(*args):
+    """What cargo says, which has to succeed."""
+    return subprocess.run(["cargo", *args, "--locked"], check=True, capture_output=True, text=True).stdout
+
+
+def linked():
+    """Name and version of each crate from outside that is in a program."""
+    flags = [flag for own in PROGRAMS for flag in ("-p", own)]
+    tree = cargo("tree", "--all-features", "-e", "normal,no-proc-macro", "--target", "x86_64-unknown-linux-gnu",
+                 *flags, "--prefix", "none", "--format", "{p}")
+    lines = [own for own in tree.splitlines() if own]
+    for own in PROGRAMS:
+        if not any(line.startswith(f"{own} v") for line in lines):
+            sys.exit(f"third-party: cargo tree does not list {own}")
+    # Those of this workspace have a path.
+    return sorted({tuple(own.split()[:2]) for own in lines if " (/" not in own})
+
+
+def texts_in(folder):
+    """The texts that lie right in a folder, by the name of their file."""
+    files = sorted(own for own in folder.iterdir() if own.is_file() and NAME.fullmatch(own.name))
+    return [(own.name, "\n".join(line.rstrip() for line in own.read_text("utf-8", "replace").strip().splitlines())) for own in files]
+
+
+def notices():
+    """The whole file."""
+    checkouts = Path(os.environ["CARGO_HOME"], "git/checkouts")
+    packages = {(own["name"], "v" + own["version"]): own for own in json.loads(cargo("metadata", "--all-features", "--format-version", "1"))["packages"]}
+    table, texts = [], {}
+    for name, version in linked():
+        package = packages[name, version]
+        table.append(f"| {name} | {version[1:]} | {package['license'] or 'see below'} |\n")
+        folder = Path(package["manifest_path"]).parent
+        found = texts_in(folder)
+        # The folder of a checkout is two below that of all checkouts.
+        while not found and checkouts in folder.parents and len(folder.relative_to(checkouts).parts) > 2:
+            folder = folder.parent
+            found = texts_in(folder)
+        if not found and (OWN / name).is_file():
+            found = [("LICENSE", (OWN / name).read_text("utf-8").strip())]
+        if not found:
+            sys.exit(f"third-party: {name} comes without a licence: put its text into {OWN / name}")
+        for file, text in found:
+            texts.setdefault(text, []).append(f"{name} {version[1:]} ({file})")
+    parts = [HEAD, *table, "\n## Texts\n"]
+    for text, users in sorted(texts.items(), key=lambda own: own[1]):
+        parts.append(f"\n### {', '.join(users)}\n\n````text\n{text}\n````\n")
+    return "".join(parts), len(table)
+
+
+def main():
+    """Writes or compares."""
+    if sys.argv[1:] not in ([], ["--check"]):
+        sys.exit("usage: tools/third-party [--check]")
+    os.chdir(Path(__file__).resolve().parent.parent)
+    text, count = notices()
+    if sys.argv[1:]:
+        if not OUT.is_file() or OUT.read_text("utf-8") != text:
+            sys.exit(f"{OUT} is out of date: run tools/third-party")
+        print(f"{OUT} is current, with {count} crates")
+    else:
+        OUT.write_text(text, "utf-8")
+        print(f"wrote {OUT}, with {count} crates")
+
+
+main()

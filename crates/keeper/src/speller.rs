@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use capstan_talk::{
-    Cue, Cued, Drawing, Language, Look, Malformed, Message, Reason, TEXT, read_cues, read_drawing,
-    read_languages,
+    Cue, Cued, Drawing, LISTED, Language, Listed, Look, Malformed, Message, Reason, TEXT,
+    read_cues, read_drawing, read_listed,
 };
 use capstan_time::Offset;
 
@@ -76,16 +76,16 @@ impl Speller {
         self.0.its()
     }
 
-    /// The languages of all there are, in the order of their numbers. To be asked before any [`Self::look`], whose answers take the place where these lie:
+    /// What there is to choose from, in the order of their numbers. To be asked before any [`Self::look`], whose answers take the place where these lie:
     /// after that they are not known.
     ///
     /// # Errors
     /// Why there are none, for good.
-    pub fn languages(&mut self) -> Result<Vec<Option<Language>>, Why> {
+    pub fn listed(&mut self) -> Result<Vec<Listed>, Why> {
         let count = usize::from(self.0.its()?.count);
-        let own = self.0.shared(count.saturating_mul(3)).map(|own| read_languages(&own));
+        let own = self.0.shared(count.saturating_mul(LISTED)).map(|own| read_listed(&own));
         // Those that cannot be read have no name, and can be chosen as well.
-        Ok(own.unwrap_or_else(|_error| vec![None; count]))
+        Ok(own.unwrap_or_else(|_error| vec![Listed::default(); count]))
     }
 
     /// What is to be read or seen from a time on, and until when that is all: always later than that time. None where helpers break over it.

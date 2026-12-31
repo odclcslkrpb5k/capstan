@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use capstan_keeper::{Broken, Why};
-use capstan_talk::{Language, Reason, Track};
+use capstan_talk::{Language, Listed, Reason, Track};
 use capstan_time::Offset;
 
 /// Characters of a name that are shown.
@@ -96,9 +96,14 @@ pub(crate) fn track(own: Track) -> String {
     }
 }
 
-/// What a film's subtitles are called: by their language, and with a number where there are several of one, or it is not known.
-pub(crate) fn subtitles(all: &[Option<Language>]) -> Vec<String> {
-    let all: Vec<_> = all.iter().map(|own| own.map(language)).collect();
+/// What a film's subtitles are called: by their language, whether they are only the forced ones, and with a number where there are several of one, or it is not known.
+pub(crate) fn subtitles(all: &[Listed]) -> Vec<String> {
+    let name = |own: &Listed| match (own.language.map(language), own.is_forced) {
+        (Some(own), true) => Some(format!("{own} (forced)")),
+        (None, true) => Some("Forced".to_owned()),
+        (own, false) => own,
+    };
+    let all: Vec<_> = all.iter().map(name).collect();
     let name = |(at, own): (usize, &Option<String>)| {
         // Some languages have two codes, so it is the names that are counted.
         let count = |until| all.iter().take(until).filter(|other| *other == own).count();
@@ -134,7 +139,16 @@ mod tests {
     fn no_two_subtitles_have_the_same_name() {
         let all = [b"fre", b"eng", b"und", b"fra", b"xyz", b"und"].map(|own| Language::new(*own));
         let named = ["French 1", "English", "Unnamed 1", "French 2", "xyz", "Unnamed 2"];
-        assert_eq!(subtitles(&all), named);
+        let listed = |language| Listed { language, ..Listed::default() };
+        assert_eq!(subtitles(&all.map(listed)), named);
+        let forced = |own| Listed { is_forced: true, ..listed(own) };
+        let both = [listed(all[0]), forced(all[0]), forced(None)];
+        let name = &named[0];
+        let name = name.trim_end_matches(" 1");
+        assert_eq!(
+            subtitles(&both),
+            [name.to_owned(), format!("{name} (forced)"), "Forced".into()]
+        );
     }
 
     #[test]

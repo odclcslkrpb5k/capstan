@@ -20,13 +20,24 @@ MPEG-2, MPEG-4 (DivX, Xvid), the first kind of Flash (Sorenson H.263), ProRes an
 Digital), MP2, MP3, Opus, Vorbis, FLAC, ALAC, WavPack, TTA, Monkey's Audio, Musepack, DSD (of SACDs), ADPCM, GSM, Speex, Nellymoser, Cook, 28.8, 14.4 and Sipro (of RealAudio) or not compressed at all, and AAC, DTS (with DTS-HD and DTS Express), Dolby TrueHD and Windows Media Audio (versions 1 and 2, Professional, Lossless and Voice) and AMR (of phones and voice memos) if built for it, and subtitles that are text (SRT, WebVTT, ASS and SSA) or pictures (those of Blu-rays and DVDs): `capstan [--at TIME] [--paused] FILE...`. A file of sound alone (WAV, AIFF, CAF, AU, FLAC, WavPack, TTA, Monkey's Audio of 2001 and later, Musepack, DSF, DSDIFF, Speex, RealAudio, MP3, AC-3, and AAC, DTS and AMR if built for it) is shown as its
 waveform and spectrogram, drawn as measurements, with the numbers of their scales: dB, seconds and Hz. A film plays as
 it is opened, unless `--paused` is given. Several files are played one after the other, and so are those of a list (`.m3u`, `.m3u8`), music without a gap; `n` and `p`, or Page Down and Page Up, go to the next and the one before. The space bar plays and stops. Drag the shuttle, or use the keys: left and right for five seconds, `,` and
-`.` for one picture, a wheel or two fingers over the picture (an inch is some 15 seconds, or a tenth of that with Shift; down or to the right is on), Home and End, up and down for louder and softer (or the slider; above 100% soft films get louder, and what is loud is not cut off), `m` to mute, `a` for another sound track, `v` for subtitles (off at first; the next ones, or none after the last: first those in files beside the film that are called like it, as `film.srt` or `film.en.vtt`, then those that the film has; the list in the controls has all of them by name), `f` for the whole screen, `r` and `R` to turn the film clockwise and back, `l` to draw a file of sound with each Hz as high as any other instead of each octave, `+` and `-` to see fewer or more seconds of it (2, 5, 10 or 30), `i` for all that is known of the film (its format, colours and bit rates, and what it says about itself, such as when, where and with what it was made: what is selected there can be copied, or all of it), and `q` to quit. To go to a time, type it, as in
+`.` for one picture, a wheel or two fingers over the picture (an inch is some 15 seconds, or a tenth of that with Shift; down or to the right is on), Home and End, up and down for louder and softer (or the slider; above 100% soft films get louder, and what is loud is not cut off), `m` to mute, `a` for another sound track, `v` for subtitles (at first only those that are forced, such as signs, if there may be any; the next ones, or none after the last: first those in files beside the film that are called like it, as `film.srt` or `film.en.vtt`, then those that the film has; the list in the controls has all of them by name), `f` for the whole screen, `r` and `R` to turn the film clockwise and back, `l` to draw a file of sound with each Hz as high as any other instead of each octave, `+` and `-` to see fewer or more seconds of it (2, 5, 10 or 30), `i` for all that is known of the film (its format, colours and bit rates, and what it says about itself, such as when, where and with what it was made: what is selected there can be copied, or all of it), and `q` to quit. To go to a time, type it, as in
 `1:23:45.678`, and press Enter. [The plan](docs/plan.md) has the design, the milestones, and what is
 still open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is
 built on [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs) and
 [paranoid-ui](https://github.com/odclcslkrpb5k/paranoid-ui).
+
+## Installing
+
+On Ubuntu 26.04 or newer, or a system as new, on x86_64:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/odclcslkrpb5k/capstan/main/install.sh | bash
+```
+
+It puts the latest release into `~/.local`, without root, and brings an older one up to date. `... | bash -s -- --uninstall` takes it away again. A release plays all formats, those
+under *Building* that are options too. For decoding by the graphics processor it needs `libva2` and `libva-drm2`, and the driver for it, as `intel-media-va-driver`; without them it goes without.
 
 ## Building
 

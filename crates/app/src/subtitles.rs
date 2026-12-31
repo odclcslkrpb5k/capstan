@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use capstan_keeper::{Seen, Speller};
-use capstan_talk::{Cue, Language, Place, Quarters};
+use capstan_talk::{Cue, Listed, Place, Quarters};
 use capstan_time::Offset;
 use paranoid_ui::{Choice, Color, Size, Subtitle};
 
@@ -31,8 +31,17 @@ const HINT: Duration = Duration::from_secs(2);
 /// What is said, and can be chosen, where none are shown.
 const OFF: &str = "Subtitles off";
 
+/// The same where only those are shown that everybody is to see, such as signs. It is offered where there may be any, and is what a film begins with then.
+const FORCED: &str = "Forced only";
+
+/// The word in the name of a file that has nothing else, as in `film.en.forced.srt`.
+const MARK: &str = "forced";
+
+/// How the name of a file ends that has pictures.
+const DRAWN: &str = "sup";
+
 /// What files of subtitles are called. The last are those of a Blu-ray, which are pictures.
-const ENDINGS: [&str; 5] = ["srt", "vtt", "ass", "ssa", "sup"];
+const ENDINGS: [&str; 5] = ["srt", "vtt", "ass", "ssa", DRAWN];
 
 /// So many pictures of subtitles are made ready before their time: when they fade there may be one for each picture of the film.
 const AHEAD: usize = 4;
@@ -43,13 +52,25 @@ const KEPT: usize = 8;
 /// More files beside a film than anybody goes through with a key.
 const MOST_FILES: usize = 32;
 
+/// Which subtitles are shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Chosen {
+    #[default]
+    None,
+    /// Those that are forced, whoever has them.
+    Forced,
+    /// These, by their place in the list.
+    These(usize),
+}
+
 /// What the thread says. Subtitles go by their place in the list.
 #[derive(Debug, Clone)]
 pub(crate) enum News {
-    /// What there is to choose from, by name, as is known before any is wanted.
-    Found(Vec<String>),
-    /// These are shown from now on, or none.
-    Chosen(Option<usize>),
+    /// What there is to choose from, by name, as is known before any is wanted. The forced ones can be chosen as well if there may be any, and then
+    /// are shown.
+    Found { names: Vec<String>, has_forced: bool },
+    /// These are shown from now on.
+    Chosen(Chosen),
     /// The ones that were chosen cannot be read, or not any more. None are shown.
     Unreadable,
     /// All that is to be read around the picture that is seen.
@@ -63,8 +84,7 @@ pub(crate) enum News {
 enum Ask {
     /// The next ones, or none after the last.
     Next,
-    /// These, or none.
-    Choose(Option<usize>),
+    Choose(Chosen),
     /// This is the time of the picture that is seen.
     At(Offset),
 }
@@ -79,7 +99,8 @@ pub(crate) struct Subtitles {
     at: Offset,
     /// What there is to choose from.
     names: Vec<String>,
-    chosen: Option<usize>,
+    has_forced: bool,
+    chosen: Chosen,
     cues: Vec<Cue>,
     /// Those that are pictures, one after the other, as they are and turned with the film.
     drawn: VecDeque<(Span, Span)>,
@@ -122,7 +143,8 @@ impl Subtitles {
 
     /// `key` is as in [`Self::choices`].
     pub(crate) fn choose(&self, key: u64) {
-        self.say(Ask::Choose(key.checked_sub(1).and_then(|own| usize::try_from(own).ok())));
+        let own = usize::try_from(key).ok().and_then(|own| self.all().nth(own));
+        self.say(Ask::Choose(own.unwrap_or_default()));
     }
 
     /// The picture of this time is seen.
@@ -133,21 +155,23 @@ impl Subtitles {
 
     pub(crate) fn hear(&mut self, news: News) {
         match news {
-            News::Found(names) => self.names = names,
+            News::Found { names, has_forced } => {
+                (self.names, self.has_forced) = (names, has_forced);
+                self.chosen = if has_forced { Chosen::Forced } else { Chosen::None };
+            }
             News::Chosen(own) => {
                 self.chosen = own;
                 self.cues.clear();
                 self.drawn.clear();
-                self.hint = Some(self.chosen_name().map_or_else(
-                    || {
-                        if self.names.is_empty() { "There are no subtitles" } else { OFF }
-                            .to_owned()
-                    },
-                    |own| format!("Subtitles: {own}"),
-                ));
+                self.hint = Some(match own {
+                    Chosen::None if self.names.is_empty() => "There are no subtitles".to_owned(),
+                    Chosen::None => OFF.to_owned(),
+                    Chosen::Forced => "Subtitles: forced only".to_owned(),
+                    Chosen::These(_) => format!("Subtitles: {}", self.name(own)),
+                });
             }
             News::Unreadable => {
-                self.chosen = None;
+                self.chosen = Chosen::None;
                 self.cues.clear();
                 self.drawn.clear();
                 self.hint = Some("These subtitles cannot be read".to_owned());
@@ -180,22 +204,33 @@ impl Subtitles {
         now.map(|own| own.1.overlays(film)).unwrap_or_default()
     }
 
-    fn chosen_name(&self) -> Option<&String> {
-        self.names.get(self.chosen?)
+    /// All that can be chosen, in the order of the list.
+    fn all(&self) -> impl Iterator<Item = Chosen> {
+        let forced = self.has_forced.then_some(Chosen::Forced);
+        let these = (0..self.names.len()).map(Chosen::These);
+        std::iter::once(Chosen::None).chain(forced).chain(these)
     }
 
-    /// What there is to choose from: none, and then all there are. Nothing if there are none.
+    fn name(&self, own: Chosen) -> &str {
+        match own {
+            Chosen::None => OFF,
+            Chosen::Forced => FORCED,
+            Chosen::These(own) => self.names.get(own).map_or("", String::as_str),
+        }
+    }
+
+    /// What there is to choose from: none, the forced ones, and then all there are. Nothing if there are none.
     pub(crate) fn choices(&self) -> Vec<Choice> {
         if self.names.is_empty() {
             return Vec::new();
         }
-        Choice::numbered(std::iter::once(OFF).chain(self.names.iter().map(String::as_str)))
+        Choice::numbered(self.all().map(|own| self.name(own)))
     }
 
     /// The key of the one that is chosen among these.
     pub(crate) fn chosen_key(&self) -> u64 {
-        let own = self.chosen.and_then(|own| u64::try_from(own).ok());
-        own.map_or(0, |own| own.saturating_add(1))
+        let own = self.all().position(|own| own == self.chosen);
+        own.and_then(|own| u64::try_from(own).ok()).unwrap_or(0)
     }
 
     /// What goes with the picture that is seen: above, and below.
@@ -221,10 +256,13 @@ struct Shelf {
     helper: PathBuf,
     film: PathBuf,
     files: Vec<PathBuf>,
-    /// The languages of those that the film itself has. They come after those in files.
-    own: Vec<Option<Language>>,
-    /// Those that are shown, by their number.
-    open: Option<(usize, Speller)>,
+    /// Those that the film itself has. They come after those in files.
+    own: Vec<Listed>,
+    chosen: Chosen,
+    /// What reads those.
+    open: Option<Speller>,
+    /// Of pictures only those are shown that are forced.
+    is_sifted: bool,
     /// From when until when all is known: of pictures from one change to the next.
     known: VecDeque<(Offset, Offset)>,
     /// Those that are open are pictures.
@@ -238,7 +276,9 @@ impl Shelf {
             files: beside(&film),
             film,
             own: Vec::new(),
+            chosen: Chosen::None,
             open: None,
+            is_sifted: false,
             known: VecDeque::new(),
             is_drawn: false,
         }
@@ -248,14 +288,31 @@ impl Shelf {
         self.files.len().saturating_add(self.own.len())
     }
 
+    /// Which have the forced ones, by their number, and whether they have others too. Those that say so of all come first, and what is
+    /// not in the film before what is.
+    fn forced(&self) -> Option<(usize, bool)> {
+        let file = |own: &PathBuf| {
+            let name = after(own, &self.film).to_lowercase();
+            let is_forced = name.split('.').any(|own| own == MARK);
+            Listed { language: None, is_drawn: name.ends_with(DRAWN), is_forced }
+        };
+        let all: Vec<_> = self.files.iter().map(file).chain(self.own.iter().copied()).collect();
+        let whole = all.iter().position(|own| own.is_forced).map(|own| (own, false));
+        whole.or_else(|| all.iter().position(|own| own.is_drawn).map(|own| (own, true)))
+    }
+
     /// Until the player has no more questions.
     fn serve(mut self, asked: &Receiver<Ask>, hear: impl Fn(News)) {
         // Its helper ends with this, and another is started once some are wanted.
         self.own = self
             .speller(&self.film, None)
-            .and_then(|mut own| own.languages().ok())
+            .and_then(|mut own| own.listed().ok())
             .unwrap_or_default();
-        hear(News::Found(self.names()));
+        let has_forced = self.forced().is_some();
+        hear(News::Found { names: self.names(), has_forced });
+        if has_forced && !self.open(Chosen::Forced) {
+            hear(News::Unreadable);
+        }
         let mut at = Offset::default();
         let mut quiet_at: Option<Instant> = None;
         loop {
@@ -277,22 +334,20 @@ impl Shelf {
             for own in std::iter::once(first).chain(asked.try_iter()) {
                 match own {
                     Ask::Next => {
-                        let next = self.open.take().map_or(0, |own| own.0.saturating_add(1));
-                        let found = (next..self.count()).any(|number| self.open(number));
-                        let number = self.open.as_ref().filter(|_| found).map(|own| own.0);
-                        said = Some(News::Chosen(number));
+                        let (before, next) = match self.chosen {
+                            Chosen::None => (Some(Chosen::Forced), 0),
+                            Chosen::Forced => (None, 0),
+                            Chosen::These(own) => (None, own.saturating_add(1)),
+                        };
+                        let these = (next..self.count()).map(Chosen::These);
+                        let mut all = before.into_iter().chain(these);
+                        // After the last, or if none can be read, there are none.
+                        all.any(|own| self.open(own));
+                        said = Some(News::Chosen(self.chosen));
                     }
-                    Ask::Choose(None) => {
-                        self.open = None;
-                        said = Some(News::Chosen(None));
-                    }
-                    Ask::Choose(Some(number)) => {
-                        let is_there = self.open(number);
-                        said = Some(if is_there {
-                            News::Chosen(Some(number))
-                        } else {
-                            News::Unreadable
-                        });
+                    Ask::Choose(own) => {
+                        let is_there = self.open(own);
+                        said = Some(if is_there { News::Chosen(own) } else { News::Unreadable });
                     }
                     Ask::At(own) => at = own,
                 }
@@ -303,7 +358,7 @@ impl Shelf {
             }
             // Helpers broke over them, again and again.
             if self.look(at, &hear).is_err() {
-                self.open = None;
+                self.open(Chosen::None);
                 hear(News::Unreadable);
                 quiet_at = Instant::now().checked_add(HINT);
             }
@@ -315,17 +370,27 @@ impl Shelf {
     }
 
     /// Opens some instead of any that were open. False if they cannot be read, and then none are.
-    fn open(&mut self, number: usize) -> bool {
+    fn open(&mut self, own: Chosen) -> bool {
         self.known.clear();
-        (self.open, self.is_drawn) = (None, false);
-        let own = if let Some(file) = self.files.get(number) {
+        (self.open, self.is_drawn, self.chosen) = (None, false, Chosen::None);
+        let number = match own {
+            Chosen::None => return true,
+            Chosen::Forced => self.forced(),
+            Chosen::These(own) => Some((own, false)),
+        };
+        let Some((number, is_sifted)) = number else { return false };
+        let speller = if let Some(file) = self.files.get(number) {
             self.speller(file, None)
         } else {
             let track = u8::try_from(number.saturating_sub(self.files.len())).ok();
             track.and_then(|own| self.speller(&self.film, Some(own)))
         };
-        self.open = own.and_then(|mut own| own.texts().is_ok().then_some((number, own)));
-        self.open.is_some()
+        self.open = speller.and_then(|mut own| own.texts().is_ok().then_some(own));
+        let is_there = self.open.is_some();
+        if is_there {
+            (self.chosen, self.is_sifted) = (own, is_sifted);
+        }
+        is_there
     }
 
     /// What they are called, those in files first.
@@ -336,7 +401,7 @@ impl Shelf {
 
     /// Has what is to be read or seen from a time on, if that is not known yet or soon not any more.
     fn look(&mut self, at: Offset, hear: &impl Fn(News)) -> Result<(), ()> {
-        let Some((_, own)) = &mut self.open else { return Ok(()) };
+        let Some(own) = &mut self.open else { return Ok(()) };
         let soon = at.nanos().saturating_add(EARLY);
         for _ in 0..=AHEAD {
             let first = self.known.front().is_some_and(|own| own.0 <= at);
@@ -366,8 +431,13 @@ impl Shelf {
                     hear(News::Cues(cues));
                     return Ok(());
                 }
-                Seen::Drawing(own) => {
+                Seen::Drawing(mut own) => {
                     self.is_drawn = true;
+                    if self.is_sifted
+                        && let Some(own) = &mut own
+                    {
+                        own.parts.retain(|own| own.is_forced);
+                    }
                     hear(News::Drawn { own: Span::new(from, until, own.as_ref()), is_next });
                 }
             }
@@ -428,6 +498,27 @@ mod tests {
         assert_eq!(beside(Path::new("/nowhere/at/all.mkv")), Vec::<PathBuf>::new());
     }
 
+    #[test]
+    fn forced_ones_are_looked_for_where_they_are_alone() {
+        let forced = |files: &[&str], own: &[(bool, bool)]| {
+            let mut shelf = Shelf::new("/nowhere".into(), "/nowhere/a.mkv".into());
+            shelf.files = files.iter().map(|own| Path::new("/nowhere").join(own)).collect();
+            let own = own.iter().map(|own| (own.0, own.1, None));
+            let own =
+                own.map(|(is_drawn, is_forced, language)| Listed { language, is_drawn, is_forced });
+            shelf.own = own.collect();
+            shelf.forced()
+        };
+        assert_eq!(forced(&[], &[]), None);
+        // Texts say nothing of it.
+        assert_eq!(forced(&["a.en.srt", "a.unforced.srt"], &[(false, false)]), None);
+        assert_eq!(forced(&["a.en.srt", "a.en.Forced.srt"], &[(true, true)]), Some((1, false)));
+        assert_eq!(forced(&["a.en.srt"], &[(true, false), (false, true)]), Some((2, false)));
+        // Pictures may, and each is looked at.
+        assert_eq!(forced(&["a.en.srt"], &[(false, false), (true, false)]), Some((2, true)));
+        assert_eq!(forced(&["a.srt", "a.en.sup"], &[(true, false)]), Some((1, true)));
+    }
+
     fn cue(from: u64, until: u64, place: Place) -> Cue {
         let (from, until) = (Offset::from_nanos(from), Offset::from_nanos(until));
         Cue { from, until, place, is_italic: false, colour: None, text: format!("{from:?}") }
@@ -455,7 +546,7 @@ mod tests {
         own.start(nowhere.clone(), nowhere, move |news| say.send(news).unwrap_or_default());
         let news = [(); 2].map(|()| heard.recv_timeout(Duration::from_secs(10)).unwrap());
         assert!(
-            matches!(&news, [News::Found(own), News::Chosen(None)] if own.is_empty()),
+            matches!(&news, [News::Found { names, has_forced: false }, News::Chosen(Chosen::None)] if names.is_empty()),
             "{news:?}"
         );
     }
@@ -500,7 +591,7 @@ mod tests {
         hear(&mut own, 100, 200, Some(5), false);
         assert_eq!(seen(&mut own, 35), None);
         assert_eq!(seen(&mut own, 150), Some(1));
-        own.hear(News::Chosen(None));
+        own.hear(News::Chosen(Chosen::None));
         assert_eq!(seen(&mut own, 150), None);
     }
 
@@ -508,11 +599,12 @@ mod tests {
     fn it_is_said_which_were_chosen_and_those_before_are_gone() {
         let mut own = Subtitles::default();
         assert_eq!(own.choices(), []);
-        own.hear(News::Found(vec!["en.srt".into(), "German".into()]));
+        let names = vec!["en.srt".into(), "German".into()];
+        own.hear(News::Found { names: names.clone(), has_forced: false });
         assert_eq!(own.choices(), Choice::numbered(["Subtitles off", "en.srt", "German"]));
         assert_eq!(own.chosen_key(), 0);
         own.hear(News::Cues(vec![cue(0, 9, Place::Bottom)]));
-        own.hear(News::Chosen(Some(1)));
+        own.hear(News::Chosen(Chosen::These(1)));
         assert_eq!(own.chosen_key(), 2);
         assert_eq!(own.shown(), [vec![Subtitle::new("Subtitles: German")], Vec::new()]);
         own.hear(News::Quiet);
@@ -520,5 +612,13 @@ mod tests {
         own.hear(News::Unreadable);
         assert_eq!(own.chosen_key(), 0);
         assert_eq!(own.shown()[0], [Subtitle::new("These subtitles cannot be read")]);
+        // Where some may be forced, the film begins with those, and nothing is said of it.
+        let mut own = Subtitles::default();
+        own.hear(News::Found { names, has_forced: true });
+        let all = ["Subtitles off", "Forced only", "en.srt", "German"];
+        assert_eq!((own.choices(), own.chosen_key()), (Choice::numbered(all), 1));
+        assert_eq!(own.shown()[0], []);
+        own.hear(News::Chosen(Chosen::These(1)));
+        assert_eq!(own.chosen_key(), 3);
     }
 }

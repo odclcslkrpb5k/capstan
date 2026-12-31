@@ -174,16 +174,38 @@ pub fn write_cues(cues: &[Cue], until: Offset) -> (Vec<u8>, Offset) {
     (all, until)
 }
 
-/// The languages of all subtitles there are, in the order of their numbers, as they lie where both can see them until the first question.
-#[must_use]
-pub fn write_languages(all: &[Option<Language>]) -> Vec<u8> {
-    all.iter().flat_map(|own| own.map_or([0; 3], |own| own.0)).collect()
+/// What a film says of some of its subtitles, for whoever is to choose.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub language: Option<Language>,
+    /// They are pictures. Of these each may say for itself whether it is forced.
+    pub is_drawn: bool,
+    /// They are only for what everybody is to understand, such as signs and speech in a foreign language: to be seen by whoever wants no others.
+    pub is_forced: bool,
 }
 
-/// What [`write_languages`] made. What is no language is as one that is not known.
+/// The bytes that each takes.
+pub const LISTED: usize = 4;
+
+/// What there is of subtitles, in the order of their numbers, as it lies where both can see it until the first question.
 #[must_use]
-pub fn read_languages(bytes: &[u8]) -> Vec<Option<Language>> {
-    bytes.as_chunks::<3>().0.iter().map(|own| Language::new(*own)).collect()
+pub fn write_listed(all: &[Listed]) -> Vec<u8> {
+    let own = |own: &Listed| {
+        let [a, b, c] = own.language.map_or([0; 3], |own| own.0);
+        [a, b, c, u8::from(own.is_drawn) | u8::from(own.is_forced) << 1]
+    };
+    all.iter().flat_map(own).collect()
+}
+
+/// What [`write_listed`] made. What is no language is as one that is not known.
+#[must_use]
+pub fn read_listed(bytes: &[u8]) -> Vec<Listed> {
+    let own = |[a, b, c, flags]: &[u8; LISTED]| Listed {
+        language: Language::new([*a, *b, *c]),
+        is_drawn: flags & 1 != 0,
+        is_forced: flags & 2 != 0,
+    };
+    bytes.as_chunks().0.iter().map(own).collect()
 }
 
 /// What [`write_cues`] made.
@@ -262,11 +284,15 @@ mod tests {
     }
 
     #[test]
-    fn languages_arrive_as_they_were_sent() {
-        let all = [Language::new(*b"deu"), None, Language::new(*b"eng")];
-        let bytes = write_languages(&all);
-        assert_eq!(read_languages(&bytes), all);
-        assert_eq!(read_languages(b"\x1b[2deu"), [None, all[0]]);
+    fn what_there_is_arrives_as_it_was_sent() {
+        let own = |letters, is_drawn, is_forced| {
+            let language = Language::new(letters);
+            Listed { language, is_drawn, is_forced }
+        };
+        let all = [own(*b"deu", false, true), own([0; 3], false, false), own(*b"eng", true, false)];
+        let bytes = write_listed(&all);
+        assert_eq!(read_listed(&bytes), all);
+        assert_eq!(read_listed(b"\x1b[2\0deu\x02"), [all[1], all[0]]);
     }
 
     #[test]

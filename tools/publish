@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Makes the gate's build of HEAD a release on GitHub, named by 12 digits of its commit: what install.sh fetches. For whoever maintains it, on the
+# host, where gh is signed in:
+#
+#   tools/publish NOTES-FILE              what is new, for those who use it
+#   tools/publish --dry-run NOTES-FILE    all but the release
+{
+set -euo pipefail
+shopt -s inherit_errexit
+cd "$(dirname "$0")/.."
+repo=odclcslkrpb5k/capstan
+# The system that it is installed on in a trial: the newest long-term Ubuntu, with nothing in it.
+clean=ubuntu:26.04
+die() { printf 'publish: %s\n' "$*" >&2; exit 1; }
+
+is_dry=0
+if [[ ${1:-} == --dry-run ]]; then is_dry=1; shift; fi
+notes=${1:?tools/publish needs a file with what is new}
+[[ -s $notes ]] || die "$notes has nothing in it"
+[[ -z $(git status --porcelain) ]] || die "the tree is not as it was committed"
+full=$(git rev-parse HEAD)
+hash=${full:0:12}
+# The gate notes which programs it has tried. A planted bug may have been built there since.
+record=.cache/gate/$(git rev-parse 'HEAD^{tree}')
+[[ -s $record ]] || die "the gate has not passed for $hash"
+sha256sum --quiet --strict -c "$record" || die "the programs are not those of the gate any more: run it again"
+git fetch -q origin main
+git merge-base --is-ancestor HEAD origin/main || die "$hash is not on origin/main"
+if gh release view "$hash" --repo "$repo" >/dev/null 2>&1; then die "there is a release $hash already"; fi
+
+dist=.cache/dist/$hash
+tools/pack "$dist"
+# As somebody has it who has only the release: a library that is only where it is built would be missing here. The player has no screen there, and says how it
+# is called; the helper has no player, and ends.
+# shellcheck disable=SC2016 # for the shell in the container
+docker run --rm --network none -v "$PWD/$dist:/dist:ro" -v "$PWD/install.sh:/install.sh:ro" -e CAPSTAN_FROM=/dist "$clean" bash -ec '
+  bash /install.sh
+  own=$(dirname "$(readlink -f "$HOME/.local/bin/capstan")")
+  for file in capstan capstan-helper capstan-helper-v3; do
+    if ldd "$own/$file" | grep "not found"; then exit 1; fi
+  done
+  "$HOME/.local/bin/capstan" 2>&1 | grep "^usage: capstan"
+  bash /install.sh --uninstall
+  [[ ! -e $own ]]' || die "it cannot be installed on $clean"
+
+# shellcheck disable=SC2016 # those are signs of Markdown
+{
+  cat "$notes"
+  printf '\nInstall it, or bring it up to date (Ubuntu 26.04 or newer, on x86_64):\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | bash\n```\n' "$repo"
+  printf '\nBuilt from %s with all formats; every check passed.\n' "$full"
+} >"$dist/notes.md"
+if ((is_dry)); then
+  printf 'publish: %s could be released from %s\n' "$hash" "$dist"
+  exit 0
+fi
+gh release create "$hash" --repo "$repo" --target "$full" --latest --title "Capstan $hash" --notes-file "$dist/notes.md" \
+  "$dist/capstan-x86_64-linux.tar.gz" "$dist/SHA256SUMS"
+printf 'publish: released %s\n' "$hash"
+exit
+}

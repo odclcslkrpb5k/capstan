@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Puts the gate's release build into the files of a release, for install.sh: tools/pack DIR
+{
+set -euo pipefail
+shopt -s inherit_errexit
+cd "$(dirname "$0")/.."
+
+to=${1:?tools/pack needs a folder}
+built=${CARGO_TARGET_DIR:-.cache/target}/release
+name=capstan-x86_64-linux
+mkdir -p "$to"
+whole=$(mktemp -d)
+trap 'rm -rf "$whole"' EXIT
+own=$whole/$name
+# As tools/install wants them, which is in there: a release is installed as a build is.
+mkdir -p "$own/programs/newer" "$own/data" "$own/tools"
+# With their times, by which tools/install sees that they were built together.
+cp -p "$built/capstan" "$built/capstan-helper" "$built/capstan-chip" "$own/programs/"
+cp -p "$built/newer/capstan-helper-v3" "$own/programs/newer/"
+cp data/capstan.desktop.in data/capstan.svg "$own/data/"
+cp tools/install "$own/tools/"
+cp LICENSE THIRD-PARTY-NOTICES.md "$own/"
+tar -C "$whole" --owner=0 --group=0 --sort=name -czf "$to/$name.tar.gz" "$name"
+(cd "$to" && sha256sum "$name.tar.gz" >SHA256SUMS)
+exit
+}

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use capstan_keeper::{Seen, Speller, Why};
-use capstan_talk::{Cue, Drawing, Language, Place, Reason};
+use capstan_talk::{Cue, Drawing, Language, Listed, Place, Reason};
 use capstan_time::Offset;
 
 /// A file that is gone with the test.
@@ -94,8 +94,12 @@ fn a_film_has_the_texts_that_were_put_into_it() {
 fn every_track_of_texts_has_its_language() {
     let film = Film::new("languages.mkv", &bytes(include_str!("../films/texts.mkv.hex")));
     for wanted in [None, Some(0), Some(1)] {
-        let own = film.read(wanted).languages();
-        assert_eq!(own, Ok([b"eng", b"deu"].map(|own| Language::new(*own)).to_vec()));
+        let own = film.read(wanted).listed();
+        let wanted = [b"eng", b"deu"].map(|own| {
+            let language = Language::new(*own);
+            Listed { language, is_drawn: false, is_forced: false }
+        });
+        assert_eq!(own, Ok(wanted.to_vec()));
     }
 }
 

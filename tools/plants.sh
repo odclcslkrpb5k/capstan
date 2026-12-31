@@ -240,9 +240,9 @@ plant_text_past_its_end() { sed -i 's/ \&\& self.at < own.until);$/ \&\& self.at
 plant_subtitles_of_another_film() { sed -i 's/^            \&\& rest.is_some_and(|own| own.first() == Some(\&b.\..))$/            \&\& rest.is_some_and(|own| !own.is_empty())/' "$subtitles"; }
 plant_subtitles_stay_behind() { sed -i 's/^                self.subtitles.see(at);$/                self.subtitles.see(at.min(Offset::default()));/' "$player"; }
 plant_average_rounded_wrong() { sed -i 's/factor: (1_u64 << Self::POINT).div_ceil(count) }$/factor: (1_u64 << Self::POINT).div_euclid(count) }/' "$paint_scale"; }
-plant_subtitles_one_off() { sed -i 's/^        own.map_or(0, |own| own.saturating_add(1))$/        own.unwrap_or(0)/' "$subtitles"; }
+plant_subtitles_one_off() { sed -i 's/^        own.and_then(|own| u64::try_from(own).ok()).unwrap_or(0)$/        own.and_then(|own| u64::try_from(own).ok()).map_or(0, |own| own.saturating_sub(1))/' "$subtitles"; }
 plant_subtitles_named_alike() { sed -i 's/^            Some(own) if count(all.len()) == 1 => own.clone(),$/            Some(own) if count(all.len()) >= 1 => own.clone(),/' "$words"; }
-plant_languages_of_none() { sed -i 's/^    shared.write_all_at(&texts.languages(), 0)?;$/    texts.languages();/' "$helper_main"; }
+plant_languages_of_none() { sed -i 's/^    shared.write_all_at(&texts.listed(), 0)?;$/    texts.listed();/' "$helper_main"; }
 plant_chip_believed() { sed -i 's/^            if !D::is_same(&ours, &made) {$/            if D::is_same(\&made, \&ours) \&\& !D::is_same(\&ours, \&made) {/' "$chip"; }
 plant_steps_of_colours_twice() { sed -i 's/^    let colour_steps = \[blue.checked_sub(steps.0)?,/    let colour_steps = [blue,/' "$chip_hevc"; }
 plant_made_of_what_never_was() { sed -i 's/^        self.run.is_sound(sample)$/        self.run.is_sound(sample) || sample > 0/' "$chip"; }
@@ -357,3 +357,10 @@ plant_next_file_only_once() { sed -i 's/^            own @ (After::Nothing | Aft
 plant_sound_goes_on_at_another_speed() { sed -i 's/^                    (is_like \&\& is_alone).then_some/                    (is_like || is_alone).then_some/' crates/sound/src/deck.rs; }
 plant_next_film_whatever_is_wanted() { sed -i 's/filter(|own| own.number == number)?;$/filter(|own| own.number >= number)?;/' "$pace"; }
 plant_sound_waits_for_no_picture() { sed -i 's/^        let is_alone = !tracks.iter().any(|own| own.kind == Kind::Picture);$/        let is_alone = !tracks.is_empty();/' crates/helper/src/sound.rs; }
+plant_all_shown_as_forced() { sed -i 's/own.parts.retain(|own| own.is_forced);$/own.parts.retain(|own| own.is_forced || !own.dots.is_empty());/' crates/app/src/subtitles.rs; }
+plant_forced_file_not_known() { sed -i 's/^            let name = after(own, &self.film).to_lowercase();$/            let name = after(own, \&self.film);/' crates/app/src/subtitles.rs; }
+plant_forced_not_offered() { sed -i 's/^        let forced = self.has_forced.then_some(Chosen::Forced);$/        let forced = self.names.is_empty().then_some(Chosen::Forced);/' crates/app/src/subtitles.rs; }
+plant_forced_flag_lost() { sed -i 's/^        is_forced: flags & 2 != 0,$/        is_forced: flags \& 4 != 0,/' crates/talk/src/texts.rs; }
+plant_notices_out_of_date() { sed -i 's/^| bitflags | .*/| bitflags | 1.0.0 | MIT |/' THIRD-PARTY-NOTICES.md; }
+plant_damaged_release_installed() { sed -i 's/ || die "the download is damaged. Nothing was changed"$/ || true/' install.sh; }
+plant_release_without_newer_helper() { sed -i 's/^cp -p ".built\/newer\/capstan-helper-v3" .*/true/' tools/pack; }

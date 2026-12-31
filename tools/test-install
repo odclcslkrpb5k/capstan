@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the release build into a throwaway folder and removes it again. In between: the desktop entry is valid and names the program, the
 # player that was installed starts the helper that came with it, a second version takes over and the first stays for those that run,
-# the third takes the first away, and at the end nothing is left. A step of the gate, after the release build.
+# the third takes the first away, and at the end nothing is left. The files of a release install the same, and not if they are damaged. A step of the gate, after the release build.
 {
 set -euo pipefail
 shopt -s inherit_errexit nullglob
@@ -81,6 +81,21 @@ done
 HOME=$prefix/home tools/install --prefix "$root" --uninstall >/dev/null
 left=$(find "$root" ! -type d ! -name mimeinfo.cache)
 [[ -z $left && ! -e $root/lib/capstan ]] || fail "uninstalling left $left"
+
+# As a release: the same programs, and nothing of files that did not come whole.
+tools/pack "$prefix/release"
+from_release() { HOME=$prefix/home CAPSTAN_FROM=$prefix/release ./install.sh --prefix "$root" "$@" >/dev/null 2>&1; }
+from_release || fail "the files of a release cannot be installed"
+beside=$(dirname "$(readlink -f "$root/bin/capstan")")
+for own in capstan capstan-helper capstan-chip newer/capstan-helper-v3; do
+  is_beside "$built/$own" || fail "a release has another $own, or none"
+done
+from_release --uninstall || fail "the files of a release cannot take it away"
+[[ ! -e $root/bin/capstan ]] || fail "the files of a release took nothing away"
+# Packed anew, so that it can be unpacked, and only the sums know that it is another: tar refuses a byte too many by itself.
+gzip -dc "$prefix/release/capstan-x86_64-linux.tar.gz" | gzip -1 >"$prefix/other.tar.gz"
+mv "$prefix/other.tar.gz" "$prefix/release/capstan-x86_64-linux.tar.gz"
+if from_release || [[ -e $root/bin/capstan ]]; then fail "a damaged release was installed"; fi
 
 # A program of that name from elsewhere stays as it is.
 printf 'other\n' >"$root/bin/capstan"

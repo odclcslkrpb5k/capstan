@@ -401,7 +401,10 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   the same helper decodes them and hands over dots of 256 colours at the most, of one change at a time and until when it holds, and the player refuses what does not
   fit its frame, its colours or a disc's limits (Engineer). The window's toolkit blends them onto the film. A frame of 16 by 9 lies in the middle of a film of
   another shape, as copies have the black cut off; a DVD's is as large as the film), installing (from a checkout done 2026-12-27, `tools/install`: the player and its helper are put in place as a pair, and
-  the pair before stays for players that still run), releases. Whether a release has the formats under patents is the owner's to decide.
+  the pair before stays for players that still run), releases (2026-12-31: `tools/publish` makes one of the gate's build, named by its commit, and `install.sh` fetches the latest). A release has all formats, those that may be
+  under patents too (owner, 2026-12-31). `tools/publish` refuses programs that are not, byte for byte, those that the gate tried (Engineer), and installs them first on an Ubuntu that has nothing else
+  (Engineer). A download that did not come whole changes nothing. **What the sums do not help against** is somebody who has the account that releases are made with (Administer: they are from the same place,
+  and signatures would need a key that every user gets from elsewhere). The licences of all that is linked go with it, and the gate sees that they are current.
   What is known of a film (done 2026-12-27: `i`; any of it, or all, can be copied, by keys, buttons or the menu of a row): its format, profile, level, sizes, colours, light, rates and times, and its own notes, with the place where it was made. A third
   helper reads that when it is asked for, and ends with the answer (Eliminate: opening a film takes no longer for it, and whatever it breaks over, the film goes on).
   It is text, of 256 KiB at the most, and it may be anybody's: the player checks that it is UTF-8 and shows signs that are invisible, turn the direction of writing or

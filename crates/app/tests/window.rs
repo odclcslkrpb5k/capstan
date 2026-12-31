@@ -853,12 +853,16 @@ mod window {
         };
         let [v, r, home, right] = [0x76, 0x72, 0xff50, 0xff53];
         see("none before any are wanted", None);
+        // But the other one is forced, five seconds on, at (9, 5) and of 22 by 10 dots.
+        screen.key(right);
+        see("the forced one", Some([5, 19, 5, 17]));
+        screen.key(home);
+        see("none at the beginning", None);
         screen.key(v);
         see("the box", Some([19, 43, 67, 87]));
         // Clockwise: what was below is on the left.
         screen.key(r);
         see("the box, turned", Some([12, 32, 19, 43]));
-        // Five seconds on there is another, at (9, 5) and of 22 by 10 dots.
         screen.key(right);
         see("the other one, turned", Some([83, 94, 5, 19]));
         screen.key(home);

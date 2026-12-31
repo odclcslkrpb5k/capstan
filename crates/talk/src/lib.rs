@@ -24,8 +24,8 @@ pub use sound::{
     Language, Listen, Rate, SOUND, Told, Track,
 };
 pub use texts::{
-    Cue, Cued, LONGEST_CUE, LONGEST_CUES, Look, MOST_CUES, Place, TEXT, read_cues, read_languages,
-    write_cues, write_languages,
+    Cue, Cued, LISTED, LONGEST_CUE, LONGEST_CUES, Listed, Look, MOST_CUES, Place, TEXT, read_cues,
+    read_listed, write_cues, write_listed,
 };
 
 /// The length of every message, in bytes: the longest, a [`Answer::Shown`], and some room.

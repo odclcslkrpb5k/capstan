@@ -8,8 +8,8 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use capstan_talk::{
-    Cue, Cued, Drawing, LENGTH, LONGEST_CUE, LONGEST_FRAME, Language, Look, MOST_CUES, MOST_DOTS,
-    Part, Place, Reason, write_cues, write_drawing, write_languages,
+    Cue, Cued, Drawing, LENGTH, LONGEST_CUE, LONGEST_FRAME, Language, Listed, Look, MOST_CUES,
+    MOST_DOTS, Part, Place, Reason, write_cues, write_drawing, write_listed,
 };
 use capstan_time::Offset;
 use paranoid_film::{Film, Kind, Reader, Shown, Track};
@@ -54,7 +54,7 @@ pub(crate) struct Texts<'a> {
     /// What the player is told of them.
     its: Cued,
     /// Of all that there are.
-    languages: Vec<Option<Language>>,
+    listed: Vec<Listed>,
 }
 
 enum Way<'a> {
@@ -116,7 +116,7 @@ impl<'a> Texts<'a> {
         let time = |own: u64| Offset::from_nanos(own.saturating_mul(THOUSANDTH));
         let cues = own.cues.iter().map(|own| cue(&own.text, time(own.from), time(own.until)));
         let its = Cued::Texts { number: 0, count: 1, language: None };
-        Ok(Self { way: Way::File(cues.collect()), its, languages: vec![None] })
+        Ok(Self { way: Way::File(cues.collect()), its, listed: vec![Listed::default()] })
     }
 
     fn of_film(index: Index<'a>, wanted: Option<u8>) -> Result<Self, Reason> {
@@ -130,13 +130,18 @@ impl<'a> Texts<'a> {
         if known.is_empty() {
             return Err(Reason::NoFilm);
         }
-        let languages = known.iter().map(|own| own.1.language.and_then(Language::new)).collect();
+        let listed = known.iter().map(|(_, own, decoder)| Listed {
+            language: own.language.and_then(Language::new),
+            is_drawn: matches!(decoder, Speller::Pictures(_)),
+            is_forced: false,
+        });
+        let listed = listed.collect();
         let (track, own, decoder) = known.swap_remove(which);
         let number = u8::try_from(which).unwrap_or(0);
         let its = Cued::Texts { number, count, language: own.language.and_then(Language::new) };
         let guide = tracks.iter().position(|own| own.kind == Kind::Picture).unwrap_or(track);
         let own = Own { index, track, decoder, guide, window: None };
-        Ok(Self { way: Way::Film(Box::new(own)), its, languages })
+        Ok(Self { way: Way::Film(Box::new(own)), its, listed })
     }
 
     pub(crate) fn its(&self) -> Cued {
@@ -144,8 +149,8 @@ impl<'a> Texts<'a> {
     }
 
     /// As they are to lie where the player sees them.
-    pub(crate) fn languages(&self) -> Vec<u8> {
-        write_languages(&self.languages)
+    pub(crate) fn listed(&self) -> Vec<u8> {
+        write_listed(&self.listed)
     }
 
     /// Answers until the player goes away.
