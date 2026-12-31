@@ -2,6 +2,7 @@
 # What no tool checks about the manifests: every outside version is an exact pin (TC-3), a git
 # dependency names a full commit, and a member only inherits what the root pins. No crate is
 # missing from the panic inventory unnoticed (AD-2), and no dependency is without its reasons (TC-7).
+# The planted bugs are in enough parts for GitHub.
 {
 set -euo pipefail
 IFS=$'\n\t'
@@ -43,6 +44,14 @@ while IFS= read -r name; do
   fi
 done < <(sed -n '/^\[workspace\.dependencies\]/,/^\[workspace\.lints/s/^\([A-Za-z0-9_-]*\) *=.*/\1/p' Cargo.toml |
   grep -vE '^(capstan|paranoid)-')
+# So many planted bugs end within the hour that a job on GitHub has: 25, at almost two minutes each on a slow machine, did not (2026-12-31).
+most=20
+plants=$(grep -cE '^[a-z0-9_]+[|]' tools/plants.txt)
+parts=$(sed -n 's/^ *part: \[\(.*\)\]$/\1/p' .github/workflows/*.yml | tr ',' '\n' | grep -c '[0-9]' || true)
+if ((plants > parts * most)); then
+  printf '.github/workflows: %d planted bugs in %d parts are more than %d in each: add parts\n' "$plants" "$parts" "$most"
+  bad=1
+fi
 if ((bad)); then exit 1; fi
 printf 'every version is pinned, and every crate and dependency accounted for\n'
 exit

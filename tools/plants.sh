@@ -347,3 +347,4 @@ plant_window_waits_for_a_picture() { sed -i 's/^                self.window(prog
 plant_later_real_not_known() { sed -i 's/^            b"rv30" | b"rv40" =>/            b"rv30" | b"rv41" =>/' crates/helper/src/codec.rs; }
 plant_real_not_known() { sed -i 's/^            b"cook" | b"28_8" | b"14_4" /            b"cook" | b"28_8" | b"14.4" /' crates/helper/src/voice.rs; }
 plant_real_second_not_made_ready() { sed -i 's/^const LEAD_OF_SPEECH: u32 = 150 \* 160;/const LEAD_OF_SPEECH: u32 = 5 * 160;/' crates/helper/src/voice.rs; }
+plant_too_many_plants_in_a_part() { sed -i 's/^        part: .*/        part: [0, 1]/' .github/workflows/*.yml; }
