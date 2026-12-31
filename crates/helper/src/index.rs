@@ -88,6 +88,19 @@ impl<'a> Index<'a> {
         load((self.file, self.length), self.film(), (track, number), bytes)
     }
 
+    /// Reads so many bytes of a sample from a place in it on, or as many as there are. Only of films that are not in packets.
+    pub(crate) fn load_part(
+        &self,
+        (track, number): (usize, usize),
+        (from, long): (u64, u64),
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), Reason> {
+        let sample = self.film().sample(track, number).ok_or(Reason::Damaged)?;
+        let at = sample.at.saturating_add(from);
+        let end = sample.at.saturating_add(sample.size.into()).min(self.length);
+        read(self.file, at, end.saturating_sub(at).min(long), bytes)
+    }
+
     /// Reads on by one step. What is wrong with the file ends what is known, and is said.
     fn feed(&mut self) -> Result<Option<paranoid_film::Error>, Reason> {
         feed((self.file, self.length), self.window.as_mut().unwrap_or(&mut self.head))

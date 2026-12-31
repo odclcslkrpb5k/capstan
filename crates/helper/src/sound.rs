@@ -18,6 +18,7 @@ use paranoid_film::{Film, Kind};
 use crate::contained;
 use crate::halves::Halves;
 use crate::index::{Index, Most};
+use crate::stream::Next;
 use crate::voice::{After, Heard, Voice};
 
 /// Left and right, at one moment.
@@ -101,6 +102,8 @@ pub(crate) struct Sound<'a> {
     ready: VecDeque<Piece>,
     /// Where the block begins that would go on from the last one.
     at: Option<i64>,
+    /// The last block is silent only as decoding has not come so far yet.
+    is_late: bool,
 }
 
 impl<'a> Sound<'a> {
@@ -130,7 +133,10 @@ impl<'a> Sound<'a> {
         let said = own.sound.map_or(0, |own| own.rate);
         let rate = first_rate(&index, track, &mut voice).filter(|own| Halves::new(*own).is_some());
         let (halves, rate) = Halves::new(rate.unwrap_or(said)).ok_or(Reason::Unsupported)?;
-        if matches!(voice, Voice::Pieces(_)) && halves.from() != rate.get() {
+        if let Voice::Stream(own) = &mut voice {
+            own.open(|from, long, bytes| index.load_part((track, 0), (from, long), bytes))?;
+        }
+        if matches!(voice, Voice::Pieces(_) | Voice::Stream(_)) && halves.from() != rate.get() {
             // Of those nobody has files.
             return Err(Reason::Unsupported);
         }
@@ -158,6 +164,7 @@ impl<'a> Sound<'a> {
             begun: VecDeque::new(),
             ready: VecDeque::new(),
             at: None,
+            is_late: false,
         };
         Ok(own)
     }
@@ -222,6 +229,7 @@ impl<'a> Sound<'a> {
             self.go(from)?;
         }
         self.at = Some(until);
+        self.is_late = false;
         let mut packets = 0..PACKETS.saturating_add(mem::take(&mut self.behind));
         loop {
             while let Some(piece) = self.ready.front().filter(|own| own.from < until) {
@@ -253,8 +261,40 @@ impl<'a> Sound<'a> {
         }
     }
 
+    /// Whether the last block has to be asked for again, as decoding has not come so far yet: each time it does.
+    pub(crate) fn is_late(&self) -> bool {
+        self.is_late
+    }
+
+    /// What this one learns of where to begin in a stream, another of the same file knows too from now on.
+    pub(crate) fn share(&mut self, other: &Self) {
+        if let (Voice::Stream(own), Voice::Stream(other)) = (&mut self.voice, &other.voice) {
+            own.share(other);
+        }
+    }
+
+    /// Decodes a stream from where it is, up to what is wanted.
+    fn flow(&mut self) -> Result<bool, Reason> {
+        let wanted = self.wanted();
+        let Voice::Stream(own) = &mut self.voice else { return Ok(false) };
+        let (index, track) = (&self.index, self.track);
+        let read =
+            |from, long, bytes: &mut Vec<u8>| index.load_part((track, 0), (from, long), bytes);
+        match own.next(wanted, read)? {
+            Next::Sound(from, all) => self.ready.push_back(Piece { from, all }),
+            Next::Late => self.is_late = true,
+            Next::End => {}
+        }
+        Ok(!self.ready.is_empty())
+    }
+
     /// Begins anew, some packets before a place: a decoder needs those for the first that is wanted.
     fn go(&mut self, from: i64) -> Result<(), Reason> {
+        if let Voice::Stream(own) = &mut self.voice {
+            self.ready.clear();
+            own.go(from);
+            return Ok(());
+        }
         self.voice.reset();
         self.halves.reset();
         (self.given, self.begun) = (0, VecDeque::new());
@@ -353,6 +393,9 @@ impl<'a> Sound<'a> {
 
     /// Decodes the next packet. False where there is none.
     fn decode(&mut self) -> Result<bool, Reason> {
+        if matches!(self.voice, Voice::Stream(_)) {
+            return self.flow();
+        }
         if self.go_on()? {
             return Ok(true);
         }
@@ -464,7 +507,7 @@ fn packet(
 
 /// Samples a second, by the first frames. None where they do not tell.
 fn first_rate(index: &Index<'_>, track: usize, voice: &mut Voice) -> Option<u32> {
-    if matches!(voice, Voice::Pieces(_)) {
+    if matches!(voice, Voice::Pieces(_) | Voice::Stream(_)) {
         // Its files say it, and its frames are long.
         return None;
     }

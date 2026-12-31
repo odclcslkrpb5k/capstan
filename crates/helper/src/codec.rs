@@ -15,6 +15,7 @@ use paranoid_film::Track;
 use crate::alone::{Alone, Made};
 #[cfg(feature = "chip")]
 use crate::chip::{ChipRun, Shared};
+use crate::vp6;
 
 /// The most work for one picture, in about a nanosecond each: ten minutes on one thread. A wish that
 /// replaces this one ends it sooner.
@@ -39,6 +40,8 @@ pub(crate) enum Codec {
     /// `RealVideo` 1 and 2.
     Real,
     Theora,
+    /// On2's, of later films of Flash and older ones in AVI.
+    Vp6,
     Vp8,
     Vp9,
     ProRes,
@@ -68,6 +71,7 @@ impl Codec {
             b"flv1" => Some(Self::Flash),
             b"rv10" | b"rv20" => Some(Self::Real),
             b"theo" => Some(Self::Theora),
+            b"vp60" | b"vp61" | b"vp62" | b"vp6f" | b"vp6a" => Some(Self::Vp6),
             // As Matroska has them, or MP4; and as IVF does.
             b"vp08" | b"vp80" => Some(Self::Vp8),
             b"vp09" | b"vp90" => Some(Self::Vp9),
@@ -105,6 +109,7 @@ impl Codec {
             | Self::Mpeg
             | Self::Flash
             | Self::Theora
+            | Self::Vp6
             | Self::Vp8
             | Self::Vp9
             | Self::ProRes
@@ -116,7 +121,7 @@ impl Codec {
     pub(crate) fn frames(self) -> u64 {
         match self {
             Self::Av1 => 9,
-            Self::Mpeg | Self::Mpeg4 | Self::Flash | Self::Real | Self::Theora => 3,
+            Self::Mpeg | Self::Mpeg4 | Self::Flash | Self::Real | Self::Theora | Self::Vp6 => 3,
             Self::Vp8 | Self::Vp9 => 4,
             Self::ProRes | Self::Dv => 1,
             #[cfg(feature = "h264")]
@@ -183,6 +188,11 @@ impl Codec {
                     .map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
                 Ok(Run::Theora(Box::new(run)))
             }
+            Self::Vp6 => {
+                let limits =
+                    paranoid_vp6::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                Ok(Run::Vp6(Box::new(vp6::Film::new(limits, track.codec, track.size))))
+            }
             Self::Vp8 => {
                 let limits =
                     paranoid_vp8::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
@@ -229,22 +239,7 @@ impl Codec {
             #[cfg(feature = "realvideo")]
             Self::LaterReal => later_real(track, max_pixels),
             #[cfg(feature = "vc1")]
-            Self::Wmv9 | Self::Vc1 => {
-                let limits =
-                    paranoid_vc1::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
-                // It has no use for more than one thread.
-                let mut run = paranoid_vc1::Run::new(limits);
-                match (track.setup(*b"priv"), self) {
-                    (Some(own), Self::Wmv9) => run
-                        .setup_simple(own, track.size)
-                        .map_err(|error| error.why().unwrap_or(Reason::Damaged))?,
-                    // Its samples may say it better, and mostly say it all again.
-                    (Some(own), _) => run.setup(own).unwrap_or_default(),
-                    (None, Self::Wmv9) => return Err(Reason::Damaged),
-                    (None, _) => {}
-                }
-                Ok(Run::Vc1(Box::new(run)))
-            }
+            Self::Wmv9 | Self::Vc1 => windows(self, track, max_pixels),
         }
     }
 }
@@ -276,6 +271,7 @@ why!(paranoid_av1::Error);
 why!(paranoid_mpeg2::Error);
 why!(paranoid_mpeg4::Error);
 why!(paranoid_theora::Error);
+why!(paranoid_vp6::Error);
 why!(paranoid_vp8::Error);
 why!(paranoid_vp9::Error);
 why!(paranoid_prores::Error);
@@ -298,6 +294,23 @@ fn later_real(track: &Track, max_pixels: u64) -> Result<Run, Reason> {
     Ok(Run::Real(Box::new(run)))
 }
 
+/// A decoder of what Windows has. It has no use for more than one thread.
+#[cfg(feature = "vc1")]
+fn windows(codec: Codec, track: &Track, max_pixels: u64) -> Result<Run, Reason> {
+    let limits = paranoid_vc1::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+    let mut run = paranoid_vc1::Run::new(limits);
+    match (track.setup(*b"priv"), codec) {
+        (Some(own), Codec::Wmv9) => run
+            .setup_simple(own, track.size)
+            .map_err(|error| error.why().unwrap_or(Reason::Damaged))?,
+        // Its samples may say it better, and mostly say it all again.
+        (Some(own), _) => run.setup(own).unwrap_or_default(),
+        (None, Codec::Wmv9) => return Err(Reason::Damaged),
+        (None, _) => {}
+    }
+    Ok(Run::Vc1(Box::new(run)))
+}
+
 /// What is still to be decoded for a picture.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Needs {
@@ -312,6 +325,7 @@ pub(crate) enum Run {
     Mpeg(Box<paranoid_mpeg2::Run>),
     Mpeg4(Box<paranoid_mpeg4::Run>),
     Theora(Box<paranoid_theora::Run>),
+    Vp6(Box<vp6::Film>),
     Vp8(Box<paranoid_vp8::Run>),
     Vp9(Box<paranoid_vp9::Run>),
     /// Those whose pictures each stand alone.
@@ -338,6 +352,7 @@ macro_rules! each {
             Self::Mpeg($run) => $does,
             Self::Mpeg4($run) => $does,
             Self::Theora($run) => $does,
+            Self::Vp6($run) => $does,
             Self::Vp8($run) => $does,
             Self::Vp9($run) => $does,
             Self::Alone($run) => $does,
@@ -392,7 +407,12 @@ impl Run {
             Self::Hevc(run) => run.read_ahead(pictures),
             Self::Vp9(run) => run.read_ahead(pictures),
             // These do not have it. Each is named, so that one that gets it is not forgotten.
-            Self::Mpeg(_) | Self::Mpeg4(_) | Self::Theora(_) | Self::Vp8(_) | Self::Alone(_) => {}
+            Self::Mpeg(_)
+            | Self::Mpeg4(_)
+            | Self::Theora(_)
+            | Self::Vp6(_)
+            | Self::Vp8(_)
+            | Self::Alone(_) => {}
             #[cfg(feature = "chip")]
             Self::Chip(_) => {}
             #[cfg(all(feature = "chip", feature = "hevc"))]
@@ -416,6 +436,7 @@ impl Run {
             Self::Av1(_)
             | Self::Mpeg(_)
             | Self::Theora(_)
+            | Self::Vp6(_)
             | Self::Vp8(_)
             | Self::Vp9(_)
             | Self::Alone(_) => Some(sample),
@@ -485,6 +506,10 @@ impl Run {
             Self::Theora(run) => run
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Theora))
+                .map_err(Why::why),
+            Self::Vp6(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Vp6))
                 .map_err(Why::why),
             Self::Vp8(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -570,6 +595,7 @@ pub(crate) enum Picture {
     Mpeg(paranoid_mpeg2::Picture),
     Mpeg4(paranoid_mpeg4::Picture),
     Theora(paranoid_theora::Picture),
+    Vp6(paranoid_vp6::Picture),
     Vp8(paranoid_vp8::Picture),
     Vp9(paranoid_vp9::Picture),
     Alone(Arc<Made>),
@@ -664,6 +690,7 @@ impl Picture {
                 })
             }
             Self::Theora(own) => of_theora(own, colour),
+            Self::Vp6(own) => of_vp6(own, colour),
             Self::Vp8(own) => of_vp8(own, colour),
             Self::Vp9(own) => of_vp9(own, colour),
             Self::Alone(own) => own.to_paint(colour),
@@ -821,6 +848,31 @@ fn of_theora(
         full: false,
         // Amid their pixels (4.4), as those of MPEG-1.
         place: Place::Middle,
+        fields: Fields::One,
+    })
+}
+
+/// [`Picture::to_paint`] for a picture of VP6.
+fn of_vp6(
+    own: &paranoid_vp6::Picture,
+    colour: impl Fn(Colour) -> Colour,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let (light, colours) = parts(&own.planes, |own| Plane {
+        width: own.width,
+        height: own.height,
+        samples: Samples::Narrow(&own.samples),
+    })?;
+    Ok(capstan_paint::Picture {
+        light,
+        colours,
+        halved: (true, true),
+        depth: 8,
+        // One way only, as its decoder says.
+        colour: older(&colour),
+        full: false,
+        // As those of VP8, which is made after it.
+        place: Place::Middle,
+        // (It may have two fields in a picture, but not say which comes first.)
         fields: Fields::One,
     })
 }

@@ -268,7 +268,11 @@ impl<'a> Film<'a> {
             return Err(Reason::NoFilm);
         }
         let turn = Turn { quarters: own.turn, is_mirrored: own.is_mirrored };
-        let of_file = own.crop.map_or(own.size, |own| (own.width, own.height));
+        let stored = match own.size {
+            (0, _) | (_, 0) => size_of_first(&index, (track, own), codec)?,
+            said => said,
+        };
+        let of_file = own.crop.map_or(stored, |own| (own.width, own.height));
         let size = seen(of_file, own.pixel, turn).ok_or(Reason::TooMuch)?;
         let number = |own: u16| u8::try_from(own).unwrap_or(NOT_SAID);
         let mut colour = own.colour.map_or(Colour::UNSAID, |own| Colour {
@@ -286,7 +290,6 @@ impl<'a> Film<'a> {
             height: place(own.height),
         });
         let look = Look { turn, part, is_later: false, colour };
-        let stored = own.size;
         let (second, shown) = (own.second, (own.starts, own.ends));
         let order = (own.is_counted && codec.is_out_of_order()).then(RefCell::default);
         let is_shapeless = codec == Codec::Dv && own.pixel == (1, 1);
@@ -876,7 +879,7 @@ impl<'a> Film<'a> {
         self.index.load_aside(film, self.track, first, &mut bytes)?;
         let mut run = self.new_run()?;
         run.push(&bytes);
-        run.picture(0, |_| bytes.as_slice(), stop, |_| 0, |_| ())
+        alone(&mut run, &bytes, stop)
     }
 
     /// The stretch that a sample is in, read as far as that. An error with no reason is a wish that is
@@ -1137,6 +1140,29 @@ fn seen(size: (u32, u32), pixel: (u32, u32), turn: Turn) -> Option<Size> {
     // A pixel of a shape that cannot be is taken for a square.
     let wide = wide.filter(|own| (1..=capstan_talk::LONGEST_SIDE).contains(own)).unwrap_or(size.0);
     if turn.is_sideways() { Size::new(size.1, wide) } else { Size::new(wide, size.1) }
+}
+
+/// The picture of the only sample that a decoder was given. (Written once, as each call of [`Run::picture`] is compiled with all decoders anew.)
+fn alone(run: &mut Run, bytes: &[u8], stop: &AtomicBool) -> Result<Picture, Option<Reason>> {
+    run.picture(0, |_| bytes, stop, |_| 0, |_| ())
+}
+
+/// How large the first picture is, where the file does not say it, as Flash films may not.
+fn size_of_first(
+    index: &Index<'_>,
+    (number, track): (usize, &Track),
+    codec: Codec,
+) -> Result<(u32, u32), Reason> {
+    let mut first = Vec::new();
+    index.load(number, 0, &mut first)?;
+    let mut run = codec.run(track, ROOM.all, NonZeroUsize::MIN)?;
+    run.push(&first).ok_or(Reason::Damaged)?;
+    let never = AtomicBool::new(false);
+    let picture =
+        alone(&mut run, &first, &never).map_err(|reason| reason.unwrap_or(Reason::Damaged))?;
+    let light = picture.to_paint(|own| own)?.light;
+    let side = |own: usize| u32::try_from(own).map_err(|_error| Reason::TooMuch);
+    Ok((side(light.width)?, side(light.height)?))
 }
 
 /// Reads so many bytes of a file, or as many as there are.

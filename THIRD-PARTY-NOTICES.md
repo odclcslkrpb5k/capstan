@@ -62,6 +62,7 @@ Capstan is under the MIT licence (LICENSE). Its programs are built with the crat
 | paranoid-realaudio | 0.1.0 | MIT |
 | paranoid-realvideo | 0.1.0 | MIT |
 | paranoid-reel | 0.1.0 | MIT |
+| paranoid-shorten | 0.1.0 | MIT |
 | paranoid-speex | 0.1.0 | MIT |
 | paranoid-subtitles | 0.1.0 | MIT |
 | paranoid-svg | 0.1.0 | MIT |
@@ -77,6 +78,7 @@ Capstan is under the MIT licence (LICENSE). Its programs are built with the crat
 | paranoid-vc1 | 0.1.0 | MIT |
 | paranoid-vector | 0.1.0 | MIT |
 | paranoid-vorbis | 0.1.0 | MIT |
+| paranoid-vp6 | 0.1.0 | MIT |
 | paranoid-vp8 | 0.1.0 | MIT |
 | paranoid-vp9 | 0.1.0 | MIT |
 | paranoid-wavpack | 0.1.0 | MIT |
@@ -1155,7 +1157,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
-### paranoid-aac 0.1.0 (LICENSE), paranoid-ac3 0.1.0 (LICENSE), paranoid-adpcm 0.1.0 (LICENSE), paranoid-alac 0.1.0 (LICENSE), paranoid-amr 0.1.0 (LICENSE), paranoid-ape 0.1.0 (LICENSE), paranoid-atrac 0.1.0 (LICENSE), paranoid-av1 0.1.0 (LICENSE), paranoid-dbus 0.1.0 (LICENSE), paranoid-dct 0.1.0 (LICENSE), paranoid-dsd 0.1.0 (LICENSE), paranoid-dts 0.1.0 (LICENSE), paranoid-dv 0.1.0 (LICENSE), paranoid-film 0.1.0 (LICENSE), paranoid-flac 0.1.0 (LICENSE), paranoid-font 0.1.0 (LICENSE), paranoid-gif 0.1.0 (LICENSE), paranoid-gsm 0.1.0 (LICENSE), paranoid-h264 0.1.0 (LICENSE), paranoid-hevc 0.1.0 (LICENSE), paranoid-inflate 0.1.0 (LICENSE), paranoid-jpeg 0.1.0 (LICENSE), paranoid-lzw 0.1.0 (LICENSE), paranoid-mpa 0.1.0 (LICENSE), paranoid-mpeg2 0.1.0 (LICENSE), paranoid-mpeg4 0.1.0 (LICENSE), paranoid-musepack 0.1.0 (LICENSE), paranoid-nellymoser 0.1.0 (LICENSE), paranoid-opus 0.1.0 (LICENSE), paranoid-pcm 0.1.0 (LICENSE), paranoid-pixels 0.1.0 (LICENSE), paranoid-png 0.1.0 (LICENSE), paranoid-prores 0.1.0 (LICENSE), paranoid-qdm 0.1.0 (LICENSE), paranoid-realaudio 0.1.0 (LICENSE), paranoid-realvideo 0.1.0 (LICENSE), paranoid-reel 0.1.0 (LICENSE), paranoid-speex 0.1.0 (LICENSE), paranoid-subtitles 0.1.0 (LICENSE), paranoid-svg 0.1.0 (LICENSE), paranoid-theora 0.1.0 (LICENSE), paranoid-truehd 0.1.0 (LICENSE), paranoid-tta 0.1.0 (LICENSE), paranoid-ui 0.1.0 (LICENSE), paranoid-ui-base 0.1.0 (LICENSE), paranoid-ui-image 0.1.0 (LICENSE), paranoid-ui-text 0.1.0 (LICENSE), paranoid-ui-x11 0.1.0 (LICENSE), paranoid-unicode 0.1.0 (LICENSE), paranoid-vc1 0.1.0 (LICENSE), paranoid-vector 0.1.0 (LICENSE), paranoid-vorbis 0.1.0 (LICENSE), paranoid-vp8 0.1.0 (LICENSE), paranoid-vp9 0.1.0 (LICENSE), paranoid-wavpack 0.1.0 (LICENSE), paranoid-webp 0.1.0 (LICENSE), paranoid-wma 0.1.0 (LICENSE), paranoid-xml 0.1.0 (LICENSE)
+### paranoid-aac 0.1.0 (LICENSE), paranoid-ac3 0.1.0 (LICENSE), paranoid-adpcm 0.1.0 (LICENSE), paranoid-alac 0.1.0 (LICENSE), paranoid-amr 0.1.0 (LICENSE), paranoid-ape 0.1.0 (LICENSE), paranoid-atrac 0.1.0 (LICENSE), paranoid-av1 0.1.0 (LICENSE), paranoid-dbus 0.1.0 (LICENSE), paranoid-dct 0.1.0 (LICENSE), paranoid-dsd 0.1.0 (LICENSE), paranoid-dts 0.1.0 (LICENSE), paranoid-dv 0.1.0 (LICENSE), paranoid-film 0.1.0 (LICENSE), paranoid-flac 0.1.0 (LICENSE), paranoid-font 0.1.0 (LICENSE), paranoid-gif 0.1.0 (LICENSE), paranoid-gsm 0.1.0 (LICENSE), paranoid-h264 0.1.0 (LICENSE), paranoid-hevc 0.1.0 (LICENSE), paranoid-inflate 0.1.0 (LICENSE), paranoid-jpeg 0.1.0 (LICENSE), paranoid-lzw 0.1.0 (LICENSE), paranoid-mpa 0.1.0 (LICENSE), paranoid-mpeg2 0.1.0 (LICENSE), paranoid-mpeg4 0.1.0 (LICENSE), paranoid-musepack 0.1.0 (LICENSE), paranoid-nellymoser 0.1.0 (LICENSE), paranoid-opus 0.1.0 (LICENSE), paranoid-pcm 0.1.0 (LICENSE), paranoid-pixels 0.1.0 (LICENSE), paranoid-png 0.1.0 (LICENSE), paranoid-prores 0.1.0 (LICENSE), paranoid-qdm 0.1.0 (LICENSE), paranoid-realaudio 0.1.0 (LICENSE), paranoid-realvideo 0.1.0 (LICENSE), paranoid-reel 0.1.0 (LICENSE), paranoid-shorten 0.1.0 (LICENSE), paranoid-speex 0.1.0 (LICENSE), paranoid-subtitles 0.1.0 (LICENSE), paranoid-svg 0.1.0 (LICENSE), paranoid-theora 0.1.0 (LICENSE), paranoid-truehd 0.1.0 (LICENSE), paranoid-tta 0.1.0 (LICENSE), paranoid-ui 0.1.0 (LICENSE), paranoid-ui-base 0.1.0 (LICENSE), paranoid-ui-image 0.1.0 (LICENSE), paranoid-ui-text 0.1.0 (LICENSE), paranoid-ui-x11 0.1.0 (LICENSE), paranoid-unicode 0.1.0 (LICENSE), paranoid-vc1 0.1.0 (LICENSE), paranoid-vector 0.1.0 (LICENSE), paranoid-vorbis 0.1.0 (LICENSE), paranoid-vp6 0.1.0 (LICENSE), paranoid-vp8 0.1.0 (LICENSE), paranoid-vp9 0.1.0 (LICENSE), paranoid-wavpack 0.1.0 (LICENSE), paranoid-webp 0.1.0 (LICENSE), paranoid-wma 0.1.0 (LICENSE), paranoid-xml 0.1.0 (LICENSE)
 
 ````text
 MIT License

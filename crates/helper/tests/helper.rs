@@ -988,6 +988,36 @@ fn films_of_vc1_are_as_exact() {
     }
 }
 
+/// Asks for pictures of a film by lot, each of which has to be at its time, and nearer to what `FFmpeg` makes of it than to what it makes of any other: `lights` has
+/// how light each picture is, in parts of 8 by 8.
+fn has_the_lights(
+    player: &Player,
+    name: &str,
+    size: (u32, u32),
+    (times, lights): (&[u64], &[&[u8]]),
+    wanted: &[usize],
+) {
+    let wide = usize::try_from(size.0).unwrap();
+    for (number, &picture) in (1..).zip(wanted) {
+        player.want(number, times[picture], Which::Exact, size);
+        let (pixels, from, _) = player.picture(number, size);
+        assert_eq!(from, times[picture], "{name}: {picture}");
+        let mut own = vec![0_u64; lights[0].len()];
+        for (at, [blue, green, red, _]) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            let [blue, green, red] = [blue, green, red].map(|own| u64::from(*own));
+            // By BT.601, as so small a film has it.
+            let light = 16_000 + (114 * blue + 587 * green + 299 * red) * 219 / 255;
+            own[at / wide / 8 * (wide / 8) + at % wide / 8] += light;
+        }
+        let far = |light: &&[u8]| -> u64 {
+            let each = own.iter().zip(*light);
+            each.map(|(own, light)| (own / 64_000).abs_diff(u64::from(*light))).sum()
+        };
+        let least = lights.iter().map(far).min();
+        assert_eq!(Some(far(&lights[picture])), least, "{name}: picture {picture}");
+    }
+}
+
 /// `RealVideo` 3 and 4: films by lot of paranoid-codecs' making, in which some pictures are seen before others that are stored earlier. What `FFmpeg` makes of
 /// them is beside them: how light each picture is, in parts of 8 by 8. The time in the head of each is what counts.
 #[test]
@@ -1003,24 +1033,37 @@ fn later_films_of_real_are_as_exact() {
         assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
         let light = bytes(light);
         let all: Vec<_> = light.chunks(48).collect();
-        for (number, picture) in (1..).zip([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 4, 1, 8, 2, 10, 0]) {
-            player.want(number, times[picture], Which::Exact, (64, 48));
-            let (pixels, from, _) = player.picture(number, (64, 48));
-            assert_eq!(from, times[picture], "{name}: {picture}");
-            let mut own = [0_u64; 48];
-            for (at, [blue, green, red, _]) in pixels.as_chunks::<4>().0.iter().enumerate() {
-                let [blue, green, red] = [blue, green, red].map(|own| u64::from(*own));
-                // By BT.601, as so small a film has it.
-                let light = 16_000 + (114 * blue + 587 * green + 299 * red) * 219 / 255;
-                own[at / 64 / 8 * 8 + at % 64 / 8] += light;
-            }
-            let far = |light: &&[u8]| -> u64 {
-                let each = own.iter().zip(*light);
-                each.map(|(own, light)| (own / 64_000).abs_diff(u64::from(*light))).sum()
-            };
-            let least = all.iter().map(far).min();
-            assert_eq!(Some(far(&all[picture])), least, "{name}: picture {picture}");
-        }
+        let wanted = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 4, 1, 8, 2, 10, 0];
+        has_the_lights(&player, name, (64, 48), (&times, &all), &wanted);
+    }
+}
+
+/// VP6 as each kind of file has it: three pictures of 48 by 32, by lot, of paranoid-codecs' making. Flash says before each that 8 columns and 8 rows are to be left out, and
+/// may have two in one, the second of which would say what the first covers; AVI says the same size, and has the lowest row first.
+#[test]
+fn films_of_vp6_are_as_exact() {
+    let folder = Folder::new("vp6");
+    let flash: [[u8; 15]; 3] = [
+        [128, 128, 137, 137, 137, 128, 128, 133, 135, 136, 128, 128, 130, 132, 134],
+        [128, 131, 133, 134, 134, 128, 131, 130, 131, 134, 208, 210, 180, 155, 144],
+        [128, 128, 133, 134, 134, 128, 128, 130, 131, 134, 209, 209, 208, 208, 208],
+    ];
+    let turned: [[u8; 15]; 3] = [
+        [128, 128, 129, 131, 132, 128, 128, 130, 132, 134, 128, 128, 133, 135, 136],
+        [208, 205, 187, 128, 135, 208, 210, 180, 155, 144, 128, 131, 130, 131, 134],
+        [208, 208, 210, 208, 209, 209, 209, 208, 208, 208, 128, 128, 130, 131, 134],
+    ];
+    let times = [0, 40_000_000, 80_000_000];
+    for (name, film, lights) in [
+        ("vp6.flv", include_str!("../films/vp6.flv.hex"), &flash),
+        ("vp6a.flv", include_str!("../films/vp6a.flv.hex"), &flash),
+        ("vp61.avi", include_str!("../films/vp61.avi.hex"), &turned),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(40, 24).unwrap(), "{name}");
+        let lights: Vec<_> = lights.iter().map(<[u8; 15]>::as_slice).collect();
+        has_the_lights(&player, name, (40, 24), (&times, &lights), &[0, 1, 2, 1, 0, 2]);
     }
 }
 

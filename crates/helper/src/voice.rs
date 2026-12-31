@@ -6,6 +6,7 @@ use paranoid_film::Track;
 
 use crate::emphasis::Emphasis;
 use crate::sound::{Both, Share};
+use crate::stream::Stream;
 
 /// The sound of one frame.
 pub(crate) struct Heard {
@@ -98,6 +99,8 @@ pub(crate) enum Voice {
     Tta(Box<paranoid_tta::Decoder>),
     /// Monkey's Audio and Musepack.
     Pieces(Pieces),
+    /// Shorten, which has no frames that could be found.
+    Stream(Box<Stream>),
     WavPack(Box<WavPack>),
     /// Differences of samples, of so many channels at a rate; and the voice of the first telephones without wires.
     Adpcm(Box<paranoid_adpcm::Decoder>, u32),
@@ -207,11 +210,12 @@ impl Voice {
                 Some(Self::Speex(Box::new(own)))
             }
             b"atr1" | b"atr3" | b"at3p" | b"atrc" => atrac(track, first),
-            b"QDM2" => {
+            b"QDMC" | b"QDM2" => {
                 let own = paranoid_qdm::Decoder::new(track.codec, track.setup(*b"QDCA")?).ok()?;
                 let (places, rate) = (speakers(0, own.head().channels), own.head().rate);
                 Some(Self::Qdesign(Box::new(own), places, rate))
             }
+            b"ajkg" => Some(Self::Stream(Box::default())),
             b"dvc " => Some(Self::Dv(Emphasis::default())),
             b"ms\0\x31" | b"agsm" => {
                 let own = paranoid_gsm::Decoder::new(track.codec).ok()?;
@@ -247,6 +251,7 @@ impl Voice {
             | Self::WavPack(_)
             | Self::Plain(..)
             | Self::Adpcm(..)
+            | Self::Stream(_)
             | Self::Dv(_) => 0,
             Self::Pieces(own) => match &own.own {
                 Slow::Monkey(_) => 0,
@@ -303,7 +308,7 @@ impl Voice {
                 }
             }
             Self::Nellymoser(own, _) => own.reset(),
-            Self::Flac(_) | Self::Alac(_) | Self::Tta(_) | Self::WavPack(_) => {}
+            Self::Flac(_) | Self::Alac(_) | Self::Tta(_) | Self::WavPack(_) | Self::Stream(_) => {}
             #[cfg(feature = "aac")]
             Self::Aac(own) => own.reset(),
             #[cfg(feature = "aac")]
@@ -432,7 +437,7 @@ impl Voice {
             Self::Alac(own) => heard.push(alac(own, bytes)?),
             Self::Tta(own) => heard.push(tta(own, bytes)?),
             // (Their frames are not decoded at once: see [`Pieces`].)
-            Self::Pieces(_) => {}
+            Self::Pieces(_) | Self::Stream(_) => {}
             Self::WavPack(own) => heard.push(own.decode(bytes)?),
             Self::Adpcm(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
@@ -620,7 +625,7 @@ const BACK_OF_AAC: usize = 4096;
 
 /// How loud the centre and the sides are in two channels, where the film does not say: the root of a half, which
 /// is what ITU-R BS.775 has for it.
-const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
+pub(crate) const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 /// How many packets of Speex come before the first that is wanted: a second, where a packet has one frame as in most files. A voice is as good as the same
 /// after 10, but a buzz that does not change goes on as it began. It takes some ms.
@@ -1003,7 +1008,7 @@ const _: () = assert!(paranoid_vorbis::LEAD == 1, "it needs so many");
 const LEAD_OF_DTS: usize = paranoid_dts::Decoder::LEAD;
 
 /// Whole numbers of so many bits as parts of the loudest there is, which is 1. One that is beyond them is the loudest: it would come out on the other side.
-fn parts(own: &[i32], depth: u32) -> Result<Vec<f32>, Reason> {
+pub(crate) fn parts(own: &[i32], depth: u32) -> Result<Vec<f32>, Reason> {
     let up = 32_u32.checked_sub(depth).filter(|own| *own < 32).ok_or(Reason::Damaged)?;
     let (least, most) = (i32::MIN.wrapping_shr(up), i32::MAX.wrapping_shr(up));
     let mut all = Vec::new();

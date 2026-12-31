@@ -11,6 +11,8 @@
     reason = "in a test, a panic is the report"
 )]
 
+mod made;
+
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -1232,4 +1234,81 @@ fn a_tag_whose_size_cannot_be_is_said_to_be_damaged() {
     film.resize(4096, 0);
     let film = Film::new("tag.oma", &film);
     assert_eq!(film.listen().track(), Err(Why::Said(Reason::Damaged)));
+}
+
+/// The first `QDesign` Music, of `QuickTime` 3: three packets of tones and noise by lot, over and over, of two channels. How loud it is, and what it is in two
+/// places, is what `FFmpeg` has for the same.
+#[test]
+fn the_first_qdesign_music_is_where_the_film_has_it() {
+    /// Where the packets begin.
+    const HEAD: usize = 613;
+    const TIMES: usize = 40;
+    /// So far the noise is off at the most from one time that the packets come to the next, measured in what `FFmpeg` hears: it is by lot. The loudest is ten times that.
+    const NOISE: f32 = 0.002;
+    let own = bytes(include_str!("../films/qdesign-first.mov.hex"));
+    let mut film = own[..HEAD].to_vec();
+    film.extend(own[HEAD..].repeat(TIMES));
+    let film = Film::new("qdesign-first.mov", &film);
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| own.rate.get()), Ok(44_032));
+    let all = all(&mut listener);
+    for (own, loud) in [0.020_142, 0.007_477].into_iter().enumerate() {
+        let own = loudest(&side(&all, own));
+        assert!((own - loud).abs() < NOISE, "{own}");
+    }
+    for (at, [left, right]) in [(5_000, [0.012_451, -0.001_160]), (60_000, [0.013_092, 0.003_052])]
+    {
+        assert!(
+            (all[at * 2] - left).abs() < NOISE * 2.0
+                && (all[at * 2 + 1] - right).abs() < NOISE * 2.0
+        );
+    }
+    // (Both have noise of their own.)
+    for from in [60_001, 24_575, 24_576, 100_000, 47_000] {
+        let at = usize::try_from(from * 2).unwrap();
+        let own = listener.block(from).unwrap();
+        let off = own.iter().zip(&all[at..]).map(|(own, all)| own - all).collect::<Vec<_>>();
+        assert!(loudest(&off) < NOISE * 2.0, "from {from}: {}", loudest(&off));
+    }
+}
+
+/// Shorten is one stream without any index: so a jump has to decode all before it, or what comes after the last place that it knows. The first jump
+/// goes over more than is decoded for one question, and is silent until it is there.
+#[test]
+fn shorten_is_exact_after_any_jump() {
+    /// 20 minutes.
+    const BLOCKS: u32 = 20 * 60 * made::RATE / made::LONG;
+    /// Where there is a tone for a second or so: in the first minute, in the eighth, and in the last.
+    const LOUD: [u32; 3] = [40 * 187, 7 * 60 * 187, 19 * 60 * 187];
+    let film =
+        made::shorten(BLOCKS, |own| LOUD.iter().any(|from| (*from..from + 200).contains(&own)));
+    let film = Film::new("long.shn", &film);
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| own.rate.get()), Ok(made::RATE));
+    let place = |loud: usize, more: u32| LOUD[loud] * made::LONG + more;
+    let wanted = |from: u32| -> Vec<f32> {
+        let long = u32::try_from(BLOCK).unwrap();
+        (from..from + long).flat_map(|at| [f32::from(made::tone(at)) / 32_768.0, 0.0]).collect()
+    };
+    // As often as it takes, which is once for some six minutes.
+    let last = place(2, 5_000);
+    let blocks = (0..8).map(|_| listener.block(last.into()).unwrap());
+    let blocks: Vec<_> = blocks.take_while(|own| loudest(own) == 0.0).collect();
+    assert!((1..6).contains(&blocks.len()), "after {} times", blocks.len());
+    assert_eq!(listener.block(last.into()).unwrap(), wanted(last));
+    // Now all is known, and each jump is there at once.
+    for (loud, more) in [(1, 77), (0, 0), (2, 4_096), (1, 30_000), (0, 12_345), (2, 1)] {
+        let from = place(loud, more);
+        assert!(listener.block(from.into()).unwrap() == wanted(from), "{loud}: {more}");
+    }
+    // On from there, and where nothing is.
+    let from = place(1, 40_000);
+    assert_eq!(listener.block(from.into()).unwrap(), wanted(from));
+    let next = from + u32::try_from(BLOCK).unwrap();
+    assert_eq!(listener.block(next.into()).unwrap(), wanted(next));
+    for silent in [0, u64::from(BLOCKS * made::LONG)] {
+        assert_eq!(listener.block(silent).unwrap(), vec![0.0; BLOCK * 2]);
+    }
+    // The end was reached, and there is a way back from it.
+    assert_eq!(listener.block(from.into()).unwrap(), wanted(from));
 }

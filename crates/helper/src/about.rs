@@ -128,6 +128,7 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::Dsdiff => "DSDIFF, as of SACDs",
         Container::Aea => "AEA, as of a MiniDisc",
         Container::Oma => "OpenMG Audio (OMA), of Sony",
+        Container::Shorten => "Shorten",
         Container::Pgs => "subtitles of a Blu-ray, alone",
         _ => "another",
     });
@@ -671,6 +672,7 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"mp4v" => "MPEG-4 Part 2",
         b"s263" | b"h263" => "H.263",
         b"flv1" => "Sorenson H.263, of Flash",
+        b"vp60" | b"vp61" | b"vp62" => "VP6",
         b"vp6f" => "VP6, of Flash",
         b"vp6a" => "VP6 with transparency, of Flash",
         b"fsv1" | b"fsv2" => "Screen Video, of Flash",

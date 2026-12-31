@@ -371,4 +371,11 @@ plant_far_beginning_not_counted() { sed -i 's/^        self.behind = self.next.s
 plant_atrac_set_up_by_others() { sed -i 's/^    const OWN: usize = 18;$/    const OWN: usize = 16;/' crates/helper/src/voice.rs; }
 plant_atrac3plus_not_known() { sed -i 's/ | b"at3p" | b"atrc" => atrac/ | b"atrc" => atrac/' crates/helper/src/voice.rs; }
 plant_sonys_last_of_four_is_low() { sed -i 's/^    const FOUR: u32 = 0x107;$/    const FOUR: u32 = 0x00F;/' crates/helper/src/voice.rs; }
-plant_qdesign_not_known() { sed -i 's/^            b"QDM2" => {$/            b"QDMX" => {/' crates/helper/src/voice.rs; }
+plant_qdesign_not_known() { sed -i 's/^            b"QDMC" | b"QDM2" => {$/            b"QDMC" => {/' crates/helper/src/voice.rs; }
+plant_first_qdesign_not_known() { sed -i 's/^                let own = paranoid_qdm::Decoder::new(track.codec, track/                let own = paranoid_qdm::Decoder::new(*b"QDM2", track/' crates/helper/src/voice.rs; }
+plant_late_taken_for_silence() { sed -i 's/^        if !sound.is_late() {$/        if !sound.is_late() || from > 0 {/' crates/helper/src/drawn.rs; }
+plant_stream_places_not_kept() { sed -i 's/^        self.apart = info.rate.into();$/        self.apart = u64::MAX;/' crates/helper/src/stream.rs; }
+plant_stream_ended_for_good() { sed -i 's/^            (self.time, self.has_ended) = (\*time, false);$/            (self.time, self.has_ended) = (*time, self.has_ended);/' crates/helper/src/stream.rs; }
+plant_vp6_of_avi_upside_down() { sed -i 's/^        let shape = Shape { from_below: form == Form::Turned, part };$/        let shape = Shape { from_below: form == Form::Flash, part };/' crates/helper/src/vp6.rs; }
+plant_vp6_not_cut() { sed -i 's/^        if let Some(part) = part.filter(|_| self.run.is_empty()) {$/        if let Some(part) = part.filter(|_| self.run.len() > 1) {/' crates/helper/src/vp6.rs; }
+plant_stream_without_end_to_a_question() { sed -i 's/^            if spent >= MOST {$/            if spent >= MOST.saturating_mul(1000) {/' crates/helper/src/stream.rs; }

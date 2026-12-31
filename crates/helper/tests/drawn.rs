@@ -8,6 +8,8 @@
     reason = "in a test, a panic is the report"
 )]
 
+mod made;
+
 use std::fs::{self, File};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt as _;
@@ -317,5 +319,29 @@ fn a_picture_with_gaps_passes_for_the_one_before() {
         let has_gaps = (0..layout().around)
             .any(|own_column| rows.clone().all(|row| own.is_empty(own_column, row)));
         assert!(!has_gaps || until <= at * MILLISECOND, "{at}");
+    }
+}
+
+/// Shorten has no index, so all before a place has to be decoded for it: here 18 minutes, which is more than is done in one go. The first picture has the
+/// sound all the same, from its first column on, and never silence that is not there.
+#[test]
+fn the_first_picture_has_the_sound_however_far_it_is() {
+    /// 20 minutes, and in it a tone for one, which is more than a picture has.
+    const BLOCKS: u32 = 20 * MINUTE;
+    const MINUTE: u32 = 60 * RATE / made::LONG;
+    assert_eq!(made::RATE, RATE);
+    let film = made::shorten(BLOCKS, |own| own / MINUTE == 17);
+    let player = Player::new("far.shn", &film, 20 * 60_000);
+    let (own, ..) = player.picture(1, 17 * 60_000 + 30_000, Which::Exact);
+    let layout = layout();
+    let wanted = layout.row(480.0, f64::from(RATE) / 2.0);
+    // (In the middle is the line of the time.)
+    for column in [0, 1, 2, 5, 20, layout.around / 2 - 5, layout.around - 1] {
+        let bright = |row: &u32| {
+            let seen = own.at(column, row + layout.top);
+            seen.map(u32::from).iter().sum::<u32>()
+        };
+        let row = f64::from((0..layout.rows()).max_by_key(bright).unwrap()) + 0.5;
+        assert!((row - wanted).abs() < 2.0, "{column}: {row} for {wanted}");
     }
 }

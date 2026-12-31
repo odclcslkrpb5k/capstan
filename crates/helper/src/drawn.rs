@@ -96,6 +96,29 @@ pub(crate) enum Drew {
     Nothing,
 }
 
+/// What is seen to while something takes long.
+#[derive(Clone, Copy)]
+pub(crate) struct Wait<'w> {
+    /// Set when the picture is wanted no more.
+    pub(crate) stop: &'w AtomicBool,
+    /// Says that there is still work being done.
+    pub(crate) busy: &'w dyn Fn(),
+}
+
+/// A block of sound that is all there, however long that takes. None where it is wanted no more.
+fn block(sound: &mut Sound<'_>, from: u64, wait: Wait<'_>) -> Result<Option<Vec<Both>>, Reason> {
+    loop {
+        if wait.stop.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let own = sound.block(from)?;
+        if !sound.is_late() {
+            return Ok(Some(own));
+        }
+        (wait.busy)();
+    }
+}
+
 pub(crate) struct Drawn<'a> {
     near: Sound<'a>,
     rate: u32,
@@ -171,6 +194,7 @@ impl<'a> Drawn<'a> {
     pub(crate) fn read(file: &'a File, length: u64, threads: NonZeroUsize) -> Result<Self, Reason> {
         let mut near = Sound::read(file, length, None)?;
         let whole = Sound::read(file, length, None)?;
+        near.share(&whole);
         let end = near.end()?;
         let rate = near.track().rate.get();
         let spectra = (0..threads.get()).map(|_| Spectrum::new(BITS));
@@ -249,7 +273,7 @@ impl<'a> Drawn<'a> {
     }
 
     /// Sees to it that the samples from one place to another are held. False where that is wanted no more.
-    fn hold(&mut self, from: u64, until: u64, stop: &AtomicBool) -> Result<bool, Reason> {
+    fn hold(&mut self, from: u64, until: u64, wait: Wait<'_>) -> Result<bool, Reason> {
         let (first, all) = &mut self.held;
         let long = u64::try_from(BLOCK).unwrap_or(u64::MAX);
         let end = |first: u64, all: &VecDeque<Both>| {
@@ -263,20 +287,16 @@ impl<'a> Drawn<'a> {
         // What is missing before goes in front, and nothing is decoded twice.
         let mut before = Vec::new();
         while begins.saturating_add(u64::try_from(before.len()).unwrap_or(u64::MAX)) < *first {
-            if stop.load(Ordering::Acquire) {
-                return Ok(false);
-            }
             let at = begins.saturating_add(u64::try_from(before.len()).unwrap_or(u64::MAX));
-            before.extend(self.near.block(at)?);
+            let Some(own) = block(&mut self.near, at, wait)? else { return Ok(false) };
+            before.extend(own);
         }
         all.try_reserve(before.len()).map_err(|_unavailable| Reason::TooMuch)?;
         before.into_iter().rev().for_each(|own| all.push_front(own));
         *first = begins.min(*first);
         while end(*first, all) < until {
-            if stop.load(Ordering::Acquire) {
-                return Ok(false);
-            }
-            let own = self.near.block(end(*first, all))?;
+            let own = block(&mut self.near, end(*first, all), wait)?;
+            let Some(own) = own else { return Ok(false) };
             all.try_reserve(own.len()).map_err(|_unavailable| Reason::TooMuch)?;
             all.extend(own);
         }
@@ -290,7 +310,7 @@ impl<'a> Drawn<'a> {
         (at, which): (Offset, Which),
         (size, scales): (Size, Scales),
         canvas: &mut Vec<u8>,
-        stop: &AtomicBool,
+        wait: Wait<'_>,
     ) -> Result<Drew, Reason> {
         let began = Instant::now();
         let is_enough = || which == Which::Near && began.elapsed() >= HURRY;
@@ -322,7 +342,7 @@ impl<'a> Drawn<'a> {
         // All of it in one go where it is wanted anyway: each way back costs a decoder some time.
         if which != Which::Near && !missing.is_empty() {
             let most = right.min(self.end).saturating_add(more);
-            if !self.hold(seen.saturating_sub(more), most, stop)? {
+            if !self.hold(seen.saturating_sub(more), most, wait)? {
                 return Ok(Drew::Nothing);
             }
         }
@@ -335,14 +355,14 @@ impl<'a> Drawn<'a> {
             let places = || some.iter().map(|own| grid.place(*own));
             let least = places().min().unwrap_or(0).saturating_sub(more);
             let most = places().max().unwrap_or(0).min(self.end).saturating_add(more);
-            if stop.load(Ordering::Acquire) || !self.hold(least, most, stop)? {
+            if wait.stop.load(Ordering::Acquire) || !self.hold(least, most, wait)? {
                 return Ok(Drew::Nothing);
             }
             for (column, colours) in self.columns(some, &grid) {
                 self.pane.put(grid.slot(column), Some(column), &colours);
             }
         }
-        if !self.hold(place.saturating_sub(more), place.saturating_add(more), stop)? {
+        if !self.hold(place.saturating_sub(more), place.saturating_add(more), wait)? {
             return Ok(Drew::Nothing);
         }
         let wide = number(layout.width);

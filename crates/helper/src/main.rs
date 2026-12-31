@@ -23,8 +23,10 @@ mod list;
 mod order;
 mod slow;
 mod sound;
+mod stream;
 mod texts;
 mod voice;
+mod vp6;
 mod wishes;
 
 use std::error::Error;
@@ -52,7 +54,7 @@ use capstan_talk::{
 use capstan_time::Offset;
 
 use codec::Picture;
-use drawn::{Drawn, Drew};
+use drawn::{Drawn, Drew, Wait};
 use film::{Film, Found, Look};
 use slow::Slow;
 use wishes::{Still, Wishes};
@@ -399,11 +401,16 @@ fn draw(
                 let made = contained(|| {
                     let to = to.ok_or(Reason::Damaged)?;
                     seen = drawn.known();
+                    let busy = || {
+                        let answer = Answer::Busy { number: wish.number, left: u32::MAX };
+                        // (If the player is gone, the next answer finds that out.)
+                        let _gone = (&*talk).write_all(&answer.write());
+                    };
                     let own = drawn.draw(
                         (from, which),
                         (wish.size, wish.scales),
                         &mut canvas,
-                        wishes.stop(),
+                        Wait { stop: wishes.stop(), busy: &busy },
                     )?;
                     if own != Drew::Nothing {
                         to.write_all_at(&canvas, 0).map_err(|_error| Reason::TooMuch)?;
