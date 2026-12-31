@@ -369,3 +369,5 @@ plant_xhe_begun_anywhere() { sed -i 's/^            Self::Aac(own) => own.begins
 plant_xhe_not_far_enough() { sed -i 's/^const BACK_OF_AAC: usize = 4096;$/const BACK_OF_AAC: usize = 64;/' crates/helper/src/voice.rs; }
 plant_far_beginning_not_counted() { sed -i 's/^        self.behind = self.next.saturating_sub(begins);$/        self.behind = begins.saturating_sub(self.next);/' crates/helper/src/sound.rs; }
 plant_atrac_set_up_by_others() { sed -i 's/^    const OWN: usize = 18;$/    const OWN: usize = 16;/' crates/helper/src/voice.rs; }
+plant_atrac3plus_not_known() { sed -i 's/ | b"at3p" | b"atrc" => atrac/ | b"atrc" => atrac/' crates/helper/src/voice.rs; }
+plant_sonys_last_of_four_is_low() { sed -i 's/^    const FOUR: u32 = 0x107;$/    const FOUR: u32 = 0x00F;/' crates/helper/src/voice.rs; }

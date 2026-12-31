@@ -1170,3 +1170,29 @@ fn atrac_is_where_the_film_has_it() {
         }
     }
 }
+
+/// Of Sony's later ones: two frames of `ATRAC3plus` by lot, over and over, of one channel. How loud they are, and what they are in two places, is what
+/// `FFmpeg` has for the same.
+#[test]
+fn atrac3plus_is_where_the_film_has_it() {
+    /// Where the frames begin.
+    const HEAD: usize = 96;
+    const TIMES: usize = 40;
+    let own = bytes(include_str!("../films/atrac-plus.oma.hex"));
+    let mut film = own[..HEAD].to_vec();
+    film.extend(own[HEAD..].repeat(TIMES));
+    let film = Film::new("atrac-plus.oma", &film);
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| own.rate.get()), Ok(44_100));
+    let all = all(&mut listener);
+    let left = side(&all, 0);
+    assert!((loudest(&left) / 0.794_304 - 1.0).abs() < 0.001, "{}", loudest(&left));
+    for (at, own) in [(5_000, -0.137_893), (60_000, -0.026_990)] {
+        assert!((left[at] - own).abs() < 1e-4, "{} at {at}", left[at]);
+    }
+    for from in [60_001, 2_047, 2_048, 40_960, 100_000, 43_008, 47_000] {
+        let at = usize::try_from(from * 2).unwrap();
+        let own = listener.block(from).unwrap();
+        assert!(own == all[at..at + BLOCK * 2], "from {from}");
+    }
+}

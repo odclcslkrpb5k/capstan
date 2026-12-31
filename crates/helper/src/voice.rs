@@ -204,7 +204,7 @@ impl Voice {
                 };
                 Some(Self::Speex(Box::new(own)))
             }
-            b"atr1" | b"atr3" | b"atrc" => atrac(track, first),
+            b"atr1" | b"atr3" | b"at3p" | b"atrc" => atrac(track, first),
             b"dvc " => Some(Self::Dv(Emphasis::default())),
             b"ms\0\x31" | b"agsm" => {
                 let own = paranoid_gsm::Decoder::new(track.codec).ok()?;
@@ -698,7 +698,8 @@ fn atrac(track: &Track, first: Option<u32>) -> Option<Voice> {
     let channels = usize::try_from(said.channels).ok()?;
     let format = paranoid_atrac::Format { codec: track.codec, channels, size, setup };
     let own = paranoid_atrac::Decoder::new(&format).ok()?;
-    Some(Voice::Atrac(Box::new(own), speakers(0, channels), said.rate))
+    let places = speakers(speakers_of_sony(track.codec, format.setup, channels), channels);
+    Some(Voice::Atrac(Box::new(own), places, said.rate))
 }
 
 fn real(track: &Track) -> Option<Voice> {
@@ -933,6 +934,27 @@ const SPEAKERS: [Place; 18] = [
     Place::TopSideRight,
 ];
 
+/// The same bits for sound of Sony's: what a WAV file says, and for `ATRAC3plus` that does not say it what its number of channels means. Of four and of
+/// seven the last is behind the listener, and not where files have it mostly.
+fn speakers_of_sony(codec: [u8; 4], setup: &[u8], channels: usize) -> u32 {
+    /// Left, right, center, and behind.
+    const FOUR: u32 = 0x107;
+    /// Left, right, center, low, two at the back, and one between those.
+    const SEVEN: u32 = 0x13F;
+    if codec != paranoid_atrac::PLUS {
+        return 0;
+    }
+    // (After two bytes that say how many bits of a sample are used.)
+    let told =
+        setup.get(2..).and_then(<[u8]>::first_chunk).map_or(0, |own| u32::from_le_bytes(*own));
+    match channels {
+        _ if told != 0 => told,
+        4 => FOUR,
+        7 => SEVEN,
+        _ => 0,
+    }
+}
+
 /// Where so many channels are to be heard, by those bits. If they do not say it of each, it is as files have so many mostly.
 fn speakers(bits: u32, count: usize) -> Vec<Place> {
     let is_there = |own: u32| bits.checked_shr(own).unwrap_or(0) & 1 == 1;
@@ -1069,5 +1091,23 @@ mod tests {
         assert_eq!(beyond[2..], [-1.0, -1.0]);
         assert_eq!(parts(&[1], 0), Err(Reason::Damaged));
         assert_eq!(parts(&[1], 33), Err(Reason::Damaged));
+    }
+
+    #[test]
+    fn the_last_of_four_and_of_seven_is_behind_with_sony() {
+        let of = |setup: &[u8], count| {
+            speakers(speakers_of_sony(paranoid_atrac::PLUS, setup, count), count)
+        };
+        assert_eq!(of(&[], 1), [Place::Center]);
+        for count in [2, 3, 6, 8] {
+            assert_eq!(of(&[], count), ORDER[..count]);
+        }
+        assert_eq!(of(&[], 4), [Place::Left, Place::Right, Place::Center, Place::BackCenter]);
+        assert_eq!(of(&[], 7)[..6], ORDER[..6]);
+        assert_eq!(of(&[], 7)[6], Place::BackCenter);
+        // Two at the front and two at the back, as a WAV file may say.
+        let quad = [Place::Left, Place::Right, Place::BackLeft, Place::BackRight];
+        assert_eq!(of(&[0, 8, 0x33, 0, 0, 0], 4), quad);
+        assert_eq!(speakers_of_sony(paranoid_atrac::THREE, &[1; 14], 2), 0);
     }
 }
