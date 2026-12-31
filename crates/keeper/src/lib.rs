@@ -24,7 +24,7 @@ use capstan_talk::{Answer, Buffer, CHIP, CHIP_LATER, Glimpse, Rate, Reason, Size
 use capstan_time::Offset;
 use rustix::fs::MemfdFlags;
 
-pub use about::about;
+pub use about::{about, list};
 use chip::Chip;
 use helper::{End, Helper};
 pub use listener::Listener;

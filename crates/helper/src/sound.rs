@@ -130,7 +130,8 @@ impl<'a> Sound<'a> {
             // Of those nobody has files.
             return Err(Reason::Unsupported);
         }
-        let its = capstan_talk::Track { rate, number, count, language };
+        let is_alone = !tracks.iter().any(|own| own.kind == Kind::Picture);
+        let its = capstan_talk::Track { rate, number, count, language, is_alone };
         let heard = (place(starts, second, rate), ends.map(|own| place(own, second, rate)));
         // In nanoseconds.
         let before = i64::try_from(own.before).unwrap_or(0);

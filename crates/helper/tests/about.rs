@@ -1,4 +1,4 @@
-//! The real helper that says what is known of a film, behind the real watchdog.
+//! The real helper that says what is known of a film, or which files are in a list, behind the real watchdog.
 //!
 //! ffmpeg gave the films their notes; what they are was told to it, not read from here.
 
@@ -13,8 +13,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use capstan_keeper::{Why, about};
-use capstan_talk::Reason;
+use capstan_keeper::{Why, about, list};
+use capstan_talk::{LONGEST_LIST, Reason};
 
 /// A film in a file that is gone with the test.
 struct Film(PathBuf);
@@ -185,4 +185,20 @@ fn what_is_no_film_or_not_there_has_a_reason() {
         Duration::from_secs(10),
     );
     assert_eq!(own, Err(Why::Said(Reason::Unreadable)));
+}
+
+#[test]
+fn a_list_says_which_files_it_has() {
+    let read = |name: &str, bytes: &[u8]| {
+        let file = Film::new(name, bytes);
+        list(env!("CARGO_BIN_EXE_capstan-helper").as_ref(), &file.0, Duration::from_secs(10))
+    };
+    let own = read("two.m3u", b"#EXTM3U\n#EXTINF:1,One\none.mp3\nfile:///two%21.mp3\n");
+    assert_eq!(own, Ok(vec!["one.mp3".into(), "/two!.mp3".into()]));
+    assert_eq!(read("none.m3u", b""), Ok(Vec::new()));
+    // As long as it may be, and one more.
+    let mut long = vec![b'a'; LONGEST_LIST];
+    assert_eq!(read("long.m3u", &long).map(|own| own.len()), Ok(1));
+    long.push(b'a');
+    assert_eq!(read("longer.m3u", &long), Err(Why::Said(Reason::TooMuch)));
 }

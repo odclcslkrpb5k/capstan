@@ -148,7 +148,8 @@ mod tests {
     fn a_track_is_named_by_its_language() {
         let rate = capstan_talk::Rate::new(48_000).unwrap();
         let own = |letters: &[u8; 3]| {
-            track(Track { rate, number: 1, count: 3, language: Language::new(*letters) })
+            let language = Language::new(*letters);
+            track(Track { rate, number: 1, count: 3, language, is_alone: false })
         };
         assert_eq!(own(b"ger"), "German 2/3");
         assert_eq!(own(b"tlh"), "tlh 2/3");

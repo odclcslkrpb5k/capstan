@@ -1087,3 +1087,15 @@ fn what_others_made_is_heard_in_films_of_real() {
         assert!((most / loud - 1.0).abs() < 0.05, "{most} for {loud}");
     }
 }
+
+/// Where there is, its sound waits for the first picture.
+#[test]
+fn it_is_known_whether_there_is_anything_to_see() {
+    for (name, film, wanted) in [
+        ("seen.mp4", include_str!("../films/ac3.mp4.hex"), false),
+        ("alone.mkv", include_str!("../films/cook.mkv.hex"), true),
+    ] {
+        let film = Film::new(name, &bytes(film));
+        assert_eq!(film.listen().track().map(|own| own.is_alone), Ok(wanted), "{name}");
+    }
+}

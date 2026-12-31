@@ -14,8 +14,8 @@ use std::{env, process, thread};
 use capstan_confine::{Limits, Reach, lock_in, open_film};
 use capstan_talk::{
     ABOUT, Answer, Ask, BLOCK_BYTES, Buffer, CHIP, CHIP_LATER, Cue, Cued, Drawing, Glimpse, LENGTH,
-    LONGEST_ABOUT, LONGEST_CUES, Listen, Look, Part, Place, Rate, Reason, SOUND, Size, TEXT, Told,
-    Track, Wish, take_over, write_cues, write_drawing,
+    LIST, LONGEST_ABOUT, LONGEST_CUES, Listen, Look, Part, Place, Rate, Reason, SOUND, Size, TEXT,
+    Told, Track, Wish, take_over, write_cues, write_drawing,
 };
 use capstan_time::Offset;
 
@@ -56,7 +56,10 @@ fn main() -> Done {
         return sound(&case, &path, &mut talk, first);
     }
     if env::args_os().nth(2).is_some_and(|own| own == ABOUT) {
-        return about(&case, &path, &mut talk);
+        return about(&case, &path, &mut talk, |bytes| Told::About { bytes });
+    }
+    if env::args_os().nth(2).is_some_and(|own| own == LIST) {
+        return about(&case, &path, &mut talk, |bytes| Told::List { bytes });
     }
     if env::args_os().nth(2).is_some_and(|own| own == TEXT) {
         return texts(&case, &path, &mut talk);
@@ -135,7 +138,13 @@ fn sound(case: &str, path: &Path, talk: &mut UnixStream, first: bool) -> Done {
     let rate = Rate::new(rate).ok_or("no rate")?;
     // Which one it was told to be.
     let number = env::args_os().nth(3).map_or(Ok(0), |own| own.to_string_lossy().parse())?;
-    let its = Told::Sound(Track { rate, number, count: number.saturating_add(1), language: None });
+    let its = Told::Sound(Track {
+        rate,
+        number,
+        count: number.saturating_add(1),
+        language: None,
+        is_alone: false,
+    });
     let first = match case {
         "no_film" => Told::Nothing(Reason::NoFilm),
         "block_first" => Told::Block { number: 1, is_partial: false },
@@ -227,7 +236,7 @@ fn texts(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
 }
 
 /// What is said of a film, by a helper that nobody can trust.
-fn about(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
+fn about(case: &str, path: &Path, talk: &mut UnixStream, told: fn(u32) -> Told) -> Done {
     let [shared] = take_over(talk)?.map(File::from);
     let film = open_film(path)?;
     if case != "not_locked_in" {
@@ -255,8 +264,10 @@ fn about(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
         "nonsense" => [0xff; LENGTH],
         "a_block" => Told::Block { number: 1, is_partial: false }.write(),
         // More than was ever written there.
-        "longer_than_it_is" => Told::About { bytes: u32::try_from(LONGEST_ABOUT)? }.write(),
-        _ => Told::About { bytes }.write(),
+        "longer_than_it_is" => told(u32::try_from(LONGEST_ABOUT)?).write(),
+        "the_other" if told(0) == (Told::List { bytes: 0 }) => Told::About { bytes }.write(),
+        "the_other" => Told::List { bytes }.write(),
+        _ => told(bytes).write(),
     };
     talk.write_all(&message)?;
     thread::sleep(FOR_EVER);

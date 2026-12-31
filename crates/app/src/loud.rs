@@ -250,7 +250,7 @@ mod tests {
     fn a_track_is_only_named_where_there_are_others() {
         let rate = capstan_talk::Rate::new(48_000).unwrap();
         let said = |count| {
-            let track = Track { rate, number: 0, count, language: None };
+            let track = Track { rate, number: 0, count, language: None, is_alone: false };
             Said::new(true, Volume::default(), Hearing::Sound, Some(track), false, false).track
         };
         assert_eq!([said(1), said(2)], [None, Some("1/2".to_owned())]);

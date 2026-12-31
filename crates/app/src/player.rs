@@ -13,7 +13,7 @@ use std::time::Duration;
 use std::{env, thread};
 
 use capstan_keeper::{Event, Keeper, Listener, Setup, When};
-use capstan_sound::{News, Voice, users_server};
+use capstan_sound::{Line, News, Voice, users_server};
 use capstan_talk::{Glimpse, LONGEST_GLIMPSE, Quarters, Rate, Scales, Track, Wish};
 use capstan_time::Offset;
 use paranoid_ui::{
@@ -47,6 +47,13 @@ const PATIENCE_FOR_SOUND: Duration = Duration::from_secs(3);
 
 /// And how long the one may take that says what is known of the film: it may have to go through half a gigabyte, on a slow disk.
 const PATIENCE_FOR_WORDS: Duration = Duration::from_secs(20);
+
+/// And one that reads a list of files, before there is a window. After that the list is opened as a film is, with a window that says that it is
+/// waited for, and then why it is not played.
+const PATIENCE_FOR_LIST: Duration = Duration::from_secs(1);
+
+/// How the names of lists of files end.
+const LISTS: [&str; 2] = ["m3u", "m3u8"];
 
 /// After this the window comes without a picture.
 const LATE: Duration = Duration::from_millis(250);
@@ -312,7 +319,7 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
     let buffers = Buffers::new().map_err(|error| format!("no memory for pictures: {error}"))?;
     let (say, heard) = channel();
     let program = helper().map_err(|error| format!("where is {HELPER}? {error}"))?;
-    let films: Rc<[_]> = request.files.as_slice().into();
+    let films: Rc<[_]> = files_of(&program, &request.files).into();
     let film = films.first().cloned().unwrap_or_default();
     let (decode, failed) = (request.decode, Rc::new(Cell::new(false)));
     let list = List {
@@ -339,6 +346,25 @@ pub(crate) fn play(request: &Request) -> Result<ExitCode, String> {
     };
     run(Options::new("capstan"), player).map_err(|error| error.to_string())?;
     Ok(if failed.get() { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+}
+
+/// With the files of a list where that was. One that names none, or cannot be read, stays as it is, so that the window says why it is not played.
+/// So does a list in a list: none can name itself without end.
+fn files_of(helper: &Path, given: &[PathBuf]) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    for file in given {
+        let end = file.extension().unwrap_or_default();
+        let is_list = LISTS.iter().any(|own| end.eq_ignore_ascii_case(own));
+        let own = is_list.then(|| capstan_keeper::list(helper, file, PATIENCE_FOR_LIST));
+        match own {
+            Some(Ok(own)) if !own.is_empty() => {
+                let folder = file.parent().unwrap_or(Path::new(""));
+                all.extend(own.into_iter().map(|own| folder.join(own)));
+            }
+            _ => all.push(file.clone()),
+        }
+    }
+    all
 }
 
 fn helper() -> io::Result<PathBuf> {
@@ -955,7 +981,9 @@ impl Player {
         }
         if self.is_at_end() {
             let length = self.seeker.length().unwrap_or_default();
-            let is_over = self.pace.is_over(length, Time::now().nanos());
+            // Where its sound goes on into the next film, that is said as it is heard.
+            let goes_on = self.voice.as_ref().is_some_and(Voice::goes_on);
+            let is_over = self.pace.is_over(length, Time::now().nanos()) && !goes_on;
             if is_over {
                 self.pace.set_on(false);
             }
@@ -1076,6 +1104,7 @@ impl Player {
                 self.drawn_of = drawn_of;
                 self.film = Some(turned(ours(size), self.turn));
                 self.seeker.set_length(length);
+                self.offer_next();
                 // It is decoded while the window opens, which then says how large it is to be: so it is made only once.
                 self.want();
                 self.window(program)?;
@@ -1176,10 +1205,42 @@ impl Player {
         ui.set_subtitle_pictures(own.surface, drawn.collect())
     }
 
+    /// Has the sound go on into the next film, if there is one and it can.
+    fn offer_next(&self) {
+        let film = self.beside(true).and_then(|own| self.list.films.get(own));
+        let (Some(voice), Some(length), Some(film)) = (&self.voice, self.seeker.length(), film)
+        else {
+            return;
+        };
+        let (helper, film) = (self.list.helper.clone(), film.clone());
+        let open = move || Listener::new(helper, film, None, PATIENCE_FOR_SOUND);
+        voice.offer(self.pace.film(), length, open);
+    }
+
+    /// The sound went on into the next film, so the window follows it.
+    fn go_on(
+        &mut self,
+        program: &mut Program<Message>,
+        (number, track, line): (u64, Track, Line),
+    ) -> Result<(), UiError> {
+        // Whoever has gone elsewhere meanwhile stays with this one.
+        let Some(pace) = self.pace.follow(number, line) else { return Ok(()) };
+        let (voice, opened) = (self.voice.take(), self.opened);
+        self.open(program, true)?;
+        if self.opened != opened {
+            (self.voice, self.pace, self.track) = (voice, pace, Some(track));
+            self.hearing = Hearing::Sound;
+        }
+        self.set_controls(program)
+    }
+
     /// Looks for the film's sound and subtitles, the first time.
     fn begin_sound(&mut self, program: &Program<Message>) {
         if std::mem::take(&mut self.is_silent) {
-            self.listen(program, None);
+            // It may be heard already.
+            if self.voice.is_none() {
+                self.listen(program, None);
+            }
             let (helper, film) = self.source.clone();
             let (proxy, opened) = (program.proxy(), self.opened);
             let hear = move |own| {
@@ -1225,7 +1286,9 @@ impl Player {
     fn hear_sound(&mut self, program: &mut Program<Message>, news: News) -> Result<(), UiError> {
         let now = Time::now().nanos();
         self.hearing = match news {
-            News::Found(_) | News::Heard { .. } | News::Partial => Hearing::Sound,
+            News::Found(_) | News::Heard { .. } | News::Next { .. } | News::Partial => {
+                Hearing::Sound
+            }
             News::Unheard => Hearing::Unheard,
             News::Over(why) => Hearing::None(why),
         };
@@ -1234,12 +1297,14 @@ impl Player {
                 self.track = Some(track);
                 self.is_partial = false;
                 self.pace.find_sound();
+                self.offer_next();
                 match std::mem::take(&mut self.early) {
                     0 => {}
                     by => self.next_track(program, by),
                 }
             }
             News::Heard { number, line } => self.pace.hear(number, line),
+            News::Next { number, track, line } => self.go_on(program, (number, track, line))?,
             News::Unheard => self.pace.hear_nothing(now),
             News::Partial => self.is_partial = true,
             News::Over(_) => self.pace.end_sound(now),

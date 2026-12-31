@@ -45,7 +45,7 @@ section 4 says what is shown meanwhile.
 - **Hardware decoding is wanted, and made as safe as it can be** (owner, 2026-12-26). The driver is
   a large C++ library that talks to the kernel, so it gets a process of its own, which never sees
   the file: section 7.
-- **Nothing a file names is opened:** no external tracks, segments, playlists or fonts (BD-11).
+- **Nothing a film names is opened:** no external tracks, segments or fonts (BD-11). A list of files (`.m3u`) is there to name others, so it is the one exception.
 - **X11 only.** Nothing asked of paranoid-ui may need what Wayland lacks.
 
 ## 3. Processes
@@ -239,6 +239,10 @@ The command is `capstan FILE --at 1:23:45.678`. An offset beyond the end gives t
     each event, so no path through the code can forget to stop it (Eliminate).
   - Each time that it begins, the server gets a new stream. Nothing of an earlier place can be heard
     or counted (Eliminate).
+  - One file of sound goes on into the next of a list without a gap, not a sample of it (2026-12-31): once all of the first is on its way, the next is opened, and
+    its samples follow in the same stream. So it is where both have nothing to see and as many samples a second. Else, and where a file in the middle of the list
+    is shorter than the 4 seconds that are read ahead, it begins anew. The window follows when the next is heard, and whoever goes elsewhere just then stays with
+    the first: a run says which film it is about, so none is taken for one of the other (Eliminate).
   - The server has two seconds for each answer (Engineer). If it goes away, the film goes on in silence, and
     after two seconds it is looked for again (Protect: it is another program).
   - Sound that comes to a film which went on without it leaves out what was missed, in the same stream. To begin
@@ -408,7 +412,11 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   (Eliminate). The window stays, with its size, the volume and the scales; all else begins anew, as what the player knows of a film is made anew and only what
   stays is named (`Player::open`, Eliminate). The next film has the same buffers, so its keeper first waits for the thread of the one before, which
   kills its helper: no two ever write to them (Eliminate). A file that cannot be played says why for three seconds and is passed over, if the list plays
-  (Protect: it is somebody's file, and one of many should not end the music). Files that hold lists (`.m3u`) are not read. A stream brings its own hostile input, so it
+  (Protect: it is somebody's file, and one of many should not end the music). Files that hold lists (`.m3u`, `.m3u8`) are read since 2026-12-31, before there is a window, by a helper
+  that does only this and is locked in as the others (Eliminate: the player gets no more than names, 1 MiB at the most). Their files take the place of the list, and may lie
+  anywhere (owner, 2026-12-31): each is only ever opened by a helper that has nothing but that file, no network, and nobody to tell but the player, so a hostile list can
+  have a film shown and no more. A list in a list is not followed, so none is without end (Eliminate), and one that cannot be read within a second is opened as a film
+  is, so that a window says why it is not played. Addresses in the network are not played. A stream brings its own hostile input, so it
   will need a process of its own that talks to the network and to nothing else. And files of sound
   alone, as paranoid-codecs brings them, with pictures of the sound if they are wanted: its waveform and
   its spectrum, drawn as measurements that can be read, with scales, as an editor of sound has them, and

@@ -3,9 +3,9 @@
 #![expect(clippy::unwrap_used, reason = "in a test, a panic is the report")]
 
 use capstan_talk::{
-    Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_ABOUT, LONGEST_GLIMPSE, LONGEST_SIDE,
-    Language, Listen, Malformed, Message, Quarters, Rate, Reason, Scales, Size, Told, Track, Which,
-    Wish,
+    Answer, Ask, BUFFERS, Buffer, Glimpse, LENGTH, LONGEST_ABOUT, LONGEST_GLIMPSE, LONGEST_LIST,
+    LONGEST_SIDE, Language, Listen, Malformed, Message, Quarters, Rate, Reason, Scales, Size, Told,
+    Track, Which, Wish,
 };
 use capstan_time::Offset;
 use proptest::prelude::*;
@@ -77,11 +77,13 @@ fn rates() -> impl Strategy<Value = Rate> {
 fn tracks() -> impl Strategy<Value = Track> {
     let counts = (1..=u8::MAX).prop_flat_map(|count| (0..count, Just(count)));
     let languages = prop::array::uniform3(b'a'..=b'z').prop_map(Language::new);
-    (rates(), counts, languages).prop_map(|(rate, (number, count), language)| Track {
+    let own = (rates(), counts, languages, any::<bool>());
+    own.prop_map(|(rate, (number, count), language, is_alone)| Track {
         rate,
         number,
         count,
         language,
+        is_alone,
     })
 }
 
@@ -92,6 +94,7 @@ fn told() -> impl Strategy<Value = Told> {
         (any::<u64>(), any::<bool>())
             .prop_map(|(number, is_partial)| Told::Block { number, is_partial }),
         (0..=u32::try_from(LONGEST_ABOUT).unwrap()).prop_map(|bytes| Told::About { bytes }),
+        (0..=u32::try_from(LONGEST_LIST).unwrap()).prop_map(|bytes| Told::List { bytes }),
     ]
 }
 
@@ -203,10 +206,11 @@ fn a_picture_is_shown_for_some_time() {
 #[test]
 fn what_is_out_of_bounds_is_refused() {
     assert_eq!([7_999, 192_001, u32::MAX].map(Rate::new), [None; 3]);
-    let track = Track { rate: Rate::new(8_000).unwrap(), number: 1, count: 2, language: None };
+    let rate = Rate::new(8_000).unwrap();
+    let track = Track { rate, number: 1, count: 2, language: None, is_alone: false };
     let own = Told::Sound(track).write();
-    // A rate too low; a track that is not among those there are; no letters, and those for no language.
-    for (at, value) in [(1, 0x3F), (5, 2), (6, 1), (7, b'A'), (9, b'a')] {
+    // A rate too low; a track that is not among those there are; no letters, and those for no language; neither yes nor no.
+    for (at, value) in [(1, 0x3F), (5, 2), (6, 1), (7, b'A'), (9, b'a'), (10, 2)] {
         let mut own = own;
         own[at] = value;
         assert_eq!(Told::read(&own), Err(Malformed), "{at}");
@@ -230,6 +234,8 @@ fn what_is_out_of_bounds_is_refused() {
     assert_eq!(Ask::read(&bytes), Err(Malformed));
     let longest = u32::try_from(LONGEST_ABOUT).unwrap();
     assert_eq!(Told::read(&Told::About { bytes: longest + 1 }.write()), Err(Malformed));
+    let longest = u32::try_from(LONGEST_LIST).unwrap();
+    assert_eq!(Told::read(&Told::List { bytes: longest + 1 }.write()), Err(Malformed));
     // And how it is turned comes after that.
     let mut bytes = glimpse(1).unwrap().write();
     bytes[25] = 4;

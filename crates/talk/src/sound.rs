@@ -11,6 +11,9 @@ pub const SOUND: &str = "sound";
 /// What the helper is told after the name of the film, to say what is known of it, in words: [`Told::About`]. It is another that does only this.
 pub const ABOUT: &str = "about";
 
+/// What the helper is told after the name of a file that is a list of others, to say which: [`Told::List`]. It is another that does only this.
+pub const LIST: &str = "list";
+
 /// What a helper for pictures is told that gets, after the buffers, a socket to the program that has the driver of the graphics processor, and
 /// what it shares with that: what is to be done, and the picture that was made.
 pub const CHIP: &str = "chip";
@@ -21,8 +24,14 @@ pub const CHIP_LATER: &str = "chip-later";
 /// The most bytes of those words: some thousands of rows, of which nobody reads more.
 pub const LONGEST_ABOUT: usize = 256 << 10;
 
+/// The most bytes of a list of files: more than ten thousand of them, with long names.
+pub const LONGEST_LIST: usize = 1 << 20;
+
 /// Channels of what is played: left and right. The helper makes two of however many there are.
 pub const CHANNELS: usize = 2;
+
+/// What a message with [`Told::List`] begins with. The numbers below are those of others.
+const NUMBER_OF_LIST: u8 = 15;
 
 /// How many samples of each channel are in a block. At 48,000 a second that is 85 ms: few questions, and
 /// little is thrown away as the user goes elsewhere.
@@ -82,6 +91,8 @@ pub struct Track {
     pub count: u8,
     /// If the film says.
     pub language: Option<Language>,
+    /// There is nothing to see in the file, so that its sound waits for no picture.
+    pub is_alone: bool,
 }
 
 /// Asks for a block of sound.
@@ -132,6 +143,19 @@ pub enum Told {
         /// So many bytes, [`LONGEST_ABOUT`] at the most.
         bytes: u32,
     },
+    /// The names of the files of a list are where both can see them, as the list has them, with a zero between them.
+    List {
+        /// So many bytes, [`LONGEST_LIST`] at the most.
+        bytes: u32,
+    },
+}
+
+fn flag(rest: &mut Reader<'_>) -> Result<bool, Malformed> {
+    match rest.byte()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(Malformed),
+    }
 }
 
 impl Told {
@@ -144,12 +168,14 @@ impl Told {
                 &own.rate.0.to_le_bytes(),
                 &[own.number, own.count],
                 &own.language.map_or([0; 3], |own| own.0),
+                &[u8::from(own.is_alone)],
             ]),
             Self::Nothing(reason) => message(&[&[8], &[reason.number()]]),
             Self::Block { number, is_partial } => {
                 message(&[&[9], &number.to_le_bytes(), &[u8::from(is_partial)]])
             }
             Self::About { bytes } => message(&[&[10], &bytes.to_le_bytes()]),
+            Self::List { bytes } => message(&[&[NUMBER_OF_LIST], &bytes.to_le_bytes()]),
         }
     }
 
@@ -166,17 +192,13 @@ impl Told {
                 if number >= count || (language.is_none() && letters != [0; 3]) {
                     return Err(Malformed);
                 }
-                Self::Sound(Track { rate, number, count, language })
+                let is_alone = flag(&mut rest)?;
+                Self::Sound(Track { rate, number, count, language, is_alone })
             }
             8 => Self::Nothing(rest.reason()?),
             9 => {
                 let number = rest.u64()?;
-                let is_partial = match rest.byte()? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(Malformed),
-                };
-                Self::Block { number, is_partial }
+                Self::Block { number, is_partial: flag(&mut rest)? }
             }
             10 => {
                 let bytes = rest.u32()?;
@@ -184,6 +206,13 @@ impl Told {
                     return Err(Malformed);
                 }
                 Self::About { bytes }
+            }
+            NUMBER_OF_LIST => {
+                let bytes = rest.u32()?;
+                if !usize::try_from(bytes).is_ok_and(|own| own <= LONGEST_LIST) {
+                    return Err(Malformed);
+                }
+                Self::List { bytes }
             }
             _ => return Err(Malformed),
         };

@@ -5,24 +5,27 @@
 //!   silence. A new one replaces the old.
 //! - **Each time it begins anew, the server gets a new stream.** So what the server counts begins at 0 with it, and
 //!   nothing of an earlier place can be heard or counted.
+//! - **One film's sound can go on into the next one's.** Where both are of the same kind, it is one stream for the server, and no sample is
+//!   missing between them: [`Voice::offer`].
 //! - **Nothing waits for the server for ever:** it has some time for each answer. If it goes away, it is asked
 //!   again now and then, and the film goes on in silence.
 
+mod deck;
 mod line;
 mod server;
 mod store;
 
-use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use std::{io, panic, thread};
+use std::{fmt, io, panic, thread};
 
 use capstan_keeper::{Listener, Why};
-use capstan_talk::{BLOCK, Rate, Track};
+use capstan_talk::{Rate, Track};
 use capstan_time::Offset;
 
+use deck::{Deck, Reel};
 pub use line::Line;
 use line::{Readings, now};
 pub use pulseaudio::socket_path_from_env as users_server;
@@ -80,28 +83,6 @@ impl Source for Listener {
     }
 }
 
-/// Another source, of which it is seen from elsewhere whether it is partial, while it is read.
-struct Watched<'p, S> {
-    own: S,
-    is_partial: &'p Cell<bool>,
-}
-
-impl<S: Source> Source for Watched<'_, S> {
-    fn track(&mut self) -> Result<Track, Why> {
-        self.own.track()
-    }
-
-    fn block(&mut self, from: u64) -> Result<Vec<f32>, Why> {
-        let block = self.own.block(from);
-        self.is_partial.set(self.own.is_partial());
-        block
-    }
-
-    fn is_partial(&self) -> bool {
-        self.is_partial.get()
-    }
-}
-
 /// Sound that is to be heard: from a moment of the film on, for as long as nothing else is wanted.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Run {
@@ -109,6 +90,9 @@ pub struct Run {
     pub number: u64,
     /// Where in the film.
     pub from: Offset,
+    /// Which film: the first that this voice was given is 0, and each that its sound went on into is one more. That a run has
+    /// come to the next one makes no other run of it.
+    pub film: u64,
 }
 
 /// What the player hears of it.
@@ -123,6 +107,16 @@ pub enum News {
         /// What is heard when.
         line: Line,
     },
+    /// A run went on into the film that was offered, and from now on what is said is about that. Whoever wants another run by now stays with
+    /// the film before.
+    Next {
+        /// The number of the run.
+        number: u64,
+        /// The sound of that film.
+        track: Track,
+        /// What is heard when.
+        line: Line,
+    },
     /// Nothing is heard of the run, for now: there is no server, it went away, or its device does not begin. Said once
     /// in a row, and within some seconds, so that nobody has to wait for sound without an end.
     Unheard,
@@ -132,38 +126,58 @@ pub enum News {
     Over(Why),
 }
 
+/// Makes the source of a film, on the thread that reads it.
+type Open<S> = Box<dyn FnOnce() -> io::Result<S> + Send>;
+
+/// The film to go on into.
+struct Offer<S> {
+    /// The number of the film before it, as in [`Run`].
+    film: u64,
+    /// Where that one ends.
+    end: Offset,
+    open: Open<S>,
+}
+
 /// What is wanted: a run, or silence, or that it ends.
-#[derive(Debug, Default)]
-struct Slot {
+struct Slot<S> {
     run: Option<Run>,
+    offer: Option<Offer<S>>,
+    /// The film whose sound is with the server already, or on its way there, after that of the one before.
+    joined: Option<u64>,
     end: bool,
 }
 
-#[derive(Debug, Default)]
-struct Want {
-    slot: Mutex<Slot>,
+struct Want<S> {
+    slot: Mutex<Slot<S>>,
     bell: Condvar,
 }
 
-impl Want {
+impl<S> Want<S> {
+    fn new() -> Self {
+        let slot = Slot { run: None, offer: None, joined: None, end: false };
+        Self { slot: Mutex::new(slot), bell: Condvar::new() }
+    }
+
     /// Held only to copy what is in it, by either side.
-    fn open(&self) -> MutexGuard<'_, Slot> {
+    fn open(&self) -> MutexGuard<'_, Slot<S>> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set(&self, change: impl FnOnce(&mut Slot)) {
+    fn set(&self, change: impl FnOnce(&mut Slot<S>)) {
         change(&mut self.open());
         self.bell.notify_all();
     }
 
     /// Waits until something else is wanted than this, or for some time at the most. Whether it is.
-    fn differs(&self, run: Option<Run>, most: Duration) -> bool {
+    fn differs(&self, run: Run, most: Duration) -> bool {
+        let is_same =
+            |own: &Slot<S>| !own.end && own.run.is_some_and(|own| own.number == run.number);
         let slot = self.open();
         let (slot, _) = self
             .bell
-            .wait_timeout_while(slot, most, |own| !own.end && own.run == run)
+            .wait_timeout_while(slot, most, |own| is_same(own))
             .unwrap_or_else(PoisonError::into_inner);
-        slot.end || slot.run != run
+        !is_same(&slot)
     }
 
     /// Waits until some sound is wanted. None is that it ends.
@@ -177,25 +191,30 @@ impl Want {
     }
 }
 
-/// The sound of one film, until this is dropped.
-#[derive(Debug)]
-pub struct Voice {
-    want: Arc<Want>,
+/// The sound of one film, and of those that it goes on into, until this is dropped.
+pub struct Voice<S = Listener> {
+    want: Arc<Want<S>>,
     share: Share,
 }
 
-impl Voice {
+impl<S> fmt::Debug for Voice<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Voice").field("share", &self.share).finish_non_exhaustive()
+    }
+}
+
+impl<S: Source + 'static> Voice<S> {
     /// Starts its thread, on which `open` makes the source and `hear` is called. `find` says where the server's
     /// socket is, each time that one is looked for: [`users_server`].
     ///
     /// # Errors
     /// Where the system gives no thread.
-    pub fn start<S: Source>(
+    pub fn start(
         open: impl FnOnce() -> io::Result<S> + Send + 'static,
         find: impl Fn() -> Option<PathBuf> + Send + 'static,
         hear: impl FnMut(News) + Send + 'static,
     ) -> io::Result<Self> {
-        let want = Arc::new(Want::default());
+        let want = Arc::new(Want::new());
         let own = Arc::clone(&want);
         let share = Share::default();
         let loud = share.clone();
@@ -224,9 +243,28 @@ impl Voice {
     pub fn want(&self, run: Option<Run>) {
         self.want.set(|own| own.run = run);
     }
+
+    /// Goes on into another film once this one, whose number is that of its runs, has come to its end: [`News::Next`]. It does so if there is
+    /// nothing to see in either and both have as many samples a second, and if this comes before the end is with the server. `open` is called
+    /// shortly before it is needed.
+    pub fn offer(
+        &self,
+        film: u64,
+        end: Offset,
+        open: impl FnOnce() -> io::Result<S> + Send + 'static,
+    ) {
+        self.want.set(|own| own.offer = Some(Offer { film, end, open: Box::new(open) }));
+    }
+
+    /// Whether the run that is wanted goes on into the next film for certain, so that [`News::Next`] will come.
+    #[must_use]
+    pub fn goes_on(&self) -> bool {
+        let slot = self.want.open();
+        slot.joined.zip(slot.run).is_some_and(|(next, own)| own.film < next)
+    }
 }
 
-impl Drop for Voice {
+impl<S> Drop for Voice<S> {
     /// Does not wait.
     fn drop(&mut self) {
         self.want.set(|own| own.end = true);
@@ -262,6 +300,12 @@ impl Course {
         }
     }
 
+    /// It is the next film from now on.
+    fn next(&mut self, track: Track, line: Line, hear: &mut impl FnMut(News)) {
+        self.line = line;
+        hear(News::Next { number: self.run.number, track, line });
+    }
+
     /// Tells what is heard, unless that is far behind the film. Then it is how much of the sound to leave out.
     fn heard(&mut self, line: Line, hear: &mut impl FnMut(News)) -> Option<Duration> {
         let behind = self.line.at(line.seen).nanos().saturating_sub(line.film.nanos());
@@ -280,20 +324,19 @@ impl Course {
 /// Until it is to end. An error is that there is no more sound.
 fn work<S: Source>(
     source: S,
-    want: &Want,
+    want: &Want<S>,
     share: &Share,
     find: &impl Fn() -> Option<PathBuf>,
     hear: &mut impl FnMut(News),
 ) -> Result<(), Why> {
-    let (is_partial, mut is_told) = (Cell::new(false), false);
-    let mut source = Watched { own: source, is_partial: &is_partial };
-    let track = source.track()?;
-    let rate = track.rate;
-    hear(News::Found(track));
+    let mut deck = Deck::new(source)?;
+    let mut is_told = false;
+    hear(News::Found(deck.track()));
     let mut server = None;
     while let Some(run) = want.run() {
         let mut course = Course::new(run);
         let mut from = run.from;
+        deck.turn_to(run.film);
         loop {
             // A panic in the client for the server is as good as a server that went away.
             let played = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -301,27 +344,33 @@ fn work<S: Source>(
                     Some(own) => own,
                     none => none.insert(Server::connect(&find().ok_or(End::Lost)?)?),
                 };
-                let mut heard = |own: Option<Line>| {
-                    let Some(line) = own else {
+                let mut heard = |own: Heard| match own {
+                    Heard::Nothing => {
                         course.unheard(hear);
-                        return None;
-                    };
-                    if is_partial.get() && !std::mem::replace(&mut is_told, true) {
-                        hear(News::Partial);
+                        None
                     }
-                    course.heard(line, hear)
+                    Heard::Next(track, line) => {
+                        is_told = false;
+                        course.next(track, line, hear);
+                        None
+                    }
+                    Heard::Line(line, is_partial) => {
+                        if is_partial && !std::mem::replace(&mut is_told, true) {
+                            hear(News::Partial);
+                        }
+                        course.heard(line, hear)
+                    }
                 };
-                play(server, share, &mut source, rate, sample(from, rate), &mut heard, &|most| {
-                    want.differs(Some(run), most)
-                })
+                play(server, share, &mut deck, want, (run, from), &mut heard)
             }));
+            want.set(|own| own.joined = None);
             match played.unwrap_or(Err(End::Lost)) {
                 Ok(()) => break,
                 Err(End::Over(why)) => return Err(why),
                 Err(End::Lost) => {
                     server = None;
                     course.unheard(hear);
-                    if want.differs(Some(run), AGAIN) {
+                    if want.differs(run, AGAIN) {
                         break;
                     }
                     from = course.line.at(now());
@@ -346,48 +395,64 @@ impl From<Lost> for End {
     }
 }
 
-/// Plays from a sample on, until something else is wanted, which `ends` waits for. `hear` is told what is heard, or
+/// What [`play`] tells.
+enum Heard {
+    Nothing,
+    /// And whether some of that film's sound is missing so far.
+    Line(Line, bool),
+    /// The next film is heard.
+    Next(Track, Line),
+}
+
+/// Plays a run from some place on, until another is wanted. `hear` is told what is heard, or
 /// that nothing is, and says how much is to be left out, if anything.
-fn play(
+fn play<S: Source>(
     server: &Server,
     share: &Share,
-    source: &mut impl Source,
-    rate: Rate,
-    from: u64,
-    hear: &mut impl FnMut(Option<Line>) -> Option<Duration>,
-    ends: &impl Fn(Duration) -> bool,
+    deck: &mut Deck<S>,
+    want: &Want<S>,
+    (run, from): (Run, Offset),
+    hear: &mut impl FnMut(Heard) -> Option<Duration>,
 ) -> Result<(), End> {
-    let store = Store::new(share);
-    let block = u64::try_from(BLOCK).unwrap_or(u64::MAX);
-    let mut next = from;
-    let mut fill = |store: &Store| -> Result<(), End> {
-        store.put(&source.block(next).map_err(End::Over)?);
-        next = next.saturating_add(block);
-        Ok(())
-    };
+    let (store, rate) = (Store::new(share), deck.track().rate);
+    let mut reel = Reel::new(deck, want, &store, sample(from, rate));
     // The server begins once it has so much.
     while store.holds(rate) < server::BUFFER {
-        fill(&store)?;
+        reel.fill()?;
     }
     let stream = server.play(&store, rate)?;
     let mut readings = Readings::default();
     let mut left_out = LeftOut::default();
     // None once something was heard, or it was said that nothing is.
     let mut begun = Some(Instant::now());
+    // The films that are over since, in nanoseconds: the server knows of no films.
+    let (from, mut over) = (offset(sample(from, rate), rate).nanos(), 0);
     loop {
         let is_short = store.holds(rate) < AHEAD;
         if is_short {
-            fill(&store)?;
+            reel.fill()?;
         }
         if let Some(reading) = stream.reading(rate)?
             && let Some(heard) = left_out.place(reading.heard)
         {
-            let heard = offset(from, rate).nanos().saturating_add(heard);
-            if let Some(line) = readings.add(Offset::from_nanos(heard), reading.at) {
+            let heard = Offset::from_nanos(from.saturating_add(heard));
+            if let Some(line) = readings.add(heard, reading.at) {
                 begun = None;
-                if let Some(behind) = hear(Some(line)) {
+                let since = |over| {
+                    let film = line.film.nanos().checked_sub(over)?;
+                    Some(Line { film: Offset::from_nanos(film), ..line })
+                };
+                if let Some(end) = reel.joint().map(|own| offset(own, rate).nanos())
+                    && let Some(line) = since(end.saturating_add(over))
+                {
+                    over = end.saturating_add(over);
+                    hear(Heard::Next(reel.turn(), line));
+                }
+                // One that was just turned may seem to be a little before its beginning.
+                let line = since(over).unwrap_or(Line { film: Offset::default(), ..line });
+                if let Some(behind) = hear(Heard::Line(line, reel.is_partial())) {
                     while store.holds(rate) < behind {
-                        fill(&store)?;
+                        reel.fill()?;
                     }
                     left_out = store.leave_out(behind, rate);
                     readings = Readings::default();
@@ -395,14 +460,14 @@ fn play(
             }
         }
         if begun.take_if(|own| own.elapsed() > SLOW).is_some() {
-            hear(None);
+            hear(Heard::Nothing);
         }
         let rest = match (is_short, readings.is_enough()) {
             (true, _) => Duration::ZERO,
             (false, false) => AT_FIRST,
             (false, true) => EVERY,
         };
-        if ends(rest) {
+        if want.differs(run, rest) {
             stream.end()?;
             return Ok(());
         }
@@ -417,6 +482,12 @@ fn sample(at: Offset, rate: Rate) -> u64 {
 /// And back.
 fn offset(sample: u64, rate: Rate) -> Offset {
     Offset::from_nanos(scaled(sample, NANOS, rate.get().into()))
+}
+
+/// The first sample after all that is heard before some moment.
+fn sample_after(at: Offset, rate: Rate) -> u64 {
+    let own = sample(at, rate);
+    own.saturating_add(u64::from(offset(own, rate) < at))
 }
 
 /// Nanoseconds in a second.
@@ -437,7 +508,7 @@ mod tests {
 
     #[test]
     fn sound_that_was_missed_is_left_out_once() {
-        let run = Run { number: 7, from: Offset::from_nanos(5 * NANOS) };
+        let run = Run { number: 7, from: Offset::from_nanos(5 * NANOS), film: 0 };
         let mut course = Course::new(run);
         let mut news = Vec::new();
         let mut hear = |own| news.push(own);
@@ -458,7 +529,7 @@ mod tests {
 
     #[test]
     fn a_film_without_sound_begins_as_that_is_said() {
-        let run = Run { number: 1, from: Offset::from_nanos(NANOS) };
+        let run = Run { number: 1, from: Offset::from_nanos(NANOS), film: 0 };
         let mut course = Course::new(run);
         course.line.seen -= 3 * NANOS;
         let before = now();

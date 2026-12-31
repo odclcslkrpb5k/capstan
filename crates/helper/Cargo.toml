@@ -69,6 +69,7 @@ paranoid-subtitles.workspace = true
 paranoid-vp9.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 paranoid-inflate.workspace = true
 capstan-keeper.workspace = true
 rustix.workspace = true

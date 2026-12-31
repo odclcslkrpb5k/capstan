@@ -123,6 +123,19 @@ impl Pace {
         }
     }
 
+    /// The next film, whose sound went on where this one's ended: it is heard already. None if that is not the run that is wanted.
+    pub(crate) fn follow(&self, number: u64, line: Line) -> Option<Self> {
+        let own = self.sound().filter(|own| own.number == number)?;
+        let run = Run { film: own.film.saturating_add(1), from: line.film, ..own };
+        let (is_on, sound) = (self.is_on, Sound::Heard);
+        Some(Self { is_on, is_held: false, line: Some(line), sound, behind: None, run })
+    }
+
+    /// The number of the film, for the voice.
+    pub(crate) fn film(&self) -> u64 {
+        self.run.film
+    }
+
     /// Nothing is heard. The film goes on by the system's clock.
     pub(crate) fn hear_nothing(&mut self, now: u64) {
         self.go_on(now);
@@ -152,7 +165,7 @@ impl Pace {
         self.line = Some(line);
         if self.has_sound() {
             self.sound = Sound::Awaited;
-            self.run = Run { number: self.run.number.saturating_add(1), from: film };
+            self.run = Run { number: self.run.number.saturating_add(1), from: film, ..self.run };
         }
         line
     }
@@ -387,6 +400,28 @@ mod tests {
         let next = own.sound().unwrap();
         assert!(next.number > run.unwrap().number && next.from == film(1000));
         assert_eq!(own.due(film(1040), 1610 * MS), None);
+    }
+
+    #[test]
+    fn the_next_film_goes_on_with_the_sound_that_is_wanted() {
+        let mut own = playing();
+        own.find_sound();
+        due(&mut own, 0, 0);
+        heard(&mut own, 0, 100);
+        let run = own.sound().unwrap();
+        let line = Line { film: film(20), seen: 5_000 * MS };
+        let mut next = own.follow(run.number, line).unwrap();
+        let wanted = Run { film: run.film + 1, from: film(20), ..run };
+        assert_eq!((next.sound(), next.film()), (Some(wanted), run.film + 1));
+        // Its pictures go with what is heard, and nobody waits.
+        assert_eq!(due(&mut next, 40, 5_001), 5_020);
+        // Somebody went elsewhere, or stopped it.
+        own.begin_anew();
+        due(&mut own, 1_000, 5_000);
+        assert!(own.follow(run.number, line).is_none());
+        assert!(own.follow(run.number + 1, line).is_some());
+        own.set_on(false);
+        assert!(own.follow(run.number + 1, line).is_none());
     }
 
     #[test]

@@ -148,6 +148,7 @@ dependencies = [
  "paranoid-vp9",
  "paranoid-wavpack",
  "paranoid-wma",
+ "proptest",
  "rustix",
 ]
 

@@ -44,7 +44,7 @@ while IFS= read -r name; do
   fi
 done < <(sed -n '/^\[workspace\.dependencies\]/,/^\[workspace\.lints/s/^\([A-Za-z0-9_-]*\) *=.*/\1/p' Cargo.toml |
   grep -vE '^(capstan|paranoid)-')
-# So many planted bugs end within the hour that a job on GitHub has: 25, at almost two minutes each on a slow machine, did not (2026-12-31).
+# So many planted bugs end within the time that a job on GitHub has, with room for a slow machine: 25 took over an hour, and 19 up to 51 minutes (2026-12-31).
 most=20
 plants=$(grep -cE '^[a-z0-9_]+[|]' tools/plants.txt)
 parts=$(sed -n 's/^ *part: \[\(.*\)\]$/\1/p' .github/workflows/*.yml | tr ',' '\n' | grep -c '[0-9]' || true)

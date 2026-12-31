@@ -20,8 +20,8 @@ pub use drawings::{
 };
 pub use handover::{hand_over, take_over};
 pub use sound::{
-    ABOUT, BLOCK, BLOCK_BYTES, CHANNELS, CHIP, CHIP_LATER, LONGEST_ABOUT, Language, Listen, Rate,
-    SOUND, Told, Track,
+    ABOUT, BLOCK, BLOCK_BYTES, CHANNELS, CHIP, CHIP_LATER, LIST, LONGEST_ABOUT, LONGEST_LIST,
+    Language, Listen, Rate, SOUND, Told, Track,
 };
 pub use texts::{
     Cue, Cued, LONGEST_CUE, LONGEST_CUES, Look, MOST_CUES, Place, TEXT, read_cues, read_languages,

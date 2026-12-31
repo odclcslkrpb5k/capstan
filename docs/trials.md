@@ -875,6 +875,9 @@ processors, load 1.5 to 2). Each sample said its own place, and the device was r
 83 ms (median of 10; the shortest 49, the longest 116). What the recorder had written down as silence before a file began, up to 37 ms, is taken off. A real device may
 take longer to begin.
 
+Since 2026-12-31 there is none between files of sound alone with as many samples a second: a test in a real window records two of them and finds every sample of the second right after
+the first. What is above holds for the others.
+
 ## RealVideo 3 and 4, and the times of RealVideo 2 (2026-12-29)
 
 31 real films of versions 3 and 4 from FFmpeg's collection, each at 2, 8 and 15 seconds, were compared with what FFmpeg shows at that time, both as RGB of the film's size. Of 89

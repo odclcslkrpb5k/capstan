@@ -1,6 +1,7 @@
 //! Capstan's helper: the only program that reads a film. `capstan-helper FILM` makes pictures of it, and
 //! `capstan-helper FILM sound [NUMBER]` sound: two processes, so that neither waits for the other or ends with it.
 //! `capstan-helper FILM about` says what is known of it, in words, and does nothing else.
+//! `capstan-helper FILE list` does the same with the names in a list of files.
 //! `capstan-helper FILM text [NUMBER]` reads its subtitles, or those of a file that has nothing else.
 //! The player starts each, with a socket to it as standard input. Each locks itself in before it reads
 //! a byte, and then answers until the player goes away: `docs/plan.md`, section 3.
@@ -18,6 +19,7 @@ mod film;
 mod forward;
 mod halves;
 mod index;
+mod list;
 mod order;
 mod slow;
 mod sound;
@@ -43,8 +45,9 @@ use std::{env, panic, thread};
 use capstan_confine::{Chip, Limits, Reach, lock_in, open_film};
 use capstan_paint::{PIXEL, Turn, paint, paint_part};
 use capstan_talk::{
-    ABOUT, Answer, BLOCK_BYTES, CHIP, CHIP_LATER, Cued, LONGEST_ABOUT, LONGEST_CUES,
-    LONGEST_DRAWING, LONGEST_SIDE, Reason, SOUND, Size, TEXT, Told, Which, Wish, take_over,
+    ABOUT, Answer, BLOCK_BYTES, CHIP, CHIP_LATER, Cued, LIST, LONGEST_ABOUT, LONGEST_CUES,
+    LONGEST_DRAWING, LONGEST_LIST, LONGEST_SIDE, Reason, SOUND, Size, TEXT, Told, Which, Wish,
+    take_over,
 };
 use capstan_time::Offset;
 
@@ -81,7 +84,13 @@ fn main() -> ExitCode {
             // What is no number is as none: the player hears which it is.
             listen(&path, wanted.and_then(|own| own.to_str()?.parse().ok()))
         }
-        (Some(path), Some(what), None) if what == ABOUT => tell(&path),
+        (Some(path), Some(what), None) if what == ABOUT => {
+            let text = |file: &File, length| about::text(file, length).map(String::into_bytes);
+            tell(&path, LONGEST_ABOUT, text, |bytes| Told::About { bytes })
+        }
+        (Some(path), Some(what), None) if what == LIST => {
+            tell(&path, LONGEST_LIST, list::files, |bytes| Told::List { bytes })
+        }
         (Some(path), Some(what), wanted) if what == TEXT => {
             spell(&path, wanted.and_then(|own| own.to_str()?.parse().ok()))
         }
@@ -162,19 +171,24 @@ fn spell(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
     texts.serve(&mut talk, &shared)
 }
 
-/// The helper that says what is known of a film. Ends well when the player closes the socket: until then it stays, as the player wants to see
-/// that it is locked in.
-fn tell(path: &OsStr) -> Result<(), Box<dyn Error>> {
+/// The helper that says one thing of a file: what is known of a film, or which files are in a list. Ends well when the player closes the socket:
+/// until then it stays, as the player wants to see that it is locked in.
+fn tell(
+    path: &OsStr,
+    longest: usize,
+    read: impl FnOnce(&File, u64) -> Result<Vec<u8>, Reason>,
+    say: fn(u32) -> Told,
+) -> Result<(), Box<dyn Error>> {
     let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let shared = take_over(&talk)?.map(File::from);
-    let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(LONGEST_ABOUT)? };
+    let limits = Limits { memory: MEMORY_OF_SOUND, buffer: u64::try_from(longest)? };
     let film = lock(path, &talk, &shared, None, limits)?;
     let [shared] = shared;
     let own = film.as_ref().ok_or(Reason::Unreadable);
-    let told = match own.and_then(|(file, length)| contained(|| about::text(file, *length))) {
+    let told = match own.and_then(|(file, length)| contained(|| read(file, *length))) {
         Ok(text) => {
-            shared.write_all_at(text.as_bytes(), 0)?;
-            Told::About { bytes: u32::try_from(text.len())? }
+            shared.write_all_at(&text, 0)?;
+            say(u32::try_from(text.len())?)
         }
         Err(reason) => Told::Nothing(reason),
     };

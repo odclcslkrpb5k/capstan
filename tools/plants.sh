@@ -276,7 +276,7 @@ plant_columns_of_other_scales() { sed -i 's/^        if self.size != size || sel
 plant_scales_not_chosen() { sed -i 's/^            self.scales = scales;$/            self.scales = other(scales);/' "$player"; }
 plant_first_packet_believed() { sed -i 's/^            None if own == 0 \&\& wanders.is_some() => self.early(shown, \&heard),$/            None if own == 0 \&\& wanders.is_none() => self.early(shown, \&heard),/' "$sound"; }
 plant_partial_unsaid() { sed -i 's/^        self.is_partial |= is_partial;$/        self.is_partial \&= is_partial;/' crates/keeper/src/listener.rs; }
-plant_partial_said_again() { sed -i 's/^                    if is_partial.get() \&\& !std::mem::replace(\&mut is_told, true) {$/                    if is_partial.get() \&\& !std::mem::replace(\&mut is_told, false) {/' crates/sound/src/lib.rs; }
+plant_partial_said_again() { sed -i 's/^                        if is_partial \&\& !std::mem::replace(\&mut is_told, true) {$/                        if is_partial \&\& !std::mem::replace(\&mut is_told, false) {/' crates/sound/src/lib.rs; }
 plant_earlier_frames_forgotten() { sed -i 's/^            Some(own) => i64::try_from(own).unwrap_or(0),$/            Some(own) => i64::try_from(own).unwrap_or(0).signum(),/' "$sound"; }
 plant_begins_anywhere() { sed -i 's/^            is_there \&\& self.voice.begins(\&bytes)$/            is_there || self.voice.begins(\&bytes)/' "$sound"; }
 plant_short_sound_coarse() { sed -i 's/^        let together = count.div_ceil(FINE).*$/        let together = count.div_ceil(FINE).max(MOST).next_power_of_two().min(MOST);/' crates/graph/src/levels.rs; }
@@ -348,3 +348,12 @@ plant_later_real_not_known() { sed -i 's/^            b"rv30" | b"rv40" =>/     
 plant_real_not_known() { sed -i 's/^            b"cook" | b"28_8" | b"14_4" /            b"cook" | b"28_8" | b"14.4" /' crates/helper/src/voice.rs; }
 plant_real_second_not_made_ready() { sed -i 's/^const LEAD_OF_SPEECH: u32 = 150 \* 160;/const LEAD_OF_SPEECH: u32 = 5 * 160;/' crates/helper/src/voice.rs; }
 plant_too_many_plants_in_a_part() { sed -i 's/^        part: .*/        part: [0, 1]/' .github/workflows/*.yml; }
+plant_list_longer_than_its_room() { sed -i 's/is_ok_and(|own| own <= LONGEST_LIST)/is_ok_and(|own| own <= 2 * LONGEST_LIST)/' "$talk_sound"; }
+plant_list_of_the_files_beside_the_player() { sed -i 's/^                all.extend(own.into_iter().map(|own| folder.join(own)));$/                all.extend(own.into_iter().filter(|_| folder.is_dir()));/' crates/app/src/player.rs; }
+plant_address_of_a_file_not_read() { sed -i 's/^        \&\& begin.eq_ignore_ascii_case(ADDRESS)$/        \&\& begin == ADDRESS/' crates/helper/src/list.rs; }
+plant_other_answer_for_a_list() { sed -i 's/^        Told::List { bytes } if what == LIST => bytes,$/        Told::List { bytes } if !what.is_empty() => bytes,/' "$about_keeper"; }
+plant_silence_between_two_files() { sed -i 's/^        self.store.put(block.get(..count).unwrap_or(&block));$/        self.store.put(block.get(count..).unwrap_or(\&block));/' crates/sound/src/deck.rs; }
+plant_next_file_only_once() { sed -i 's/^            own @ (After::Nothing | After::Ready(_)) => own,$/            After::Nothing | After::Ready(_) => After::Nothing,/' crates/sound/src/deck.rs; }
+plant_sound_goes_on_at_another_speed() { sed -i 's/^                    (is_like \&\& is_alone).then_some/                    (is_like || is_alone).then_some/' crates/sound/src/deck.rs; }
+plant_next_film_whatever_is_wanted() { sed -i 's/filter(|own| own.number == number)?;$/filter(|own| own.number >= number)?;/' "$pace"; }
+plant_sound_waits_for_no_picture() { sed -i 's/^        let is_alone = !tracks.iter().any(|own| own.kind == Kind::Picture);$/        let is_alone = !tracks.is_empty();/' crates/helper/src/sound.rs; }

@@ -22,7 +22,7 @@ impl Duty for Sound {
         match Told::read(message)? {
             Told::Sound(track) => Ok(Ok(track)),
             Told::Nothing(reason) => Ok(Err(reason)),
-            Told::Block { .. } | Told::About { .. } => Err(Malformed),
+            Told::Block { .. } | Told::About { .. } | Told::List { .. } => Err(Malformed),
         }
     }
 }

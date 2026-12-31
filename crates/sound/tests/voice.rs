@@ -40,6 +40,9 @@ const HALF: u32 = 0x3F00_0000;
 const PARTIAL: u64 = 60_000 * PER_MS;
 
 struct Counting {
+    track: Track,
+    /// What its first sample says.
+    first: u64,
     /// No more after this sample.
     until: u64,
     is_partial: bool,
@@ -47,19 +50,26 @@ struct Counting {
 
 /// What the source says that it is.
 fn track() -> Track {
-    Track { rate: Rate::new(RATE).unwrap(), number: 0, count: 1, language: None }
+    let rate = Rate::new(RATE).unwrap();
+    Track { rate, number: 0, count: 1, language: None, is_alone: true }
+}
+
+impl Counting {
+    fn of(track: Track, first: u64) -> Self {
+        Self { track, first, until: NO_END, is_partial: false }
+    }
 }
 
 impl Source for Counting {
     fn track(&mut self) -> Result<Track, Why> {
-        Ok(track())
+        Ok(self.track)
     }
 
     fn block(&mut self, from: u64) -> Result<Vec<f32>, Why> {
         if from > self.until {
             return Err(Why::Said(Reason::Damaged));
         }
-        let own = |at| [f32::from_bits(HALF | u32::try_from(at).unwrap()); 2];
+        let own = |at| [f32::from_bits(HALF | u32::try_from(self.first + at).unwrap()); 2];
         self.is_partial |= from > PARTIAL;
         Ok((from..).take(BLOCK).flat_map(own).collect())
     }
@@ -210,18 +220,35 @@ impl Drop for Recorder {
 
 /// A voice, and what it says.
 struct Player {
-    voice: Voice,
+    voice: Voice<Counting>,
     heard: Receiver<News>,
 }
 
 impl Player {
     fn new(server: &Server, until: u64) -> Self {
         let (say, heard) = channel();
-        let open = move || Ok::<_, io::Error>(Counting { until, is_partial: false });
+        let open = move || Ok::<_, io::Error>(Counting { until, ..Counting::of(track(), 0) });
         let socket = server.socket();
         let find = move || Some(socket.clone());
         let voice = Voice::start(open, find, move |own| say.send(own).unwrap_or(())).unwrap();
         Self { voice, heard }
+    }
+
+    /// Another film to go on into after so many samples.
+    fn offer(&self, film: u64, end: u64, track: Track, first: u64) {
+        let end = Offset::from_nanos(end * 1_000_000_000 / u64::from(RATE));
+        self.voice.offer(film, end, move || Ok(Counting::of(track, first)));
+    }
+
+    /// Until the next film is heard, or for some time.
+    fn next(&self, long: Duration) -> Option<(u64, Line)> {
+        let begun = Instant::now();
+        while let Some(left) = long.checked_sub(begun.elapsed()) {
+            if let Ok(News::Next { number, line, .. }) = self.heard.recv_timeout(left) {
+                return Some((number, line));
+            }
+        }
+        None
     }
 
     fn hear(&self) -> News {
@@ -229,7 +256,7 @@ impl Player {
     }
 
     fn play(&self, number: u64, ms: u64) {
-        self.voice.want(Some(Run { number, from: Offset::from_nanos(ms * MS) }));
+        self.voice.want(Some(Run { number, from: Offset::from_nanos(ms * MS), film: 0 }));
     }
 
     /// The next line of a run.
@@ -277,6 +304,75 @@ fn what_is_played_is_what_the_film_has_from_there_on() {
         // The server may still have had some of the last run.
         assert!(last.iter().all(|own| before.contains(own)), "run {number}");
         before = wanted..wanted + 5_000 * PER_MS;
+    }
+}
+
+/// What the first samples of the films after the first say.
+const SECOND: u64 = 3_000_000;
+/// See [`SECOND`].
+const THIRD: u64 = 6_000_000;
+
+/// Neither end is where a block ends, or a millisecond.
+#[test]
+fn a_film_goes_on_into_the_next_without_a_seam() {
+    let server = Server::new("seam");
+    let recorder = server.record(CALM);
+    let player = Player::new(&server, NO_END);
+    let (first, second) = (70_001, 250_003);
+    player.offer(0, first, track(), SECOND);
+    player.play(1, 0);
+    let (number, line) = player.next(LONG).unwrap();
+    // It is said of the next film, and soon.
+    assert!(number == 1 && line.film.nanos() < 500 * MS, "{line:?}");
+    assert!(player.voice.goes_on());
+    player.voice.want(Some(Run { number, from: line.film, film: 1 }));
+    assert!(!player.voice.goes_on());
+    player.offer(1, second, track(), THIRD);
+    let own = player.line(1).at(line.seen).nanos().abs_diff(line.film.nanos()) / MS;
+    assert!(own < 40, "{own} ms from the line that was told first");
+    assert!(player.next(LONG).is_some());
+    let heard = recorder.sound(Duration::from_millis(300));
+    let all: Vec<_> = heard.into_iter().flat_map(|own| own.1).skip_while(Option::is_none).collect();
+    let from = all.first().copied().flatten().unwrap();
+    let films = (from..first).chain((SECOND..).take(250_003)).chain(THIRD..);
+    assert!(all.len() > 300_000, "{}", all.len());
+    let wrong = all.iter().zip(films).position(|(own, wanted)| *own != Some(wanted));
+    assert_eq!(wrong, None);
+}
+
+/// The next film was heard, but by then somebody had gone back.
+#[test]
+fn whoever_goes_elsewhere_stays_with_the_film() {
+    let server = Server::new("back");
+    let recorder = server.record(CALM);
+    let player = Player::new(&server, NO_END);
+    player.offer(0, 48_000, track(), SECOND);
+    player.play(1, 0);
+    assert!(player.next(LONG).is_some());
+    player.play(2, 250);
+    // And at the end of that it goes on into the next once more.
+    assert!(player.next(LONG).is_some());
+    let heard = recorder.sound(Duration::from_millis(200));
+    let all: Vec<u64> = heard.into_iter().flat_map(|own| own.1).flatten().collect();
+    let seams = all.windows(2).filter(|own| own[1] != own[0] + 1);
+    let seams: Vec<_> = seams.map(|own| (own[0], own[1])).collect();
+    let [one, (from, back), two] = seams[..] else { panic!("{seams:?}") };
+    assert_eq!([one, two], [(47_999, SECOND); 2]);
+    assert!(from >= SECOND && (12_000..12_000 + 48 * u64::from(CALM)).contains(&back), "{seams:?}");
+}
+
+/// It is as if nothing was offered.
+#[test]
+fn other_films_do_not_go_on_into_each_other() {
+    let server = Server::new("other");
+    let slow = Track { rate: Rate::new(44_100).unwrap(), ..track() };
+    let seen = Track { is_alone: false, ..track() };
+    for next in [slow, seen] {
+        let player = Player::new(&server, NO_END);
+        player.offer(0, 30_000, next, SECOND);
+        player.play(1, 0);
+        assert_eq!(player.next(Duration::from_millis(1_500)), None, "{next:?}");
+        assert!(!player.voice.goes_on());
     }
 }
 

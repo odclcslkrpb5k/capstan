@@ -942,6 +942,28 @@ mod window {
         }
     }
 
+    /// A list in the folder of its files, between files that are given.
+    #[test]
+    fn a_list_is_played_where_it_is_given() {
+        let more = |folder: &Path| {
+            let films = beside(&[("one.ivf", GREYS), ("two!.ivf", GREYS), ("last.ivf", GREYS)]);
+            let two = folder.join("two%21.ivf");
+            let list = format!("#EXTM3U\r\n#EXTINF:1,A\r\none.ivf\r\nfile://{}\r\n", two.display());
+            fs::write(folder.join("all.M3U"), list).unwrap();
+            fs::write(folder.join("empty.m3u8"), "#EXTM3U\n").unwrap();
+            films(folder)
+        };
+        let files = ["all.M3U", "empty.m3u8", "last.ivf"];
+        let screen = Screen::with("800x600", "first.ivf", &bytes(GREYS), &files, more);
+        let (window, _) = screen.window();
+        screen.x.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME).unwrap();
+        screen.window_with("first.ivf");
+        for name in ["one.ivf", "two!.ivf", "empty.m3u8", "last.ivf"] {
+            screen.key(0x6e);
+            screen.window_with(name);
+        }
+    }
+
     /// By keys, there and back and not past the ends; and each begins at its beginning, in the window as it is.
     #[test]
     fn keys_go_to_the_files_beside() {
@@ -1064,6 +1086,66 @@ mod window {
         let (mut recorder, loud) = recorder.unwrap();
         loud.recv_timeout(LONG).unwrap();
         wait_for("the end", || (picture(&screen, window) == 59).then_some(()));
+        recorder.kill().unwrap();
+        recorder.wait().unwrap();
+    }
+
+    /// A file of nothing but sound, at 48,000 a second, that stands still at one value.
+    fn still(value: i16, count: u32) -> Vec<u8> {
+        let bytes = count.checked_mul(4).unwrap();
+        let sizes = [bytes.checked_add(36).unwrap(), 16, 192_000, bytes].map(u32::to_le_bytes);
+        let ([all, format, second, bytes], rate) = (sizes, 48_000_u32.to_le_bytes());
+        let head = [&b"RIFF"[..], &all, b"WAVEfmt ", &format, &[1, 0, 2, 0], &rate, &second];
+        let head = [&head.concat()[..], &[4, 0, 16, 0], b"data", &bytes].concat();
+        let both = value.to_le_bytes().repeat(2).repeat(usize::try_from(count).unwrap());
+        [head, both].concat()
+    }
+
+    /// As music goes on that was cut into files. The window follows.
+    #[test]
+    fn sound_goes_on_into_the_next_file_without_a_gap() {
+        let (first, second, count) = (8_000, 16_000, 100_003);
+        let mut recorder = None;
+        let more = |folder: &Path| {
+            let server = sound_server(folder);
+            let mut own = Command::new("parec")
+                .args(["--device=none.monitor", "--format=s16le", "--rate=48000", "--channels=1"])
+                .args(["--latency-msec=100", "--raw"])
+                .env("PULSE_SERVER", format!("unix:{}", folder.join(SOCKET).display()))
+                .env("HOME", folder)
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut from = own.stdout.take().unwrap();
+            let (say, heard) = channel();
+            thread::spawn(move || {
+                let mut own = [0; 2];
+                while from.read_exact(&mut own).is_ok() && say.send(i16::from_le_bytes(own)).is_ok()
+                {
+                }
+            });
+            recorder = Some((own, heard));
+            fs::write(folder.join("second.wav"), still(second, count)).unwrap();
+            Some(server)
+        };
+        let film = still(first, count);
+        let screen = Screen::playing("800x600", "first.wav", &film, &["second.wav"], more);
+        let (mut recorder, heard) = recorder.unwrap();
+        let next = || heard.recv_timeout(LONG).unwrap();
+        // The first few come up from silence.
+        let is_like = |own: i16, value: i16| own.abs_diff(value) < 3;
+        while !is_like(next(), first) {}
+        let longs = [first, second].map(|value| {
+            let mut long = 1;
+            while is_like(next(), value) {
+                long = u32::saturating_add(long, 1);
+            }
+            long
+        });
+        // The recorder may have taken its first piece, of 100 ms, for silence.
+        let [one, two] = longs.map(|own: u32| own.abs_diff(count));
+        assert!(one < 10_000 && two < 3, "{longs:?}");
+        screen.window_with("second.wav");
         recorder.kill().unwrap();
         recorder.wait().unwrap();
     }

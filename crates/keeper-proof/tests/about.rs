@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use capstan_keeper::{Broken, Why, about};
+use capstan_keeper::{Broken, Why, about, list};
 use capstan_talk::Reason;
 
 /// How long the helpers of these tests may be silent.
@@ -25,6 +25,7 @@ fn what_is_known_of_a_film_is_text_or_a_reason() {
         ("hangs", broke(Broken::Hung)),
         ("nonsense", broke(Broken::Nonsense)),
         ("a_block", broke(Broken::Nonsense)),
+        ("the_other", broke(Broken::Nonsense)),
         ("no_text", broke(Broken::Nonsense)),
         ("longer_than_it_is", broke(Broken::Nonsense)),
         ("not_locked_in", broke(Broken::NotLockedIn)),
@@ -34,6 +35,11 @@ fn what_is_known_of_a_film_is_text_or_a_reason() {
         let begun = Instant::now();
         let own = about(env!("CARGO_BIN_EXE_capstan-keeper-proof").as_ref(), &film, PATIENCE);
         assert_eq!(own, wanted, "{case}");
+        // The list of files comes the same way. It need not be text.
+        fs::remove_file(film.with_extension("count")).unwrap();
+        let list = list(env!("CARGO_BIN_EXE_capstan-keeper-proof").as_ref(), &film, PATIENCE);
+        let is_same = list.as_ref().err() == wanted.as_ref().err() || case == "no_text";
+        assert!(is_same, "{case}: {list:?}");
         // None of them is waited for to end by itself.
         assert!(begun.elapsed() < LONG, "{case}");
         // And it is tried once.

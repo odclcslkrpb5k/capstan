@@ -10,4 +10,4 @@ StartupWMClass=capstan
 Terminal=false
 Categories=AudioVideo;Video;Player;
 Keywords=video;film;movie;player;audio;sound;spectrogram;waveform;
-MimeType=video/mp4;video/quicktime;video/x-matroska;video/webm;video/mpeg;video/mp2t;video/x-msvideo;video/vnd.avi;video/dv;video/x-ms-wmv;video/x-ms-asf;audio/x-wav;audio/vnd.wave;audio/x-aiff;audio/x-caf;audio/basic;audio/flac;audio/mpeg;audio/ac3;audio/mp4;audio/x-matroska;audio/webm;
+MimeType=video/mp4;video/quicktime;video/x-matroska;video/webm;video/mpeg;video/mp2t;video/x-msvideo;video/vnd.avi;video/dv;video/x-ms-wmv;video/x-ms-asf;audio/x-wav;audio/vnd.wave;audio/x-aiff;audio/x-caf;audio/basic;audio/flac;audio/mpeg;audio/ac3;audio/mp4;audio/x-matroska;audio/webm;audio/x-mpegurl;audio/mpegurl;application/vnd.apple.mpegurl;

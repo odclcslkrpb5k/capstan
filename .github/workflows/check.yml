@@ -30,7 +30,8 @@ jobs:
   # tools/structure says when there must be more parts.
   planted-bugs:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # With 19 in a part, they took 36 to 51 (2026-12-31).
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
