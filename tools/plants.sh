@@ -384,3 +384,13 @@ plant_pair_written_loud_not_found() { sed -i 's/lies_in.to_uppercase()/lies_in.t
 plant_times_of_any_length() { sed -i 's/^        if length > LONGEST_TIMES {$/        if length > LONGEST_TIMES.saturating_mul(2) {/' crates/helper/src/main.rs; }
 plant_fields_told_as_whole_pictures() { sed -i 's/^        if let Some(own) = own.is_interlaced {$/        if let Some(own) = own.is_interlaced.map(|own| !own) {/' crates/helper/src/about.rs; }
 plant_loudspeakers_that_are_not_there() { sed -i 's/unbounded_shr(\*bit) \& 1 == 1/unbounded_shr(*bit) \& 1 == 0/' crates/helper/src/about.rs; }
+plant_jpegs_not_made_beside() { sed -i 's/^        let is_group = self.codec.is_made_beside() \&\& own.data.len() == 1;$/        let is_group = self.codec.is_made_beside() \&\& own.data.len() == 2;/' crates/helper/src/film.rs; }
+plant_jpegs_on_more_threads_than_there_are() { sed -i 's/^        self.ahead = pictures.min(self.threads.get().saturating_sub(1));$/        self.ahead = pictures.min(self.threads.get());/' crates/helper/src/alone.rs; }
+plant_red_taken_for_blue_in_jpegs() { sed -i 's/^                    std::mem::swap(blue, red);$/                    std::mem::swap(red, blue);\n                    std::mem::swap(blue, red);/' crates/helper/src/alone.rs; }
+plant_jpegs_wide_colours_not_doubled() { sed -i 's/^        if is_colour \&\& wide == 4 {/        if is_colour \&\& wide == 3 {/' crates/helper/src/alone.rs; }
+plant_jpegs_of_one_time() { sed -i 's/^        fields(false, is_upper_first/        fields(true, is_upper_first/' crates/helper/src/alone.rs; }
+plant_starts_of_old_films_believed() { sed -i 's/^            run.push(&\[\]).ok();$/            run.len();/' crates/helper/src/codec.rs; }
+plant_palette_changes_late() { sed -i 's/^        let until = all.partition_point(|own| own.before <= number);$/        let until = all.partition_point(|own| own.before < number);/' crates/helper/src/film.rs; }
+plant_first_change_of_a_palette_wins() { sed -i 's/^            if some == other \&\& !\*is_said {$/            if some == other {/' crates/helper/src/old.rs; }
+plant_other_descriptions_not_gone_by() { sed -i 's/^        let is_other = form(number) != before;$/        let is_other = form(number) > before.max(1);/' crates/helper/src/film.rs; }
+plant_red_taken_for_blue_in_old_films() { sed -i 's/^            colours: Some(\[plane(&self.blue), plane(&self.red)\]),$/            colours: Some([plane(\&self.red), plane(\&self.blue)]),/' crates/helper/src/old.rs; }

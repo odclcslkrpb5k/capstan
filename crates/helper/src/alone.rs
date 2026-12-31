@@ -1,19 +1,56 @@
-//! Films in which each picture stands alone, as cameras record them: `ProRes` and DV. Any picture can be had at once, and in any order.
+//! Films in which each picture stands alone, as cameras record them: `ProRes`, DV and Motion JPEG. Any picture can be had at once, and in any order.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::thread;
 
-use capstan_paint::{Colour, Place, Plane, Samples};
+use capstan_paint::{Colour, Fields, Place, Plane, Row, Rows, Samples};
 use capstan_talk::{LONGEST_SIDE, Reason};
+use paranoid_film::Track;
+use paranoid_mjpeg::Colours;
 
-use crate::codec::{BT601, Needs, WORK, Why, fields, parts, said};
+use crate::codec::{BT601, Needs, WORK, Why, fields, older, parts, said};
 use crate::forward::Forward;
 
-/// Which of both.
+/// Which of them.
 enum Decoder {
     ProRes(paranoid_prores::Decoder),
     Dv,
+    Jpeg {
+        own: paranoid_mjpeg::Decoder,
+        /// Whether the upper field is the earlier one, if the file says it.
+        is_upper_first: Option<bool>,
+    },
+}
+
+impl Decoder {
+    /// A picture, in the memory of an old one if that is of the same kind.
+    fn make(
+        &self,
+        data: &[u8],
+        stop: &AtomicBool,
+        old: Option<Made>,
+    ) -> Result<Made, Option<Reason>> {
+        match self {
+            Self::ProRes(own) => {
+                let room = if let Some(Made::ProRes(own)) = old { Some(own) } else { None };
+                Ok(Made::ProRes(own.picture_in(data, stop, room).map_err(Why::why)?))
+            }
+            Self::Dv => {
+                let own = paranoid_dv::picture(data).map_err(|error| Some(why(error)))?;
+                Ok(Made::Dv(doubled(own).map_err(Some)?))
+            }
+            Self::Jpeg { own, is_upper_first } => {
+                let room = match old {
+                    Some(Made::Jpeg { info, planes, .. }) => Some(room(info, planes)),
+                    _ => None,
+                };
+                let own = own.picture_in(data, stop, room).map_err(Why::why)?;
+                of_jpeg(own, *is_upper_first).map_err(Some)
+            }
+        }
+    }
 }
 
 /// A decoded picture.
@@ -21,11 +58,100 @@ pub(crate) enum Made {
     ProRes(paranoid_prores::Picture),
     /// With no fewer colours than one for two pixels side by side: see [`doubled`].
     Dv(paranoid_dv::Picture),
+    Jpeg {
+        info: paranoid_mjpeg::Info,
+        /// With no fewer colours than one for two pixels, as there.
+        planes: Vec<Lines>,
+        fields: Fields,
+    },
+}
+
+/// A plane of a JPEG, whose lines may be longer than what is seen of them.
+#[derive(Debug)]
+pub(crate) enum Lines {
+    Stored(paranoid_mjpeg::Plane),
+    /// With twice as many columns.
+    Doubled {
+        samples: Vec<u8>,
+        width: usize,
+        height: usize,
+    },
+}
+
+impl Rows for Lines {
+    fn row(&self, number: usize) -> Row<'_> {
+        Row::Narrow(match self {
+            Self::Stored(own) => own.line(number),
+            Self::Doubled { samples, width, .. } => {
+                samples.chunks(*width.max(&1)).nth(number).unwrap_or_default()
+            }
+        })
+    }
+}
+
+impl Lines {
+    fn plane(&self) -> Plane<'_> {
+        let (width, height) = match self {
+            Self::Stored(own) => (own.width(), own.height()),
+            Self::Doubled { width, height, .. } => (*width, *height),
+        };
+        Plane { width, height, samples: Samples::Rows(self) }
+    }
+
+    /// The same with a sample for two pixels, where it has one for four side by side. Each lies in the middle of its pixels, so both that it becomes
+    /// are nearer to it than to the one beside them: three parts of it to one.
+    fn doubled(own: &paranoid_mjpeg::Plane) -> Result<Self, Reason> {
+        let (width, height) = (own.width().saturating_mul(2), own.height());
+        let mut samples = Vec::new();
+        let count = width.saturating_mul(height);
+        samples.try_reserve_exact(count).map_err(|_unavailable| Reason::TooMuch)?;
+        let near = |own: u8, other: u8| own.midpoint(own.midpoint(other));
+        for row in (0..height).map(|number| own.line(number)) {
+            // The first has none before it, and the last none after.
+            let before = row.first().into_iter().chain(row);
+            let after = row.iter().skip(1).chain(row.last());
+            let both = row.iter().zip(before).zip(after);
+            samples.extend(
+                both.flat_map(|((own, before), after)| [near(*own, *before), near(*own, *after)]),
+            );
+        }
+        Ok(Self::Doubled { samples, width, height })
+    }
 }
 
 /// What is known of a sample once its head was read.
 pub(crate) struct Said {
     pub(crate) begins: bool,
+}
+
+/// A picture, or why there is none: with no reason, it is wanted no more.
+type Tried = Result<Made, Option<Reason>>;
+
+/// A thread that makes a picture.
+type Making<'s> = thread::ScopedJoinHandle<'s, Tried>;
+
+/// Makes a picture, in the memory of an old one, and others beside it, by a thread each. Those that went wrong are left out: one of them says why when it is
+/// wanted. (By itself, so that it is not compiled anew for each caller of [`Alone::picture_told`].)
+fn make_all(
+    decoder: &Decoder,
+    (wanted, old): (&[u8], Option<Made>),
+    others: Vec<(usize, &[u8])>,
+    stop: &AtomicBool,
+) -> (Tried, Vec<(usize, Made)>) {
+    if others.is_empty() {
+        return (decoder.make(wanted, stop, old), Vec::new());
+    }
+    thread::scope(|scope| {
+        let begin = |(number, data)| {
+            let make = move || decoder.make(data, stop, None);
+            let own = thread::Builder::new().spawn_scoped(scope, make).ok()?;
+            Some((number, own))
+        };
+        let others: Vec<_> = others.into_iter().filter_map(begin).collect();
+        let made = decoder.make(wanted, stop, old);
+        let end = |(number, own): (usize, Making<'_>)| Some((number, own.join().ok()?.ok()?));
+        (made, others.into_iter().filter_map(end).collect())
+    })
 }
 
 /// Samples in a row, as [`crate::codec::Run`] has them, with those of their pictures that are kept.
@@ -36,6 +162,9 @@ pub(crate) struct Alone {
     kept: Forward<Arc<Made>>,
     /// The last that was let go of: the next is made in its memory, as to ask the system for so much each time takes milliseconds.
     old: Option<Arc<Made>>,
+    /// So many of the next ones may be made beside one, by as many threads.
+    ahead: usize,
+    threads: NonZeroUsize,
 }
 
 impl Alone {
@@ -50,8 +179,28 @@ impl Alone {
         Self::new(Decoder::Dv, max_pixels)
     }
 
+    /// The file says which lines are of the first field, and by its size whether a sample can have two.
+    pub(crate) fn jpeg(track: &Track, max_pixels: u64, threads: NonZeroUsize) -> Self {
+        let limits = paranoid_mjpeg::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+        let own = paranoid_mjpeg::Decoder::new(limits).in_film(track.size.0, track.size.1);
+        let own = match track.fields.map(|own| own.is_upper_stored_first) {
+            Some(true) => own.with_first(paranoid_mjpeg::First::Top),
+            Some(false) => own.with_first(paranoid_mjpeg::First::Bottom),
+            None => own,
+        };
+        let is_upper_first = track.fields.map(|own| own.is_upper_shown_first);
+        Self { threads, ..Self::new(Decoder::Jpeg { own, is_upper_first }, max_pixels) }
+    }
+
     fn new(decoder: Decoder, most: u64) -> Self {
-        Self { decoder, pixels: Vec::new(), kept: Forward::new(most), old: None }
+        Self {
+            decoder,
+            pixels: Vec::new(),
+            kept: Forward::new(most),
+            old: None,
+            ahead: 0,
+            threads: NonZeroUsize::MIN,
+        }
     }
 
     /// Reads the head of the next sample. It counts as one, whatever is wrong with it.
@@ -74,7 +223,27 @@ impl Alone {
                 let pixels = info.width.saturating_mul(info.height);
                 Ok(u64::try_from(pixels).unwrap_or(u64::MAX))
             }
+            Decoder::Jpeg { own, .. } => {
+                let info =
+                    own.info(data).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+                Ok(u64::from(info.width).saturating_mul(info.height.into()))
+            }
         }
+    }
+
+    /// As [`crate::codec::Run::read_ahead`].
+    pub(crate) fn read_ahead(&mut self, pictures: usize) {
+        self.ahead = pictures.min(self.threads.get().saturating_sub(1));
+    }
+
+    /// Those of the next ones that are to be made beside one, as far as there is room for them.
+    fn beside(&self, sample: usize, pixels: u64) -> Vec<usize> {
+        let room = self.kept.most().saturating_sub(self.kept.held()).saturating_sub(pixels);
+        let room = usize::try_from(room.div_euclid(pixels.max(1))).unwrap_or(usize::MAX);
+        let next = sample.saturating_add(1)..self.len();
+        let is_wanted =
+            |own: &usize| self.pixels.get(*own) == Some(&Some(pixels)) && !self.kept.has(*own);
+        next.take(self.ahead).filter(is_wanted).take(room).collect()
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -100,21 +269,15 @@ impl Alone {
         }
         each(1);
         let pixels = self.read(data(sample)).map_err(Some)?;
-        let made = Arc::new(match &self.decoder {
-            Decoder::ProRes(own) => {
-                // (Not where it is still being painted.)
-                let room = match self.old.take().and_then(Arc::into_inner) {
-                    Some(Made::ProRes(own)) => Some(own),
-                    _ => None,
-                };
-                Made::ProRes(own.picture_in(data(sample), stop, room).map_err(Why::why)?)
-            }
-            Decoder::Dv => {
-                let own = paranoid_dv::picture(data(sample)).map_err(|error| Some(why(error)))?;
-                Made::Dv(doubled(own).map_err(Some)?)
-            }
-        });
-        self.old = self.kept.keep(sample, Some((Arc::clone(&made), pixels)), sample, worth);
+        // (Not where it is still being painted.)
+        let old = self.old.take().and_then(Arc::into_inner);
+        let others = self.beside(sample, pixels).into_iter().map(|own| (own, data(own))).collect();
+        let (made, others) = make_all(&self.decoder, (data(sample), old), others, stop);
+        let made = Arc::new(made?);
+        for (number, own) in others {
+            self.kept.keep(number, Some((Arc::new(own), pixels)), number, &worth);
+        }
+        self.old = self.kept.keep(sample, Some((Arc::clone(&made), pixels)), sample, &worth);
         Ok(Some(made))
     }
 
@@ -131,6 +294,31 @@ impl Alone {
     pub(crate) fn set_max_pixels(&mut self, pixels: u64) {
         self.kept.set_most(pixels);
     }
+}
+
+/// The memory of a picture that is wanted no more.
+fn room(info: paranoid_mjpeg::Info, planes: Vec<Lines>) -> paranoid_mjpeg::Picture {
+    let stored = |own| if let Lines::Stored(own) = own { Some(own) } else { None };
+    let planes = planes.into_iter().filter_map(stored).collect();
+    paranoid_mjpeg::Picture { info, planes, alpha: None, complete: true, work: 0 }
+}
+
+/// (What is transparent in it is not: there is nothing behind it.)
+fn of_jpeg(own: paranoid_mjpeg::Picture, is_upper_first: Option<bool>) -> Result<Made, Reason> {
+    let info = own.info;
+    let (wide, high) = info.each;
+    if high > 2 {
+        return Err(Reason::Unsupported);
+    }
+    let line = |(own, is_colour): (paranoid_mjpeg::Plane, bool)| {
+        if is_colour && wide == 4 { Lines::doubled(&own) } else { Ok(Lines::Stored(own)) }
+    };
+    let is_colour = [false, true, true];
+    let planes = own.planes.into_iter().zip(is_colour).map(line).collect::<Result<_, _>>()?;
+    let fields = info.first.map_or(Fields::One, |first| {
+        fields(false, is_upper_first.unwrap_or(first == paranoid_mjpeg::First::Top))
+    });
+    Ok(Made::Jpeg { info, planes, fields })
 }
 
 fn why(error: paranoid_dv::Error) -> Reason {
@@ -200,6 +388,28 @@ impl Made {
                     full: false,
                     place: Place::Left,
                     fields: fields(info.is_progressive, info.top_first),
+                })
+            }
+            Self::Jpeg { info, planes, fields } => {
+                let (mut light, mut colours) = parts(planes, Lines::plane)?;
+                let is_plain = info.colours == Colours::Rgb;
+                if let Some([blue, red]) = &mut colours
+                    && is_plain
+                {
+                    // They come as red, green and blue, and are painted from green, blue and red.
+                    std::mem::swap(&mut light, blue);
+                    std::mem::swap(blue, red);
+                }
+                let colour = older(&colour);
+                Ok(capstan_paint::Picture {
+                    light,
+                    colours,
+                    halved: (info.each.0 > 1, info.each.1 > 1),
+                    depth: 8,
+                    colour: if is_plain { Colour { matrix: 0, ..colour } } else { colour },
+                    full: info.is_full,
+                    place: Place::Middle,
+                    fields: *fields,
                 })
             }
             Self::Dv(own) => {

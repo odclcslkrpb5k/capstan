@@ -15,6 +15,7 @@ use paranoid_film::Track;
 use crate::alone::{Alone, Made};
 #[cfg(feature = "chip")]
 use crate::chip::{ChipRun, Shared};
+use crate::old::{Old, Split};
 use crate::vp6;
 
 /// The most work for one picture, in about a nanosecond each: ten minutes on one thread. A wish that
@@ -46,6 +47,10 @@ pub(crate) enum Codec {
     Vp9,
     ProRes,
     Dv,
+    /// Motion JPEG: each picture is one, or two of half as many lines.
+    Jpeg,
+    /// Those of the first films on home computers: see [`crate::old`].
+    Old,
     #[cfg(feature = "h264")]
     H264,
     #[cfg(feature = "hevc")]
@@ -78,6 +83,9 @@ impl Codec {
             b"apco" | b"apcs" | b"apcn" | b"apch" | b"ap4h" | b"ap4x" => Some(Self::ProRes),
             // One for tapes at home, and others for those of studios. What each is, its pictures say.
             b"dvc " | b"dvcp" | b"dvpp" | b"dv5n" | b"dv5p" | b"dv50" => Some(Self::Dv),
+            // As cameras for everybody had it; and with two fields, of Apple's and Avid's programs.
+            b"jpeg" | b"mjpa" | b"mjpb" | b"avdj" => Some(Self::Jpeg),
+            b"cvid" | b"cram" | b"msvc" | b"mrle" | b"rle " | b"rpza" | b"smc " => Some(Self::Old),
             #[cfg(feature = "h264")]
             b"avc1" | b"avc3" => Some(Self::H264),
             #[cfg(feature = "hevc")]
@@ -113,8 +121,16 @@ impl Codec {
             | Self::Vp8
             | Self::Vp9
             | Self::ProRes
-            | Self::Dv => false,
+            | Self::Dv
+            | Self::Jpeg
+            | Self::Old => false,
         }
+    }
+
+    /// Whether each picture stands alone and takes a thread some time, so that several are best made at once. (Those of `ProRes` have parts for that, and
+    /// DV takes little.)
+    pub(crate) fn is_made_beside(self) -> bool {
+        self == Self::Jpeg
     }
 
     /// How many frames are needed at once at the most: those that one can be made of, and that one.
@@ -123,7 +139,8 @@ impl Codec {
             Self::Av1 => 9,
             Self::Mpeg | Self::Mpeg4 | Self::Flash | Self::Real | Self::Theora | Self::Vp6 => 3,
             Self::Vp8 | Self::Vp9 => 4,
-            Self::ProRes | Self::Dv => 1,
+            Self::Old => 2,
+            Self::ProRes | Self::Dv | Self::Jpeg => 1,
             #[cfg(feature = "h264")]
             Self::H264 => 17,
             #[cfg(feature = "hevc")]
@@ -206,6 +223,8 @@ impl Codec {
             }
             Self::ProRes => Ok(Run::Alone(Box::new(Alone::prores(max_pixels, threads)))),
             Self::Dv => Ok(Run::Alone(Box::new(Alone::dv(max_pixels)))),
+            Self::Jpeg => Ok(Run::Alone(Box::new(Alone::jpeg(track, max_pixels, threads)))),
+            Self::Old => Ok(Run::Old(Box::new(Old::new(track, max_pixels)?))),
             #[cfg(feature = "h264")]
             Self::H264 => {
                 let limits =
@@ -275,6 +294,8 @@ why!(paranoid_vp6::Error);
 why!(paranoid_vp8::Error);
 why!(paranoid_vp9::Error);
 why!(paranoid_prores::Error);
+why!(paranoid_mjpeg::Error);
+why!(paranoid_oldvideo::Error);
 #[cfg(feature = "h264")]
 why!(paranoid_h264::Error);
 #[cfg(feature = "hevc")]
@@ -330,6 +351,7 @@ pub(crate) enum Run {
     Vp9(Box<paranoid_vp9::Run>),
     /// Those whose pictures each stand alone.
     Alone(Box<Alone>),
+    Old(Box<Old>),
     #[cfg(feature = "h264")]
     H264(Box<paranoid_h264::Run>),
     #[cfg(feature = "chip")]
@@ -356,6 +378,7 @@ macro_rules! each {
             Self::Vp8($run) => $does,
             Self::Vp9($run) => $does,
             Self::Alone($run) => $does,
+            Self::Old($run) => $does,
             #[cfg(feature = "h264")]
             Self::H264($run) => $does,
             #[cfg(feature = "chip")]
@@ -412,7 +435,8 @@ impl Run {
             | Self::Theora(_)
             | Self::Vp6(_)
             | Self::Vp8(_)
-            | Self::Alone(_) => {}
+            | Self::Old(_) => {}
+            Self::Alone(run) => run.read_ahead(pictures),
             #[cfg(feature = "chip")]
             Self::Chip(_) => {}
             #[cfg(all(feature = "chip", feature = "hevc"))]
@@ -429,6 +453,15 @@ impl Run {
         each!(self, run => run.push(data).ok().map(|said| said.begins))
     }
 
+    /// Whether decoding can begin at a sample, by one that was given nothing yet.
+    pub(crate) fn starts_at(mut self, data: &[u8]) -> bool {
+        if let Self::Old(run) = &mut self {
+            // It takes whatever comes first for a start. So another is there first, which draws nothing.
+            run.push(&[]).ok();
+        }
+        self.push(data) == Some(true)
+    }
+
     /// As which of all samples one is seen, where the film has no times: `place` of its decoder. The others are taken as they are stored.
     pub(crate) fn place(&self, sample: usize) -> Option<usize> {
         match self {
@@ -439,7 +472,8 @@ impl Run {
             | Self::Vp6(_)
             | Self::Vp8(_)
             | Self::Vp9(_)
-            | Self::Alone(_) => Some(sample),
+            | Self::Alone(_)
+            | Self::Old(_) => Some(sample),
             #[cfg(feature = "h264")]
             Self::H264(run) => run.place(sample),
             #[cfg(feature = "chip")]
@@ -522,6 +556,9 @@ impl Run {
             Self::Alone(run) => {
                 run.picture_told(sample, data, stop, worth, each).map(|own| own.map(Picture::Alone))
             }
+            Self::Old(run) => {
+                run.picture_told(sample, data, stop, worth, each).map(|own| own.map(Picture::Old))
+            }
             #[cfg(feature = "h264")]
             Self::H264(run) => run
                 .still(sample, data, stop, worth, each)
@@ -599,6 +636,7 @@ pub(crate) enum Picture {
     Vp8(paranoid_vp8::Picture),
     Vp9(paranoid_vp9::Picture),
     Alone(Arc<Made>),
+    Old(Split),
     #[cfg(feature = "h264")]
     /// Where it was decoded, so that nothing is copied. The run cannot use its memory again until it is let go of.
     H264(Box<[StillPlane<paranoid_h264::Still>; 3]>),
@@ -694,6 +732,7 @@ impl Picture {
             Self::Vp8(own) => of_vp8(own, colour),
             Self::Vp9(own) => of_vp9(own, colour),
             Self::Alone(own) => own.to_paint(colour),
+            Self::Old(own) => Ok(own.to_paint(colour)),
             #[cfg(feature = "h264")]
             Self::H264(own) => of_still_h264(own, colour),
             #[cfg(feature = "chip")]
@@ -817,7 +856,7 @@ fn of_h264_parts(
 }
 
 /// Of codecs that have their colours mixed in one way only, the one of BT.601. A file that says otherwise was made so by its writer.
-fn older(colour: &impl Fn(Colour) -> Colour) -> Colour {
+pub(crate) fn older(colour: &impl Fn(Colour) -> Colour) -> Colour {
     match colour(Colour::UNSAID) {
         own if own.matrix == Colour::UNSAID.matrix => Colour { matrix: BT601, ..own },
         own => own,

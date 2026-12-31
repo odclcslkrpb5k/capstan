@@ -43,6 +43,8 @@ paranoid-hevc = { workspace = true, optional = true }
 paranoid-flac.workspace = true
 paranoid-gsm.workspace = true
 paranoid-dv.workspace = true
+paranoid-mjpeg.workspace = true
+paranoid-oldvideo.workspace = true
 paranoid-prores.workspace = true
 paranoid-mpa.workspace = true
 paranoid-truehd = { workspace = true, optional = true }

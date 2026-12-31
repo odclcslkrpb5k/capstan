@@ -1067,6 +1067,62 @@ fn films_of_vp6_are_as_exact() {
     }
 }
 
+/// Motion JPEG: four fields of colour, which get darker by a third with each picture. They are stored with all colours, with one for four pixels side by side or in
+/// a square, and as red, green and blue.
+#[test]
+fn films_of_jpegs_are_as_exact() {
+    let folder = Folder::new("jpeg");
+    for (name, film) in [
+        ("usual.avi", include_str!("../films/jpeg-usual.avi.hex")),
+        ("four.avi", include_str!("../films/jpeg-four.avi.hex")),
+        ("rgb.avi", include_str!("../films/jpeg-rgb.avi.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
+        for (number, picture) in (1..).zip([0, 1, 2, 1, 0, 2]) {
+            let at = picture * 100_000_000;
+            player.want(number, at, Which::Exact, (64, 48));
+            let (pixels, from, _) = player.picture(number, (64, 48));
+            assert_eq!(from, at, "{name}");
+            let light = |own: u64| u8::try_from((own * (3 - picture) + 1) / 3).unwrap();
+            // Blue, green and red, as they are painted; and beside the edges as well, where colours that lie elsewhere would show.
+            for (x, y, colour) in [
+                (16, 12, [0, 0, 255]),
+                (27, 12, [0, 0, 255]),
+                (48, 12, [0, 255, 0]),
+                (36, 12, [0, 255, 0]),
+                (16, 36, [255, 0, 0]),
+                (48, 36, [128, 128, 128]),
+            ] {
+                is_near(&pixels, y * 64 + x, colour.map(light));
+            }
+        }
+    }
+}
+
+/// Two JPEGs in each sample, of every other line: the first is of the earlier time, whichever lines it says it has.
+#[test]
+fn jpegs_of_two_fields_are_seen_as_two_pictures() {
+    let folder = Folder::new("jpeg-fields");
+    for (name, film) in [
+        ("upper.avi", include_str!("../films/jpeg-upper.avi.hex")),
+        ("lower.avi", include_str!("../films/jpeg-lower.avi.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        assert!(matches!(player.hear(), Event::Film { .. }), "{name}");
+        for (number, grey) in (0..).zip([60, 100, 140, 180]) {
+            let at = number * 50_000_000;
+            player.want(number + 1, at, Which::Exact, (64, 48));
+            let (pixels, from, until) = player.picture(number + 1, (64, 48));
+            assert_eq!((from, until), (at, at + 50_000_000), "{name}");
+            for at in [0, 64, 128, 1000, 3071] {
+                is_near(&pixels, at, [grey; 3]);
+            }
+        }
+    }
+}
+
 /// That a pixel is as these three say it, or nearly.
 fn is_near(pixels: &[u8], at: usize, wanted: [u8; 3]) {
     let own = &pixels[at * 4..at * 4 + 3];
@@ -1408,5 +1464,106 @@ fn what_the_decoder_has_cut_is_not_cut_again() {
         let at = (y * 60 + x) * 4;
         let own = &pixels[at..at + 3];
         assert!(own.iter().zip(&wanted).all(|(a, b)| a.abs_diff(*b) <= 24), "{own:?} at {x}, {y}");
+    }
+}
+
+/// The codecs of the first films on home computers: four fields of colour, which get darker by a third with each picture. Some have five bits for a colour.
+#[test]
+fn films_of_the_first_codecs_are_as_exact() {
+    let folder = Folder::new("old");
+    for (name, film) in [
+        ("cvid.avi", include_str!("../films/old-cvid.avi.hex")),
+        ("cram.avi", include_str!("../films/old-cram.avi.hex")),
+        ("rle.mov", include_str!("../films/old-rle.mov.hex")),
+        ("rpza.mov", include_str!("../films/old-rpza.mov.hex")),
+        ("smc.mov", include_str!("../films/old-smc.mov.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
+        for (number, picture) in (1..).zip([0, 1, 2, 1, 0, 2]) {
+            let at = picture * 100_000_000;
+            player.want(number, at, Which::Exact, (64, 48));
+            let (pixels, from, _) = player.picture(number, (64, 48));
+            assert_eq!(from, at, "{name}");
+            let light = |own: u64| u8::try_from((own * (3 - picture) + 1) / 3).unwrap();
+            // Blue, green and red, as they are painted.
+            for (x, y, colour) in [
+                (16, 12, [0, 0, 255]),
+                (48, 12, [0, 255, 0]),
+                (16, 36, [255, 0, 0]),
+                (48, 36, [132, 132, 132]),
+            ] {
+                is_near(&pixels, y * 64 + x, colour.map(light));
+            }
+        }
+    }
+}
+
+/// Films whose palettes change along them, in AVI by a chunk of some colours before a picture, and in MOV by another description. The files say of all pictures that
+/// decoding can begin there, but most are only a part, and what is seen under it is from an earlier one. So each is asked for by itself, and
+/// after others.
+#[test]
+fn palettes_that_change_are_right_from_anywhere() {
+    /// Blue, green and red.
+    const RED: [u8; 3] = [0, 0, 200];
+    const GREEN: [u8; 3] = [0, 200, 0];
+    const BLUE: [u8; 3] = [200, 0, 0];
+    const YELLOW: [u8; 3] = [0, 200, 200];
+    const TEAL: [u8; 3] = [200, 200, 0];
+    const GREY: [u8; 3] = [100, 100, 100];
+    let folder = Folder::new("painted");
+    let avi = bytes(include_str!("../films/old-painted.avi.hex"));
+    let mov = bytes(include_str!("../films/old-painted.mov.hex"));
+    // Near the upper edge, below the middle, and near the lower edge.
+    let films = [
+        (
+            "painted.avi",
+            avi,
+            [
+                [RED, RED, RED],
+                [RED, GREEN, GREEN],
+                [BLUE, YELLOW, GREY],
+                [BLUE, BLUE, BLUE],
+                [BLUE, TEAL, TEAL],
+                // This one has nothing in it, and so is the one before, for longer.
+                [BLUE, TEAL, TEAL],
+            ],
+        ),
+        (
+            "painted.mov",
+            mov,
+            [
+                [RED, RED, RED],
+                [RED, GREEN, GREEN],
+                [BLUE, YELLOW, TEAL],
+                [BLUE, BLUE, BLUE],
+                [BLUE, YELLOW, YELLOW],
+                [RED, GREEN, GREY],
+            ],
+        ),
+    ];
+    for (name, film, wanted) in films {
+        let film = folder.film(name, &film);
+        let forth: Vec<_> = (0..6).collect();
+        let back: Vec<_> = (0..6).rev().collect();
+        let alone = (0..6).map(|own| vec![own]);
+        for order in alone.chain([forth, back]) {
+            let player = Player::new(&film);
+            assert!(matches!(player.hear(), Event::Film { .. }), "{name}");
+            for (number, picture) in (1..).zip(&order) {
+                let at = u64::try_from(*picture).unwrap() * 100_000_000;
+                player.want(number, at, Which::Exact, (32, 32));
+                let (pixels, from, _) = player.picture(number, (32, 32));
+                let is_empty = name == "painted.avi" && *picture == 5;
+                assert_eq!(from, if is_empty { at - 100_000_000 } else { at }, "{name}");
+                let seen = [2, 18, 29].map(|y| pixels[y * 32 * 4 + 40..][..3].to_vec());
+                assert_eq!(
+                    seen,
+                    wanted[*picture].map(|own| own.to_vec()),
+                    "{name}: {picture}, in {order:?}"
+                );
+            }
+        }
     }
 }

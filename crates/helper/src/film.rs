@@ -1,7 +1,7 @@
 //! A film: which picture is shown when, and decoding it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
@@ -21,6 +21,7 @@ use crate::chip::{Lent, Shared};
 use crate::codec::FAR;
 use crate::codec::{Codec, Picture, Run};
 use crate::index::{Index, Most};
+use crate::old::{HELD_FOR_ONE, Repainted};
 use crate::order::Order;
 use crate::wishes::{Aim, Still};
 
@@ -216,6 +217,8 @@ pub(crate) struct Film<'a> {
     index: Index<'a>,
     track: usize,
     codec: Codec,
+    /// Whether decoding can begin at samples that were read to find that out: see [`Self::begin_read`].
+    starts: RefCell<BTreeMap<usize, bool>>,
     /// Units of time in a second, over so many.
     second: (u32, u32),
     /// The first moment that is shown, and the first after the film if the file says.
@@ -297,6 +300,7 @@ impl<'a> Film<'a> {
             index,
             track,
             codec,
+            starts: RefCell::default(),
             second,
             shown,
             size,
@@ -438,6 +442,7 @@ impl<'a> Film<'a> {
         let is_moved = found.as_ref().map_or(true, |own| own.1);
         if is_moved && self.index.is_long() {
             self.stretches.clear();
+            self.starts.get_mut().clear();
         }
         found.map(|own| self.seen_at(own.0))
     }
@@ -694,8 +699,11 @@ impl<'a> Film<'a> {
     }
 
     fn read_on_in(&mut self, own: &mut Stretch, until: usize, stop: &AtomicBool) {
+        // Where each stands alone, a few are read as one stretch, to be made at once. It gets no more of them, or all of a film would be held.
+        let is_group = self.codec.is_made_beside() && own.data.len() == 1;
         for next in own.end()..=until {
-            let is_here = self.sample(next).is_some() && self.begin(next, next) != Ok(next);
+            let is_here =
+                self.sample(next).is_some() && (is_group || self.begin(next, next) != Ok(next));
             // What is wrong is said when it is wanted.
             if !is_here || self.go_on(own, next, stop).is_err() {
                 break;
@@ -878,6 +886,7 @@ impl<'a> Film<'a> {
         let mut bytes = Vec::new();
         self.index.load_aside(film, self.track, first, &mut bytes)?;
         let mut run = self.new_run()?;
+        self.colour(film, &mut run, first, stop)?;
         run.push(&bytes);
         alone(&mut run, &bytes, stop)
     }
@@ -1003,6 +1012,9 @@ impl<'a> Film<'a> {
     /// The last sample up to one where decoding can begin. One below `least` is not looked for: then
     /// it is the one before `least`, or the first of all.
     fn begin(&self, wanted: usize, least: usize) -> Result<usize, Reason> {
+        if self.codec == Codec::Old {
+            return self.begin_read(wanted, least);
+        }
         if let Some(mut first) = self.index.film().begin(self.track, wanted) {
             // Only here is it known that it is seen before that one, if the film tells no times.
             while self.order.is_some() && first > 0 && !self.can_begin(first, wanted) {
@@ -1019,13 +1031,82 @@ impl<'a> Film<'a> {
                 begins
             } else {
                 self.load(number, &mut bytes)?;
-                self.new_run()?.push(&bytes) == Some(true)
+                self.new_run()?.starts_at(&bytes)
             };
             if begins {
                 return Ok(number);
             }
         }
         Ok(least.saturating_sub(1))
+    }
+
+    /// [`Self::begin`] for old codecs, whose files say of samples that need others that decoding can begin there: those are read, and tell it themselves.
+    fn begin_read(&self, wanted: usize, least: usize) -> Result<usize, Reason> {
+        let mut until = wanted;
+        loop {
+            // Where the file says nothing, it may be any.
+            let own = self.index.film().begin(self.track, until).unwrap_or(until).min(until);
+            if own < least {
+                return Ok(least.saturating_sub(1));
+            }
+            let Some(before) = own.checked_sub(1) else { return Ok(own) };
+            let known = self.starts.try_borrow().ok().and_then(|all| all.get(&own).copied());
+            let begins = if let Some(begins) = known {
+                begins
+            } else {
+                let mut bytes = Vec::new();
+                self.load(own, &mut bytes)?;
+                let begins = self.new_run()?.starts_at(&bytes);
+                if let Ok(mut all) = self.starts.try_borrow_mut() {
+                    all.insert(own, begins);
+                }
+                begins
+            };
+            if begins {
+                return Ok(own);
+            }
+            until = before;
+        }
+    }
+
+    /// Before a sample is given to a decoder: the palette that it goes by, where that changes along the film. Gives back how many bytes are held for it.
+    fn colour(
+        &self,
+        film: &paranoid_film::Film,
+        run: &mut Run,
+        number: usize,
+        stop: &AtomicBool,
+    ) -> Result<usize, Option<Reason>> {
+        let Run::Old(run) = run else { return Ok(0) };
+        let is_first = run.len() == 0;
+        let form = |own| film.sample(self.track, own).map_or(0, |own| own.form);
+        // A decoder begins with the first description.
+        let before = number.checked_sub(1).filter(|_| !is_first).map_or(0, form);
+        let is_other = form(number) != before;
+        if is_other {
+            let track = film.tracks().get(self.track).ok_or(Reason::Damaged)?;
+            run.go_by(track, form(number))?;
+        }
+        // All that came before the first one, and then those that come with each.
+        let all = film.repaints(self.track);
+        let from = if is_first { 0 } else { all.partition_point(|own| own.before < number) };
+        let until = all.partition_point(|own| own.before <= number);
+        let new = all.get(from..until).unwrap_or_default();
+        if let Some(palette) = run.palette().filter(|_| !new.is_empty()) {
+            let mut palette = Repainted::new(&palette);
+            let mut bytes = Vec::new();
+            for own in new.iter().rev() {
+                if stop.load(Ordering::Acquire) {
+                    return Err(None);
+                }
+                self.index.load_repaint(*own, &mut bytes)?;
+                if palette.before(&bytes) {
+                    break;
+                }
+            }
+            run.set(&palette.palette())?;
+        }
+        Ok(if is_other || !new.is_empty() { HELD_FOR_ONE } else { 0 })
     }
 
     /// Reads the samples up to one. Where there is no room for them, stretches that were not used for
@@ -1042,7 +1123,8 @@ impl<'a> Film<'a> {
             }
             let mut bytes = Vec::new();
             self.load(number, &mut bytes)?;
-            stretch.bytes = stretch.bytes.saturating_add(bytes.len());
+            let palette = self.colour(self.index.film(), &mut stretch.run, number, stop)?;
+            stretch.bytes = stretch.bytes.saturating_add(bytes.len()).saturating_add(palette);
             let with = |sum: usize, own: &Stretch| sum.saturating_add(own.bytes);
             while self.stretches.iter().fold(stretch.bytes, with) > HELD {
                 self.stretches.pop_front().ok_or(Reason::TooMuch)?;
@@ -1345,6 +1427,21 @@ mod tests {
                 assert_eq!(last, wanted + read, "{wanted}");
             }
         });
+    }
+
+    /// Where each picture stands alone, and takes a while: some that follow are made at once with it, and only while the film plays.
+    #[test]
+    fn jpegs_that_follow_are_made_beside_while_it_plays() {
+        let (file, length) = file(include_str!("../films/jpeg-usual.avi.hex"));
+        for (threads, plays, made) in [(4, true, 2), (2, true, 1), (4, false, 0), (1, true, 0)] {
+            let mut playing =
+                Film::read(&file, length, NonZeroUsize::new(threads).unwrap()).unwrap();
+            playing.plays(plays);
+            assert_eq!(seen_at(&mut playing, 0, Which::Exact), 0);
+            let own = playing.stretches.back().unwrap();
+            let there = (1..own.data.len()).filter(|number| own.left(*number) == Some(0)).count();
+            assert_eq!(there, made, "on {threads} threads");
+        }
     }
 
     /// A drag that was answered with a picture near by.

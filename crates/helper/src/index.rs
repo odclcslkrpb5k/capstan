@@ -6,9 +6,10 @@ use std::fs::File;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use capstan_talk::Reason;
-use paranoid_film::{Film, Reader, Shown};
+use paranoid_film::{Film, Reader, Repaint, Shown};
 
 use crate::film::{read, why_no_index};
+use crate::old::REPAINT;
 
 /// What is read at once where the index wants less, as it goes through a file from frame to frame.
 const AT_ONCE: u64 = 256 << 10;
@@ -92,6 +93,11 @@ impl<'a> Index<'a> {
         bytes: &mut Vec<u8>,
     ) -> Result<(), Reason> {
         load((self.file, self.length), self.film(), (track, number), bytes)
+    }
+
+    /// Reads a change of a palette, or as much of it as means something.
+    pub(crate) fn load_repaint(&self, own: Repaint, bytes: &mut Vec<u8>) -> Result<(), Reason> {
+        read(self.file, own.at, u64::from(own.size).min(REPAINT), bytes)
     }
 
     /// Reads so many bytes of a sample from a place in it on, or as many as there are. Only of films that are not in packets.
