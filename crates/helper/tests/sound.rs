@@ -1020,7 +1020,7 @@ fn sound_with_very_many_samples_is_heard_to_its_end() {
     assert!(loudest(&own[4000..]) <= 0.0);
 }
 
-/// Samples as `FFmpeg` has them. Of two films of paranoid-codecs' making, of frames by lot: Cook with two channels together, and 28.8, of which each part is made
+/// Samples as `FFmpeg` has them. Of two films of paranoid-codecs' making, of frames by lot: Cook with two channels together, also in Matroska with four packets woven into each other, and 28.8, of which each part is made
 /// from the seconds before. Of two like them with Sipro's sound, of its longest frames and of those with 16,000 samples a second. And of 14.4, which `FFmpeg` made, in a
 /// film and in a file as the first `RealAudio` had them: its numbers are whole, and after a jump a loud tone is off by 0.01, however much comes before. (The second is louder than any sound
 /// should be, and is cut off at 1: these are places where it is not.)
@@ -1046,6 +1046,7 @@ fn sound_of_real_is_where_the_film_has_it() {
         [(1259, [0.0237; 2]), (9641, [0.1641; 2]), (17_304, [-0.0030; 2]), (28_074, [-0.0135; 2])];
     for (name, film, rate, places, off) in [
         ("cook.rm", include_str!("../films/cook.rm.hex"), 44_100, cook, 2e-5),
+        ("cook.mkv", include_str!("../films/cook.mkv.hex"), 44_100, cook, 2e-5),
         ("second.rm", include_str!("../films/real-second.rm.hex"), 8000, second, 0.01),
         ("first.rm", include_str!("../films/real-first.rm.hex"), 8000, first, 0.02),
         ("first.ra", include_str!("../films/real-first.ra.hex"), 8000, first, 0.02),
