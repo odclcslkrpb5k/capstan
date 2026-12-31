@@ -76,7 +76,12 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         drop(self.keeper.take());
-        fs::remove_dir_all(&self.folder).unwrap();
+        // That does not wait for the helper to end, which may still be writing that it was started.
+        let begun = Instant::now();
+        while let Err(error) = fs::remove_dir_all(&self.folder) {
+            assert!(begun.elapsed() < LONG, "{error}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 

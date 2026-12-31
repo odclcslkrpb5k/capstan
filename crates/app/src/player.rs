@@ -1471,33 +1471,44 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// Else the first picture of a film larger than the screen is made twice: as large as the film, and then as the window. (No program reads the film here.)
-    #[test]
-    fn the_window_opens_before_the_first_picture_is_made() {
-        let setup = |buffers| Setup {
-            chip: None,
-            program: "/bin/false".into(),
-            film: "/dev/null".into(),
-            buffers,
-            patience: PATIENCE,
-        };
-        let buffers = Buffers::new().unwrap();
-        let keeper = Keeper::start(setup(files(&buffers).unwrap()), |_| ()).unwrap();
+    /// A player of these files without a screen, that has heard how large the first is. (No program reads any of them.)
+    fn unseen(films: &[&str]) -> (Program<Message>, Player) {
+        let films: Rc<[PathBuf]> = films.iter().map(PathBuf::from).collect();
         let list = List {
-            films: Rc::from([PathBuf::from("a film")]),
-            helper: PathBuf::new(),
+            films: Rc::clone(&films),
+            helper: "/bin/false".into(),
             decode: Decode::Cpu,
-            buffers: Rc::new(buffers),
+            buffers: Rc::new(Buffers::new().unwrap()),
             failed: Rc::default(),
         };
+        let keeper = Keeper::start(list.setup(&films[0]).unwrap(), |_| ()).unwrap();
         let fonts = Fonts::system("sans-serif", TextSize::pixels(13)).unwrap();
         let mut program = Program::new(fonts, CLASSIC).unwrap();
-        let mut own = Player::new(list, "a film".into(), keeper, Offset::default(), false);
+        let mut own = Player::new(list, films[0].clone(), keeper, Offset::default(), false);
         let size = capstan_talk::Size::new(1920, 1080).unwrap();
         let film = Event::Film { size, length: Offset::from_nanos(1), drawn_of: None };
         own.act(&mut program, Message::Helper(0, film)).unwrap();
+        (program, own)
+    }
+
+    /// Else the first picture of a film larger than the screen is made twice: as large as the film, and then as the window.
+    #[test]
+    fn the_window_opens_before_the_first_picture_is_made() {
+        let (program, own) = unseen(&["a film"]);
         assert!(own.asked.is_some());
         assert_eq!(program.windows().len(), 1);
+    }
+
+    /// Each that is lost is one less for all films after it, until none can be seen.
+    #[test]
+    fn the_buffer_of_a_picture_that_is_being_made_goes_to_the_next_film() {
+        let (mut program, mut own) = unseen(&["a film", "another"]);
+        assert!(own.asked.is_some() && own.free.len() < Buffer::ALL.len());
+        own.open(&mut program, true).unwrap();
+        assert_eq!((own.place, own.asked), (1, None));
+        let mut free: Vec<_> = own.free.iter().map(|own| own.number()).collect();
+        free.sort_unstable();
+        assert_eq!(free, Buffer::ALL.map(Buffer::number));
     }
 
     /// A swipe of an inch, in the many small parts that a touchpad sends it in; and a step of a wheel.
