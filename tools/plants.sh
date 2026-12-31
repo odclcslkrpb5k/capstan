@@ -364,3 +364,8 @@ plant_forced_flag_lost() { sed -i 's/^        is_forced: flags & 2 != 0,$/      
 plant_notices_out_of_date() { sed -i 's/^| bitflags | .*/| bitflags | 1.0.0 | MIT |/' THIRD-PARTY-NOTICES.md; }
 plant_damaged_release_installed() { sed -i 's/ || die "the download is damaged. Nothing was changed"$/ || true/' install.sh; }
 plant_release_without_newer_helper() { sed -i 's/^cp -p ".built\/newer\/capstan-helper-v3" .*/true/' tools/pack; }
+plant_forced_track_not_told() { sed -i 's/^            is_forced: own.is_forced,$/            is_forced: own.is_forced \&\& own.is_default,/' crates/helper/src/texts.rs; }
+plant_xhe_begun_anywhere() { sed -i 's/^            Self::Aac(own) => own.begins(packet),$/            Self::Aac(own) => own.begins(packet) || !packet.is_empty(),/' crates/helper/src/voice.rs; }
+plant_xhe_not_far_enough() { sed -i 's/^const BACK_OF_AAC: usize = 4096;$/const BACK_OF_AAC: usize = 64;/' crates/helper/src/voice.rs; }
+plant_far_beginning_not_counted() { sed -i 's/^        self.behind = self.next.saturating_sub(begins);$/        self.behind = begins.saturating_sub(self.next);/' crates/helper/src/sound.rs; }
+plant_atrac_set_up_by_others() { sed -i 's/^    const OWN: usize = 18;$/    const OWN: usize = 16;/' crates/helper/src/voice.rs; }

@@ -1099,3 +1099,74 @@ fn it_is_known_whether_there_is_anything_to_see() {
         assert_eq!(film.listen().track().map(|own| own.is_alone), Ok(wanted), "{name}");
     }
 }
+
+/// 415 packets of 768 samples, 16,000 a second. Only the first can be decoded by itself, as a free encoder (Ittiam's) makes them unless it is asked for
+/// others. The tone is there from 17 seconds on, for two, and so after more packets than are decoded for a block otherwise.
+#[cfg(feature = "aac")]
+#[test]
+fn xhe_aac_is_the_same_from_wherever_it_begins() {
+    /// It has a quarter of a million bytes, once it is not packed.
+    const PLAIN: usize = 1 << 19;
+    let film = bytes(include_str!("../films/xhe-late.mp4.z.hex"));
+    let film = Film::new("xhe.mp4", &paranoid_inflate::zlib(&film, PLAIN).data);
+    let mut listener = film.listen();
+    assert_eq!(listener.track().map(|own| own.rate.get()), Ok(16_000));
+    let blocks = 320_000 / long();
+    let all: Vec<_> = (0..blocks).flat_map(|own| listener.block(own * long()).unwrap()).collect();
+    for (own, loud) in [0.25, 0.125].into_iter().enumerate() {
+        let side = side(&all, own);
+        assert!(loudest(&side[..270_000]) < 0.001);
+        assert!((loudest(&side[275_000..300_000]) / loud - 1.0).abs() < 0.1);
+    }
+    for from in [290_000, 2_000, 280_001, 300_000, 272_500] {
+        let at = usize::try_from(from * 2).unwrap();
+        assert!(listener.block(from).unwrap() == all[at..at + BLOCK * 2], "from {from}");
+    }
+}
+
+/// Of Sony's Walkmans: eight frames by lot, over and over, with channels that are stored apart and together. How loud they are, and what they are in two
+/// places, is what `FFmpeg` has for the same.
+#[test]
+fn atrac_is_where_the_film_has_it() {
+    /// Where the frames begin, and before that how long all of them are.
+    const HEAD: usize = 60;
+    const TIMES: usize = 20;
+    for (name, own, louds, places) in [
+        (
+            "atrac.wav",
+            include_str!("../films/atrac.wav.hex"),
+            [0.036_295, 0.054_121],
+            [[0.000_36, 0.008_66], [-0.002_27, 0.002_32]],
+        ),
+        (
+            "atrac-pair.wav",
+            include_str!("../films/atrac-pair.wav.hex"),
+            [0.214_372, 0.138_317],
+            [[-0.006_571, -0.001_074], [0.001_420, 0.027_126]],
+        ),
+    ] {
+        let own = bytes(own);
+        let mut film = own[..HEAD - 4].to_vec();
+        let frames = own[HEAD..].repeat(TIMES);
+        film.extend(u32::try_from(frames.len()).unwrap().to_le_bytes());
+        film.extend(frames);
+        let film = Film::new(name, &film);
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(44_100));
+        let all = all(&mut listener);
+        for (own, loud) in louds.into_iter().enumerate() {
+            assert!((loudest(&side(&all, own)) / loud - 1.0).abs() < 0.001, "{name}");
+        }
+        for (at, both) in [5_000, 100_001].into_iter().zip(places) {
+            for (own, all) in both.iter().zip(&all[at * 2..]) {
+                assert!((own - all).abs() < 1e-5, "{name} at {at}");
+            }
+        }
+        // Two of these are where a frame of 1024 samples begins, which has most of those before it.
+        for from in [60_001, 1_023, 1_024, 40_960, 100_000, 51_200, 47_000] {
+            let at = usize::try_from(from * 2).unwrap();
+            let own = listener.block(from).unwrap();
+            assert!(own == all[at..at + BLOCK * 2], "{name} from {from}");
+        }
+    }
+}

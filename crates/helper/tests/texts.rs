@@ -103,6 +103,14 @@ fn every_track_of_texts_has_its_language() {
     }
 }
 
+/// Which of them are forced, in the film: the second here.
+#[test]
+fn a_track_of_texts_that_is_forced_is_known() {
+    let film = Film::new("forced.mkv", &bytes(include_str!("../films/texts-forced.mkv.hex")));
+    let own = film.read(None).listed().unwrap();
+    assert_eq!(own.iter().map(|own| own.is_forced).collect::<Vec<_>>(), [false, true]);
+}
+
 /// MP4 has one text at a time: ffmpeg ends the one as the next begins.
 #[test]
 fn a_film_in_mp4_has_texts_too() {

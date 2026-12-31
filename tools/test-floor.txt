@@ -10,8 +10,8 @@ capstan-helper::about 7
 capstan-helper::bin/capstan-helper 53
 capstan-helper::drawn 6
 capstan-helper::helper 45
-capstan-helper::sound 40
-capstan-helper::texts 7
+capstan-helper::sound 42
+capstan-helper::texts 8
 capstan-keeper 0
 capstan-keeper-proof::about 1
 capstan-keeper-proof::bin/capstan-keeper-proof 0

@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::error::Error;
 use std::fs::File;
 use std::io::{ErrorKind, Read as _, Write as _};
+use std::mem;
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
@@ -37,10 +38,7 @@ const SPREAD: u32 = 12 << 20;
 /// The most packets that are decoded for one block. The shortest are of Opus and have 120 samples: with those that come
 /// before the first after a jump that makes 235. A file whose times make no sense gets silence, and not a helper that
 /// never answers.
-const PACKETS: u32 = 256;
-
-/// So many packets at the most is one looked for that decoding can begin with. In files of Windows' lossless sound it is one of about four.
-const BACK: usize = 64;
+const PACKETS: usize = 256;
 
 /// So often is the index of a long film read on for one packet: 256 KB or more each time, so that it is [`SPREAD`].
 const STEPS: u32 = 48;
@@ -48,6 +46,10 @@ const STEPS: u32 = 48;
 /// In a long film, a window begins at least so many seconds before what is wanted: more than all that leads to it, which is half
 /// a second of Opus, or 13 frames of others, whose longest have 72 ms.
 const BEFORE: i64 = 1;
+
+/// The same of xHE-AAC, which begins at one of some 50 frames: with the 13 that is 2.7 seconds at 48,000 samples a second, and twice that at 24,000. Others are not
+/// to pay for it: a second of a film can be megabytes.
+const BEFORE_FAR: i64 = 6;
 
 /// So many packets are decoded to learn how many samples a second there are. That an HE-AAC film has twice as many as
 /// its file says is told by the first frame that has high sounds: the first, or the one after.
@@ -86,6 +88,8 @@ pub(crate) struct Sound<'a> {
     halves: Halves,
     /// The packet that is decoded next.
     next: usize,
+    /// So many more packets than [`PACKETS`] may be decoded for the next block, as it was begun so far before what is wanted.
+    behind: usize,
     /// Where what was decoded last ends. None where nothing was that goes before.
     end: Option<i64>,
     /// How many bytes the decoder was given since the place it was sent to.
@@ -148,6 +152,7 @@ impl<'a> Sound<'a> {
             voice,
             halves,
             next: 0,
+            behind: 0,
             end: None,
             given: 0,
             begun: VecDeque::new(),
@@ -217,7 +222,7 @@ impl<'a> Sound<'a> {
             self.go(from)?;
         }
         self.at = Some(until);
-        let mut packets = 0..PACKETS;
+        let mut packets = 0..PACKETS.saturating_add(mem::take(&mut self.behind));
         loop {
             while let Some(piece) = self.ready.front().filter(|own| own.from < until) {
                 self.lay(piece, from, &mut block);
@@ -268,8 +273,9 @@ impl<'a> Sound<'a> {
         };
         if is_long {
             // The window has to have the packets before it too.
+            let before = if self.voice.begins_seldom() { BEFORE_FAR } else { BEFORE };
             let second = i64::from(self.second.0).checked_div(self.second.1.into()).unwrap_or(0);
-            find(time.saturating_sub(second.saturating_mul(BEFORE)))?;
+            find(time.saturating_sub(second.saturating_mul(before)))?;
         }
         let own = find(time)?;
         // One more, as a time that was rounded may tell of the one after.
@@ -284,14 +290,16 @@ impl<'a> Sound<'a> {
     /// From the packet that is next back to one with which decoding can begin. If there is none near, it stays.
     fn back_to_one_that_begins(&mut self) {
         let mut bytes = Vec::new();
-        let first = self.next.saturating_sub(BACK);
+        let first = self.next.saturating_sub(self.voice.back());
         let begins = (first..=self.next).rev().find(|own| {
             let sample = self.index.film().sample(self.track, *own);
             let is_there = sample.is_some_and(|own| own.size <= most(&self.voice, false))
                 && self.index.load(self.track, *own, &mut bytes).is_ok();
             is_there && self.voice.begins(&bytes)
         });
-        self.next = begins.unwrap_or(self.next);
+        let begins = begins.unwrap_or(self.next);
+        self.behind = self.next.saturating_sub(begins);
+        self.next = begins;
     }
 
     /// Where the sound of a packet is, by the time that the film has for it.
@@ -563,7 +571,9 @@ fn chosen(film: &Film, wanted: Option<u8>) -> Result<Chosen, Reason> {
     let sounds = || film.tracks().iter().enumerate().filter(|(_, own)| own.kind == Kind::Sound);
     let sounds = || sounds().filter(|(at, _)| !is_empty(*at));
     let nothing = if sounds().next().is_some() { Reason::Unsupported } else { Reason::NoFilm };
-    let known = sounds().filter_map(|(at, own)| Some((at, own.is_default, Voice::new(own)?)));
+    let first = |at| film.sample(at, 0).map(|own| own.size);
+    let known =
+        sounds().filter_map(|(at, own)| Some((at, own.is_default, Voice::new(own, first(at))?)));
     // (No film has more of them than a number has room for.)
     let known: Vec<_> = known.take(u8::MAX.into()).collect();
     let count = u8::try_from(known.len()).map_err(|_too_many| Reason::TooMuch)?;

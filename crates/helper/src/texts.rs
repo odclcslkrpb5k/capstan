@@ -133,7 +133,7 @@ impl<'a> Texts<'a> {
         let listed = known.iter().map(|(_, own, decoder)| Listed {
             language: own.language.and_then(Language::new),
             is_drawn: matches!(decoder, Speller::Pictures(_)),
-            is_forced: false,
+            is_forced: own.is_forced,
         });
         let listed = listed.collect();
         let (track, own, decoder) = known.swap_remove(which);

@@ -325,3 +325,8 @@ forced_flag_lost|tests|what_there_is_arrives_as_it_was_sent
 notices_out_of_date|third-party notices|is out of date: run tools/third-party
 damaged_release_installed|installing|a damaged release was installed
 release_without_newer_helper|installing|a release has another newer/capstan-helper-v3, or none
+forced_track_not_told|tests|a_track_of_texts_that_is_forced_is_known
+xhe_begun_anywhere|tests|xhe_aac_is_the_same_from_wherever_it_begins
+xhe_not_far_enough|tests|xhe_aac_is_the_same_from_wherever_it_begins
+far_beginning_not_counted|tests|xhe_aac_is_the_same_from_wherever_it_begins
+atrac_set_up_by_others|tests|atrac_is_where_the_film_has_it

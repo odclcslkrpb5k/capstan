@@ -105,6 +105,8 @@ pub(crate) enum Voice {
     /// The voices of Flash, for one ear, at a rate.
     Nellymoser(Box<paranoid_nellymoser::Decoder>, u32),
     Speex(Box<paranoid_speex::Decoder>),
+    /// The sound of Sony's discs and Walkmans: of so many channels, at a rate.
+    Atrac(Box<paranoid_atrac::Decoder>, Vec<Place>, u32),
     /// Cook, 28.8, 14.4 and Sipro, of `RealAudio`: for speakers at these places, at a rate.
     Real(Box<paranoid_realaudio::Decoder>, Vec<Place>, u32),
     /// Sound of one bit a sample, as on SACDs: for speakers at these places, at a rate.
@@ -125,8 +127,8 @@ pub(crate) enum Voice {
 }
 
 impl Voice {
-    /// None for what cannot be decoded, or not in this build.
-    pub(crate) fn new(track: &Track) -> Option<Self> {
+    /// None for what cannot be decoded, or not in this build. The first packet has so many bytes, if there is one.
+    pub(crate) fn new(track: &Track, first: Option<u32>) -> Option<Self> {
         match &track.codec {
             b"ac-3" | b"ec-3" => Some(Self::Ac3(Box::new(paranoid_ac3::Decoder::new()))),
             #[cfg(feature = "dts")]
@@ -202,6 +204,7 @@ impl Voice {
                 };
                 Some(Self::Speex(Box::new(own)))
             }
+            b"atr1" | b"atr3" | b"atrc" => atrac(track, first),
             b"dvc " => Some(Self::Dv(Emphasis::default())),
             b"ms\0\x31" | b"agsm" => {
                 let own = paranoid_gsm::Decoder::new(track.codec).ok()?;
@@ -246,6 +249,7 @@ impl Voice {
             Self::Nellymoser(..) => LEAD_OF_NELLYMOSER,
             Self::Gsm(..) => LEAD_OF_GSM,
             Self::Speex(_) => LEAD_OF_SPEEX,
+            Self::Atrac(..) => paranoid_atrac::Decoder::LEAD,
             Self::Dsd(..) => LEAD_OF_DSD,
             Self::Real(own, ..) if own.lead() > 1 => {
                 return Lead { packets: 0, samples: LEAD_OF_SPEECH };
@@ -275,6 +279,7 @@ impl Voice {
             Self::Adpcm(own, _) => own.reset(),
             Self::Gsm(own, _) => own.reset(),
             Self::Speex(own) => own.reset(),
+            Self::Atrac(own, ..) => own.reset(),
             Self::Dsd(own, ..) => own.reset(),
             Self::Real(own, ..) => own.reset(),
             #[cfg(feature = "amr")]
@@ -325,12 +330,33 @@ impl Voice {
         }
     }
 
-    /// Whether decoding can begin with a packet: with all but those of Windows' lossless sound, of which it can with one in some.
+    /// Whether decoding can begin with a packet: with all but those of Windows' lossless sound and of xHE-AAC, of which it can with one in some.
     pub(crate) fn begins(&self, packet: &[u8]) -> bool {
         match self {
             #[cfg(feature = "wma")]
             Self::Wma(own) => own.own.begins(packet),
+            #[cfg(feature = "aac")]
+            Self::Aac(own) => own.begins(packet),
             _ => !packet.is_empty(),
+        }
+    }
+
+    /// Whether this is xHE-AAC, of which decoding can only begin with some packets.
+    pub(crate) fn begins_seldom(&self) -> bool {
+        match self {
+            // (The first bit says it, and only of that kind.)
+            #[cfg(feature = "aac")]
+            Self::Aac(own) => !own.begins(&[0]),
+            _ => false,
+        }
+    }
+
+    /// So many packets at the most is one looked for that decoding can begin with.
+    pub(crate) fn back(&self) -> usize {
+        match self {
+            #[cfg(feature = "aac")]
+            Self::Aac(_) => BACK_OF_AAC,
+            _ => BACK,
         }
     }
 
@@ -368,8 +394,7 @@ impl Voice {
             Self::Opus(own) => {
                 let frame = own.frame(bytes);
                 let places: Vec<_> = frame.places.iter().map(|own| of_opus(*own)).collect();
-                let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
-                heard.push(Heard { rate: paranoid_opus::RATE, all, at: None });
+                heard.push(laid(&places, frame.samples, paranoid_opus::RATE)?);
             }
             Self::Vorbis(own) => {
                 let rate = own.rate();
@@ -407,19 +432,20 @@ impl Voice {
             Self::Speex(own) => heard.push(speex(own, bytes)?),
             Self::Real(own, places, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
-                let all = Share::new(places, SIDE, SIDE, false).mix_all(frame.samples)?;
-                heard.push(Heard { rate: *rate, all, at: None });
+                heard.push(laid(places, frame.samples, *rate)?);
             }
             Self::Dsd(own, places, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 let samples = parts(frame.samples, 24)?;
-                let all = Share::new(places, SIDE, SIDE, false).mix_all(&samples)?;
-                heard.push(Heard { rate: *rate, all, at: None });
+                heard.push(laid(places, &samples, *rate)?);
+            }
+            Self::Atrac(own, places, rate) => {
+                let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+                heard.push(laid(places, frame.samples, *rate)?);
             }
             Self::Nellymoser(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
-                let all = Share::new(one_or_two(1), SIDE, SIDE, false).mix_all(frame.samples)?;
-                heard.push(Heard { rate: *rate, all, at: None });
+                heard.push(laid(one_or_two(1), frame.samples, *rate)?);
             }
             Self::Gsm(own, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
@@ -441,8 +467,7 @@ impl Voice {
             Self::Aac(own) => {
                 let frame = own.frame(bytes);
                 let places: Vec<_> = frame.places.iter().map(|own| of_aac(*own)).collect();
-                let all = Share::new(&places, SIDE, SIDE, false).mix_all(frame.samples)?;
-                heard.push(Heard { rate: frame.rate, all, at: None });
+                heard.push(laid(&places, frame.samples, frame.rate)?);
             }
             #[cfg(feature = "aac")]
             Self::AacStream(own) => return aac_stream(own, bytes, ends),
@@ -574,6 +599,15 @@ const LEAD: usize = 12;
 #[cfg(feature = "aac")]
 const _: () = assert!(LEAD >= paranoid_aac::Decoder::LEAD, "it needs so many at the least");
 
+/// So many packets at the most is one looked for that decoding can begin with. In files of Windows' lossless sound it is one of about four.
+const BACK: usize = 64;
+
+/// The same of xHE-AAC. Its makers' files have one in 50, but a free encoder (Ittiam's `xaacenc`) has only the first unless it is asked for more, and then all
+/// before what is wanted has to be decoded. So many are three minutes at 48,000 samples a second, and take 1.1 s on a desktop of 2015 (i7-6700T: 0.27 ms each), where
+/// the player waits for 3 s. Further on in such a file a jump is silent until the next one: nobody would wait for more.
+#[cfg(feature = "aac")]
+const BACK_OF_AAC: usize = 4096;
+
 /// How loud the centre and the sides are in two channels, where the film does not say: the root of a half, which
 /// is what ITU-R BS.775 has for it.
 const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -640,6 +674,33 @@ fn true_audio(track: &Track) -> Option<paranoid_tta::Decoder> {
 }
 
 /// `RealAudio`, whose track has a head of its own.
+/// The sound of a packet, for speakers at these places, which is heard where the film has the packet.
+fn laid(places: &[Place], samples: &[f32], rate: u32) -> Result<Heard, Reason> {
+    let all = Share::new(places, SIDE, SIDE, false).mix_all(samples)?;
+    Ok(Heard { rate, all, at: None })
+}
+
+/// Sony's own files and WAV have what WAV says of a format, in which the size of a frame comes after 12 bytes and what is the codec's after 18. `RealMedia`
+/// has the codec's alone, and one frame in a packet.
+fn atrac(track: &Track, first: Option<u32>) -> Option<Voice> {
+    /// Where the size of a frame is, of two bytes: `nBlockAlign` of WAV's format.
+    const SIZE: usize = 12;
+    /// Where the codec's own begins: after the 18 bytes that every such format has.
+    const OWN: usize = 18;
+    let said = track.sound?;
+    let format = track.setup(*b"priv")?;
+    let (size, setup) = if track.codec == paranoid_atrac::REAL {
+        (usize::try_from(first?).ok()?, format)
+    } else {
+        let size = format.get(SIZE..)?.first_chunk()?;
+        (u16::from_le_bytes(*size).into(), format.get(OWN..).unwrap_or_default())
+    };
+    let channels = usize::try_from(said.channels).ok()?;
+    let format = paranoid_atrac::Format { codec: track.codec, channels, size, setup };
+    let own = paranoid_atrac::Decoder::new(&format).ok()?;
+    Some(Voice::Atrac(Box::new(own), speakers(0, channels), said.rate))
+}
+
 fn real(track: &Track) -> Option<Voice> {
     let format = paranoid_realaudio::Format::read(track.setup(*b"priv")?)?;
     let own = paranoid_realaudio::Decoder::new(&format).ok()?;

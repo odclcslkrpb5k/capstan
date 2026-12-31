@@ -126,6 +126,8 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::Musepack => "Musepack",
         Container::Dsf => "DSF, as of SACDs",
         Container::Dsdiff => "DSDIFF, as of SACDs",
+        Container::Aea => "AEA, as of a MiniDisc",
+        Container::Oma => "OpenMG Audio (OMA), of Sony",
         Container::Pgs => "subtitles of a Blu-ray, alone",
         _ => "another",
     });
