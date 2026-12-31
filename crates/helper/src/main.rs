@@ -38,7 +38,7 @@ use std::os::fd::AsFd as _;
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
 use std::panic::AssertUnwindSafe;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -150,6 +150,43 @@ fn listen(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
     sound.serve(&mut talk, &shared)
 }
 
+/// How the name of a file ends that has only the times of a DVD's subtitles, and that of the one beside it where they lie.
+const PAIR: [&str; 2] = ["idx", "sub"];
+
+/// The most bytes that the times may take. A line has some 35, and a film some 1500 lines for each of at most 32 languages: that is under 2 MB.
+const LONGEST_TIMES: u64 = 8 << 20;
+
+/// A DVD's subtitles in two files. The lock leaves only one that can be read, so the times are fetched before it. They are only copied then: what they
+/// say is looked at behind it, as with everything else.
+struct Pair {
+    times: Result<Vec<u8>, Reason>,
+    lies_in: PathBuf,
+}
+
+impl Pair {
+    /// None if the name is not that of one.
+    fn of(path: &Path) -> Option<Self> {
+        let [times, lies_in] = PAIR;
+        let ending = path.extension().filter(|own| own.eq_ignore_ascii_case(times))?;
+        // The names of both are written alike.
+        let is_loud = ending.to_str().is_some_and(|own| own.chars().all(char::is_uppercase));
+        let lies_in =
+            path.with_extension(if is_loud { lies_in.to_uppercase() } else { lies_in.to_owned() });
+        Some(Self { times: Self::times(path), lies_in })
+    }
+
+    fn times(path: &Path) -> Result<Vec<u8>, Reason> {
+        let file = open_film(path).map_err(|_error| Reason::Unreadable)?;
+        let length = file.metadata().map_err(|_error| Reason::Unreadable)?.len();
+        if length > LONGEST_TIMES {
+            return Err(Reason::TooMuch);
+        }
+        let mut bytes = Vec::new();
+        film::read(&file, 0, length, &mut bytes)?;
+        Ok(bytes)
+    }
+}
+
 /// The helper for subtitles. Ends well when the player closes the socket.
 fn spell(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
     let mut talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
@@ -158,11 +195,17 @@ fn spell(path: &OsStr, wanted: Option<u8>) -> Result<(), Box<dyn Error>> {
         memory: MEMORY_OF_SOUND,
         buffer: u64::try_from(LONGEST_CUES.max(LONGEST_DRAWING))?,
     };
-    let film = lock(path, &talk, &shared, None, limits)?;
-    let opened = film
-        .as_ref()
-        .ok_or(Reason::Unreadable)
-        .and_then(|(file, length)| contained(|| texts::Texts::open(file, *length, wanted)));
+    let pair = Pair::of(Path::new(path));
+    let lies_in = pair.as_ref().map_or(path, |own| own.lies_in.as_os_str());
+    let film = lock(lies_in, &talk, &shared, None, limits)?;
+    let opened = film.as_ref().ok_or(Reason::Unreadable).and_then(|(file, length)| {
+        contained(|| match &pair {
+            Some(own) => {
+                texts::Texts::beside(file, *length, own.times.as_ref().map_err(|why| *why)?, wanted)
+            }
+            None => texts::Texts::open(file, *length, wanted),
+        })
+    });
     let mut texts = match opened {
         Ok(own) => own,
         Err(reason) => return Ok(talk.write_all(&Cued::Nothing(reason).write())?),

@@ -93,6 +93,16 @@ impl<'a> Texts<'a> {
         Self::open_most(file, length, wanted, Most::default())
     }
 
+    /// The same of a DVD's in two files, where the other one says the times.
+    pub(crate) fn beside(
+        file: &'a File,
+        length: u64,
+        times: &[u8],
+        wanted: Option<u8>,
+    ) -> Result<Self, Reason> {
+        Self::of_film(Index::beside(file, length, times)?, wanted)
+    }
+
     fn open_most(
         file: &'a File,
         length: u64,

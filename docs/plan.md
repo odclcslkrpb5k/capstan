@@ -76,6 +76,8 @@ capstan (player)                               capstan-helper (one for pictures,
     handed in. The buffers are made empty at first and are sized once the film's size is known. The
     helper cannot make one longer than a limit: they are memory that its own limit does not count
     (Engineer).
+  - *A DVD's subtitles in two files* (`.idx` and `.sub`, 2026-12-31) are the only two that one helper reads. The lock still leaves one: the times, at most 8 MB,
+    are copied before it as they are, and what they say is looked at behind it (Engineer; to let the filter have a second file would open it for all).
   - The film is opened for reading only and without waiting, so that a pipe cannot hang it.
   - What glibc does unasked is done before, or prevented by the environment the player sets, without
     which the helper refuses to go on. It must be the only thread as it is locked in (Engineer).
@@ -397,7 +399,7 @@ Each ends with its hostile cases, planted bugs and measurements in place.
   The helper names the languages of all at once, so that nothing has to be opened for the list.
   A helper of its own reads them, some ten seconds ahead, and what breaks over them breaks neither picture nor sound (Eliminate). The player sees that what it says
   is UTF-8, of a limited length, and of a time after the one asked for (Engineer), and shows a text from the first picture in its time to the last. After a jump in a long film a text that
-  began more than ten seconds before is missed if another began after it. Those that are pictures, as Blu-rays and DVDs have them, since 2026-12-29:
+  began more than ten seconds before is missed if another began after it. Those that are pictures, as Blu-rays and DVDs have them, since 2026-12-29, and since 2026-12-31 as `.idx` with `.sub` beside the film, with an entry for each language:
   the same helper decodes them and hands over dots of 256 colours at the most, of one change at a time and until when it holds, and the player refuses what does not
   fit its frame, its colours or a disc's limits (Engineer). The window's toolkit blends them onto the film. A frame of 16 by 9 lies in the middle of a film of
   another shape, as copies have the black cut off; a DVD's is as large as the film), installing (from a checkout done 2026-12-27, `tools/install`: the player and its helper are put in place as a pair, and

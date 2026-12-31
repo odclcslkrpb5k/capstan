@@ -8,7 +8,10 @@ use std::fmt::Write as _;
 use std::fs::File;
 
 use capstan_talk::{LONGEST_ABOUT, Reason};
-use paranoid_film::{About, Chroma, Colour, Container, Film, Key, Kind, Note, Sound, Track, Value};
+use paranoid_film::{
+    About, Chroma, Colour, Container, Film, Key, Kind, Layout, Note, Sound, SoundCoding, Track,
+    Value,
+};
 
 use crate::codec::Codec;
 use crate::index::{Index, Most};
@@ -130,6 +133,7 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
         Container::Oma => "OpenMG Audio (OMA), of Sony",
         Container::Shorten => "Shorten",
         Container::Pgs => "subtitles of a Blu-ray, alone",
+        Container::VobSub => "subtitles of a DVD, alone",
         _ => "another",
     });
     page.row("Type", kind);
@@ -138,6 +142,14 @@ fn of_file(page: &mut Page, film: &Film, length: u64) {
     brands.dedup();
     page.row("Brands", &brands.join(", "));
     page.row("Size", &bytes(length));
+    let layout = film.layout().map(|own| match own {
+        Layout::IndexFirst => "at the beginning, so that it can be shown while it is still fetched",
+        Layout::IndexLast => "at the end, as most cameras write it",
+        Layout::Fragments => "in parts, each before some pictures and sounds",
+    });
+    if let Some(own) = layout {
+        page.row("Index", own);
+    }
     let longest = film.tracks().iter().enumerate().map(|(number, track)| {
         let seen = Seen::of(film, number, track);
         milliseconds(track.long.unwrap_or(0).max(seen.long()), track.second)
@@ -177,6 +189,19 @@ fn of_track(page: &mut Page, index: &Index<'_>, number: usize, track: &Track) {
     }
     if let Some(own) = track.sound {
         of_sound(page, own, is_exact(track.codec));
+        let mut first = Vec::new();
+        // (A file can be a single sample, of which this is enough. What lies in packets has to be put together, and is short.)
+        let is_there = if film.is_packed() {
+            index.load(number, 0, &mut first)
+        } else {
+            index.load_part((number, 0), (0, SOUND_HEAD), &mut first)
+        };
+        if is_there.is_err() {
+            first.clear();
+        }
+        if let Some(own) = track.sound_coding(&first) {
+            of_sound_coding(page, own);
+        }
     }
     let seen = Seen::of(film, number, track);
     seen.rows(page, track);
@@ -231,6 +256,17 @@ fn of_coding(page: &mut Page, track: &Track, first: &[u8]) {
             Chroma::Rows => "4:4:0, one for each two pixels, one above the other",
         };
         page.row("Samples of colour", chroma);
+        if let Some(own) = own.is_interlaced {
+            let rows = if own {
+                "may be taken at two times by turns (interlaced)"
+            } else {
+                "all taken at once (progressive)"
+            };
+            page.row("Rows of a picture", rows);
+        }
+        if let Some(own) = own.references {
+            page.row("Pictures kept to make others", &format!("{own} at the most"));
+        }
     }
     let of_codec = track.coding(first).and_then(|own| own.colour);
     if let Some(own) = either(of_codec, track.colour) {
@@ -363,6 +399,47 @@ fn of_sound(page: &mut Page, own: Sound, is_exact: bool) {
     page.row("Sample rate", &format!("{} Hz", grouped(u64::from(own.rate).saturating_mul(each))));
     if own.bits > 0 && is_exact {
         page.row("Bits of a sample", &own.bits.to_string());
+    }
+}
+
+/// Loudspeakers as WAV files number them, by one bit each from the lowest on.
+const SPEAKERS: [&str; 18] = [
+    "front left",
+    "front right",
+    "middle",
+    "low sounds",
+    "back left",
+    "back right",
+    "left of the middle",
+    "right of the middle",
+    "back middle",
+    "left side",
+    "right side",
+    "above",
+    "above front left",
+    "above front middle",
+    "above front right",
+    "above back left",
+    "above back middle",
+    "above back right",
+];
+
+/// So many bytes of a track's first sound are enough for what its codec says: more than the longest frame of any that says something there (DTS, 16 KB).
+const SOUND_HEAD: u64 = 1 << 16;
+
+/// What the codec's own headers say.
+fn of_sound_coding(page: &mut Page, own: SoundCoding) {
+    if let Some(own) = own.profile {
+        page.row("Profile", own);
+    }
+    let names = SPEAKERS.iter().zip(0..u32::BITS);
+    let names = names.filter(|(_, bit)| own.speakers.unbounded_shr(*bit) & 1 == 1);
+    let names: Vec<_> = names.map(|(name, _)| *name).collect();
+    if !names.is_empty() {
+        page.row("Loudspeakers", &names.join(", "));
+    }
+    if let Some(own) = own.speed {
+        page.row("Bit rate, as it is said", &bit_rate(own.into()));
     }
 }
 

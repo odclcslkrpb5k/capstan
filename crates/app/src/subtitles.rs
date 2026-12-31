@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use capstan_keeper::{Seen, Speller};
-use capstan_talk::{Cue, Listed, Place, Quarters};
+use capstan_talk::{Cue, Drawing, Listed, Place, Quarters};
 use capstan_time::Offset;
 use paranoid_ui::{Choice, Color, Size, Subtitle};
 
@@ -40,8 +40,11 @@ const MARK: &str = "forced";
 /// How the name of a file ends that has pictures.
 const DRAWN: &str = "sup";
 
-/// What files of subtitles are called. The last are those of a Blu-ray, which are pictures.
-const ENDINGS: [&str; 5] = ["srt", "vtt", "ass", "ssa", DRAWN];
+/// The same of one that has the times of a DVD's subtitles, of several languages mostly. The pictures lie in another beside it, called `.sub`.
+const PAIR: &str = "idx";
+
+/// What files of subtitles are called. Those of a Blu-ray and of a DVD are pictures.
+const ENDINGS: [&str; 6] = ["srt", "vtt", "ass", "ssa", DRAWN, PAIR];
 
 /// So many pictures of subtitles are made ready before their time: when they fade there may be one for each picture of the film.
 const AHEAD: usize = 4;
@@ -251,11 +254,50 @@ fn subtitle(own: &Cue) -> Subtitle {
     own.colour.map_or(shown.clone(), |[red, green, blue]| shown.color(Color::rgb(red, green, blue)))
 }
 
+/// Some in a file beside the film.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Beside {
+    file: PathBuf,
+    /// Which of those in the file, if it can have several.
+    track: Option<u8>,
+    its: Listed,
+    name: String,
+}
+
+impl Beside {
+    /// The only ones of a file. What they are is told by its name.
+    fn new(path: PathBuf, film: &Path) -> Self {
+        let name = after(&path, film);
+        let small = name.to_lowercase();
+        let is_forced = small.split('.').any(|own| own == MARK);
+        let is_drawn = [DRAWN, PAIR].iter().any(|own| small.ends_with(own));
+        let its = Listed { language: None, is_drawn, is_forced };
+        Self { file: path, track: None, its, name }
+    }
+
+    fn is_pair(&self) -> bool {
+        self.file.extension().is_some_and(|own| own.eq_ignore_ascii_case(PAIR))
+    }
+
+    /// Those of each language of a pair of files.
+    fn split(&self, listed: &[Listed]) -> Vec<Self> {
+        let names = words::subtitles(listed).into_iter();
+        let one = |((track, its), name): ((u8, &Listed), String)| Self {
+            file: self.file.clone(),
+            track: Some(track),
+            its: Listed { is_forced: its.is_forced || self.its.is_forced, ..*its },
+            name: format!("{name} ({})", self.name),
+        };
+        // (Without an end, the number after the last could be one too many.)
+        (0..=u8::MAX).zip(listed).zip(names).map(one).collect()
+    }
+}
+
 /// All that there are, and those in use.
 struct Shelf {
     helper: PathBuf,
     film: PathBuf,
-    files: Vec<PathBuf>,
+    files: Vec<Beside>,
     /// Those that the film itself has. They come after those in files.
     own: Vec<Listed>,
     chosen: Chosen,
@@ -273,7 +315,7 @@ impl Shelf {
     fn new(helper: PathBuf, film: PathBuf) -> Self {
         Self {
             helper,
-            files: beside(&film),
+            files: beside(&film).into_iter().map(|own| Beside::new(own, &film)).collect(),
             film,
             own: Vec::new(),
             chosen: Chosen::None,
@@ -291,12 +333,8 @@ impl Shelf {
     /// Which have the forced ones, by their number, and whether they have others too. Those that say so of all come first, and what is
     /// not in the film before what is.
     fn forced(&self) -> Option<(usize, bool)> {
-        let file = |own: &PathBuf| {
-            let name = after(own, &self.film).to_lowercase();
-            let is_forced = name.split('.').any(|own| own == MARK);
-            Listed { language: None, is_drawn: name.ends_with(DRAWN), is_forced }
-        };
-        let all: Vec<_> = self.files.iter().map(file).chain(self.own.iter().copied()).collect();
+        let all: Vec<_> =
+            self.files.iter().map(|own| own.its).chain(self.own.iter().copied()).collect();
         let whole = all.iter().position(|own| own.is_forced).map(|own| (own, false));
         whole.or_else(|| all.iter().position(|own| own.is_drawn).map(|own| (own, true)))
     }
@@ -308,6 +346,7 @@ impl Shelf {
             .speller(&self.film, None)
             .and_then(|mut own| own.listed().ok())
             .unwrap_or_default();
+        self.split();
         let has_forced = self.forced().is_some();
         hear(News::Found { names: self.names(), has_forced });
         if has_forced && !self.open(Chosen::Forced) {
@@ -365,6 +404,18 @@ impl Shelf {
         }
     }
 
+    /// Has the languages of each pair of files, which only reading them tells. One that cannot be read has none.
+    fn split(&mut self) {
+        let each = |own: &Beside| {
+            if !own.is_pair() {
+                return vec![own.clone()];
+            }
+            let listed = self.speller(&own.file, None).and_then(|mut own| own.listed().ok());
+            own.split(&listed.unwrap_or_default())
+        };
+        self.files = self.files.iter().flat_map(each).collect();
+    }
+
     fn speller(&self, file: &Path, track: Option<u8>) -> Option<Speller> {
         Speller::new(self.helper.clone(), file.to_owned(), track, PATIENCE).ok()
     }
@@ -379,8 +430,8 @@ impl Shelf {
             Chosen::These(own) => Some((own, false)),
         };
         let Some((number, is_sifted)) = number else { return false };
-        let speller = if let Some(file) = self.files.get(number) {
-            self.speller(file, None)
+        let speller = if let Some(own) = self.files.get(number) {
+            self.speller(&own.file, own.track)
         } else {
             let track = u8::try_from(number.saturating_sub(self.files.len())).ok();
             track.and_then(|own| self.speller(&self.film, Some(own)))
@@ -395,7 +446,7 @@ impl Shelf {
 
     /// What they are called, those in files first.
     fn names(&self) -> Vec<String> {
-        let files = self.files.iter().map(|own| after(own, &self.film));
+        let files = self.files.iter().map(|own| own.name.clone());
         files.chain(words::subtitles(&self.own)).collect()
     }
 
@@ -433,10 +484,8 @@ impl Shelf {
                 }
                 Seen::Drawing(mut own) => {
                     self.is_drawn = true;
-                    if self.is_sifted
-                        && let Some(own) = &mut own
-                    {
-                        own.parts.retain(|own| own.is_forced);
+                    if self.is_sifted {
+                        own = own.map(only_forced);
                     }
                     hear(News::Drawn { own: Span::new(from, until, own.as_ref()), is_next });
                 }
@@ -444,6 +493,12 @@ impl Shelf {
         }
         Ok(())
     }
+}
+
+/// What everybody is to see of a picture.
+fn only_forced(mut own: Drawing) -> Drawing {
+    own.parts.retain(|own| own.is_forced);
+    own
 }
 
 /// The files of subtitles that lie beside a film and begin with its name, in the order of their names.
@@ -477,7 +532,7 @@ fn after(own: &Path, film: &Path) -> String {
 mod tests {
     use std::sync::Arc;
 
-    use capstan_talk::{Drawing, Part};
+    use capstan_talk::{Language, Part};
 
     use super::*;
 
@@ -502,7 +557,8 @@ mod tests {
     fn forced_ones_are_looked_for_where_they_are_alone() {
         let forced = |files: &[&str], own: &[(bool, bool)]| {
             let mut shelf = Shelf::new("/nowhere".into(), "/nowhere/a.mkv".into());
-            shelf.files = files.iter().map(|own| Path::new("/nowhere").join(own)).collect();
+            let file = |own: &&str| Beside::new(Path::new("/nowhere").join(own), &shelf.film);
+            shelf.files = files.iter().map(file).collect();
             let own = own.iter().map(|own| (own.0, own.1, None));
             let own =
                 own.map(|(is_drawn, is_forced, language)| Listed { language, is_drawn, is_forced });
@@ -517,6 +573,35 @@ mod tests {
         // Pictures may, and each is looked at.
         assert_eq!(forced(&["a.en.srt"], &[(false, false), (true, false)]), Some((2, true)));
         assert_eq!(forced(&["a.srt", "a.en.sup"], &[(true, false)]), Some((1, true)));
+        assert_eq!(forced(&["a.srt", "a.idx"], &[(true, false)]), Some((1, true)));
+    }
+
+    #[test]
+    fn a_pair_of_files_has_its_languages_by_name() {
+        let language = |own| Language::new(own);
+        let drawn = |language, is_forced| Listed { language, is_drawn: true, is_forced };
+        let own = Beside::new("/nowhere/a.forced.IDX".into(), Path::new("/nowhere/a.mkv"));
+        assert!(own.is_pair());
+        let own = own.split(&[drawn(language(*b"eng"), false), drawn(None, false)]);
+        let own: Vec<_> = own.iter().map(|own| (own.name.as_str(), own.track, own.its)).collect();
+        let wanted = [
+            ("English (forced.IDX)", Some(0), drawn(language(*b"eng"), true)),
+            ("Unnamed 1 (forced.IDX)", Some(1), drawn(None, true)),
+        ];
+        assert_eq!(own, wanted);
+        // As many as a helper can say at the most.
+        let own = Beside::new("/nowhere/a.idx".into(), Path::new("/nowhere/a.mkv"));
+        assert_eq!(own.split(&[drawn(None, false); 255]).len(), 255);
+    }
+
+    /// On the screen that is only seen for certain where there is something: right after a jump there is nothing for a moment in any case.
+    #[test]
+    fn of_a_picture_only_what_is_forced_is_kept() {
+        let part = |at, is_forced| Part { at: (at, 0), size: (1, 1), is_forced, dots: vec![0] };
+        let parts = vec![part(1, false), part(2, true), part(3, false)];
+        let own = only_forced(Drawing { frame: (9, 9), colours: vec![[9; 4]], parts });
+        assert_eq!(own.parts, [part(2, true)]);
+        assert_eq!(only_forced(Drawing { parts: vec![part(1, false)], ..own }).parts, []);
     }
 
     fn cue(from: u64, until: u64, place: Place) -> Cue {

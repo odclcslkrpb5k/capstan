@@ -8,6 +8,7 @@
     reason = "in a test, a panic is the report"
 )]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -15,6 +16,7 @@ use std::time::Duration;
 use capstan_keeper::{Seen, Speller, Why};
 use capstan_talk::{Cue, Drawing, Language, Listed, Place, Reason};
 use capstan_time::Offset;
+use paranoid_film::{Limits, Reader};
 
 /// A file that is gone with the test.
 struct Film(PathBuf);
@@ -243,4 +245,96 @@ fn subtitles_of_dvds_are_seen_too() {
         assert_eq!(colour(x, y), [255, 255, 255, 255], "at {at}");
         assert_eq!(colour(x, usize::from(size.1) - 1), [0, 0, 0, 255], "at {at}");
     }
+}
+
+/// A piece of a subtitle as it lies on a DVD, in a pack of 2048 bytes, of which the rest is filled.
+fn pack(language: u8, own: &[u8]) -> Vec<u8> {
+    const PACK: usize = 2048;
+    /// What a packet has after its length and before the piece: two bytes of flags, how many more there are, and which language it is.
+    const BEFORE: usize = 4;
+    let word = |own: usize| u16::try_from(own).unwrap().to_be_bytes();
+    let mut all = vec![0, 0, 1, 0xBA, 0x44, 0, 4, 0, 4, 1, 1, 0x89, 0xC3, 0xF8, 0, 0, 1, 0xBD];
+    all.extend(word(own.len() + BEFORE));
+    all.extend([0x81, 0, 0, 0x20 + language]);
+    all.extend(own);
+    all.extend([0, 0, 1, 0xBE]);
+    all.extend(word(PACK - all.len() - 2));
+    all.resize(PACK, 0xFF);
+    all
+}
+
+/// The subtitles of the film above as two files: what says the times, and what has the pictures. There are two languages, and the second has all of it
+/// a minute later.
+fn pair() -> (String, Vec<u8>) {
+    let film = bytes(include_str!("../films/pictures-dvd.mkv.hex"));
+    let mut reader = Reader::new(u64::try_from(film.len()).unwrap(), Limits::default());
+    let place = |own: u64| usize::try_from(own).unwrap();
+    while let Some(own) = reader.wants() {
+        reader.give(&film[place(own.start)..place(own.end)]).unwrap();
+    }
+    let (its, mut times, mut lies_in) = (reader.film(), String::new(), Vec::new());
+    let track = its.tracks().iter().position(|own| &own.codec == b"mp4s").unwrap();
+    times += "# VobSub index file, v7 (do not modify this line!)\n";
+    times += std::str::from_utf8(its.tracks()[track].setup(*b"priv").unwrap()).unwrap();
+    let (second, _) = its.tracks()[track].second;
+    for (language, name) in (0..).zip(["en", "de"]) {
+        writeln!(times, "\nid: {name}, index: {language}").unwrap();
+        for number in 0..its.count(track) {
+            let own = its.sample(track, number).unwrap();
+            let at = own.shown * 1000 / i64::from(second);
+            let (seconds, rest) = (at / 1000, at % 1000);
+            let from = lies_in.len();
+            writeln!(
+                times,
+                "timestamp: 00:0{language}:{seconds:02}:{rest:03}, filepos: {from:09x}"
+            )
+            .unwrap();
+            let own = &film[place(own.at)..place(own.at + u64::from(own.size))];
+            own.chunks(1900).for_each(|own| lies_in.extend(pack(language, own)));
+        }
+    }
+    (times, lies_in)
+}
+
+/// People keep those of a DVD beside a film, in two files, of which one says when and the other what is seen.
+#[test]
+fn subtitles_of_dvds_in_two_files_are_the_same() {
+    let film = Film::new("inside.mkv", &bytes(include_str!("../films/pictures-dvd.mkv.hex")));
+    let (times, lies_in) = pair();
+    for (first, second) in [("pair.idx", "pair.sub"), ("loud.IDX", "loud.SUB")] {
+        let own = Film::new(first, times.as_bytes());
+        let _beside = Film::new(second, &lies_in);
+        let listed = own.read(None).listed().unwrap();
+        let language = |own| Language::new(own);
+        let wanted = [*b"eng", *b"ger"].map(|own| Listed {
+            language: language(own),
+            is_drawn: true,
+            is_forced: false,
+        });
+        assert_eq!(listed, wanted);
+        for (track, later) in [(0, 0), (1, 60_000)] {
+            let mut own = own.read(Some(track));
+            for at in [500, 2500] {
+                let there = seen(&mut film.read(None), at).0.unwrap();
+                assert_eq!(seen(&mut own, at + later).0, Some(there), "{track}: at {at}");
+            }
+        }
+    }
+}
+
+/// One of the two alone, or one that makes no sense, has none, and that is said.
+#[test]
+fn one_file_of_two_is_no_subtitles() {
+    let (times, lies_in) = pair();
+    let own = Film::new("alone.idx", times.as_bytes());
+    assert_eq!(own.read(None).texts(), Err(Why::Said(Reason::Unreadable)));
+    let _beside = Film::new("alone.sub", &lies_in);
+    assert!(own.read(None).texts().is_ok());
+    let wrong = Film::new("wrong.idx", b"nothing of the kind");
+    let _beside = Film::new("wrong.sub", &lies_in);
+    assert_eq!(wrong.read(None).texts(), Err(Why::Said(Reason::NoFilm)));
+    // Longer than the times of any film.
+    let long = Film::new("long.idx", &vec![b'#'; (8 << 20) + 1]);
+    let _beside = Film::new("long.sub", &lies_in);
+    assert_eq!(long.read(None).texts(), Err(Why::Said(Reason::TooMuch)));
 }

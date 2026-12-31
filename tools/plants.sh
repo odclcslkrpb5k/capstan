@@ -358,7 +358,7 @@ plant_sound_goes_on_at_another_speed() { sed -i 's/^                    (is_like
 plant_next_film_whatever_is_wanted() { sed -i 's/filter(|own| own.number == number)?;$/filter(|own| own.number >= number)?;/' "$pace"; }
 plant_sound_waits_for_no_picture() { sed -i 's/^        let is_alone = !tracks.iter().any(|own| own.kind == Kind::Picture);$/        let is_alone = !tracks.is_empty();/' crates/helper/src/sound.rs; }
 plant_all_shown_as_forced() { sed -i 's/own.parts.retain(|own| own.is_forced);$/own.parts.retain(|own| own.is_forced || !own.dots.is_empty());/' crates/app/src/subtitles.rs; }
-plant_forced_file_not_known() { sed -i 's/^            let name = after(own, &self.film).to_lowercase();$/            let name = after(own, \&self.film);/' crates/app/src/subtitles.rs; }
+plant_forced_file_not_known() { sed -i 's/^        let small = name.to_lowercase();$/        let small = name.clone();/' crates/app/src/subtitles.rs; }
 plant_forced_not_offered() { sed -i 's/^        let forced = self.has_forced.then_some(Chosen::Forced);$/        let forced = self.names.is_empty().then_some(Chosen::Forced);/' crates/app/src/subtitles.rs; }
 plant_forced_flag_lost() { sed -i 's/^        is_forced: flags & 2 != 0,$/        is_forced: flags \& 4 != 0,/' crates/talk/src/texts.rs; }
 plant_notices_out_of_date() { sed -i 's/^| bitflags | .*/| bitflags | 1.0.0 | MIT |/' THIRD-PARTY-NOTICES.md; }
@@ -379,3 +379,8 @@ plant_stream_ended_for_good() { sed -i 's/^            (self.time, self.has_ende
 plant_vp6_of_avi_upside_down() { sed -i 's/^        let shape = Shape { from_below: form == Form::Turned, part };$/        let shape = Shape { from_below: form == Form::Flash, part };/' crates/helper/src/vp6.rs; }
 plant_vp6_not_cut() { sed -i 's/^        if let Some(part) = part.filter(|_| self.run.is_empty()) {$/        if let Some(part) = part.filter(|_| self.run.len() > 1) {/' crates/helper/src/vp6.rs; }
 plant_stream_without_end_to_a_question() { sed -i 's/^            if spent >= MOST {$/            if spent >= MOST.saturating_mul(1000) {/' crates/helper/src/stream.rs; }
+plant_pair_without_its_languages() { sed -i 's/^            track: Some(track),$/            track: (track == 0).then_some(track),/' crates/app/src/subtitles.rs; }
+plant_pair_written_loud_not_found() { sed -i 's/lies_in.to_uppercase()/lies_in.to_lowercase()/' crates/helper/src/main.rs; }
+plant_times_of_any_length() { sed -i 's/^        if length > LONGEST_TIMES {$/        if length > LONGEST_TIMES.saturating_mul(2) {/' crates/helper/src/main.rs; }
+plant_fields_told_as_whole_pictures() { sed -i 's/^        if let Some(own) = own.is_interlaced {$/        if let Some(own) = own.is_interlaced.map(|own| !own) {/' crates/helper/src/about.rs; }
+plant_loudspeakers_that_are_not_there() { sed -i 's/unbounded_shr(\*bit) \& 1 == 1/unbounded_shr(*bit) \& 1 == 0/' crates/helper/src/about.rs; }

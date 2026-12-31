@@ -202,3 +202,18 @@ fn a_list_says_which_files_it_has() {
     long.push(b'a');
     assert_eq!(read("longer.m3u", &long), Err(Why::Said(Reason::TooMuch)));
 }
+
+/// Whether a film can be shown while it is fetched, how its rows were taken, and which loudspeakers its sound is for.
+#[test]
+fn how_a_film_is_laid_out_and_meant_to_be_heard_is_told() {
+    let first = told("first.mp4", &bytes(include_str!("../films/eac3.mp4.hex"))).unwrap();
+    let index = "at the beginning, so that it can be shown while it is still fetched";
+    assert!(first.contains(&format!("Index\t{index}\n")), "{first}");
+    has(&first, "Picture", &[("Rows of a picture", "all taken at once (progressive)")]);
+    let six = "front left, front right, middle, low sounds, left side, right side";
+    let said = ("Bit rate, as it is said", "96.000 kbit/s");
+    has(&first, "Sound", &[("Loudspeakers", six), said]);
+    let fields = told("fields.ts", &bytes(include_str!("../films/fields-upper.ts.hex"))).unwrap();
+    let rows = "may be taken at two times by turns (interlaced)";
+    has(&fields, "Picture", &[("Rows of a picture", rows)]);
+}

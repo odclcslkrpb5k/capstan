@@ -63,6 +63,12 @@ impl<'a> Index<'a> {
         Ok((own, problem.map(why_no_index)))
     }
 
+    /// Of a DVD's subtitles in two files: all that the one with the times says, and the other one, where they lie.
+    pub(crate) fn beside(file: &'a File, length: u64, times: &[u8]) -> Result<Self, Reason> {
+        let head = Reader::beside(times, length, paranoid_film::Limits::default());
+        Ok(Self { file, length, head: head.map_err(why_no_index)?, window: None })
+    }
+
     /// Whether any time of it can be found without all that comes before.
     fn has_ways(&self) -> bool {
         (0..self.head.film().tracks().len()).any(|track| self.head.near(track, 0).is_some())

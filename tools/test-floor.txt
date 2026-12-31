@@ -6,12 +6,12 @@ capstan-confine 3
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 38
 capstan-graph 12
-capstan-helper::about 7
+capstan-helper::about 8
 capstan-helper::bin/capstan-helper 54
 capstan-helper::drawn 7
 capstan-helper::helper 46
 capstan-helper::sound 47
-capstan-helper::texts 8
+capstan-helper::texts 10
 capstan-keeper 0
 capstan-keeper-proof::about 1
 capstan-keeper-proof::bin/capstan-keeper-proof 0
@@ -26,6 +26,6 @@ capstan-talk 10
 capstan-talk::messages 9
 capstan-time 0
 capstan-time::offset 8
-capstan::bin/capstan 69
+capstan::bin/capstan 71
 capstan::cli 1
 capstan::window 34
