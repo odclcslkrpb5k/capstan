@@ -1341,6 +1341,102 @@ fn colours_of_dnxhr_are_in_their_places() {
     }
 }
 
+/// `FFmpeg`'s films of red, green and blue are marked as light and two colours. Only MOV tells them from such, as it says that they use all numbers.
+#[test]
+fn dnxhr_that_is_marked_wrongly_has_its_colours() {
+    let folder = Folder::new("dnxhr-gbr");
+    let film = unpacked(include_str!("../films/dnxhr-gbr.mov.z.hex"));
+    let player = Player::new(&folder.film("gbr.mov", &film));
+    player.hear();
+    player.want(1, 0, Which::Exact, (256, 128));
+    let (pixels, ..) = player.picture(1, (256, 128));
+    for (x, y) in [(40, 30), (200, 30), (40, 100), (200, 100)] {
+        // Of 1023: 100 and 800 of red and 200 and 900 of green side by side, and 100 and 900 of blue above each other.
+        let (green, red) = if x < 128 { (50, 25) } else { (224, 199) };
+        is_near(&pixels, y * 256 + x, [if y < 64 { 25 } else { 224 }, green, red]);
+    }
+}
+
+/// Each picture stands alone in `CineForm` too.
+#[test]
+fn films_of_cineform_are_as_exact() {
+    let folder = Folder::new("cineform");
+    for (name, film) in [
+        ("cineform.mov", include_str!("../films/cineform.mov.z.hex")),
+        ("cineform.avi", include_str!("../films/cineform.avi.z.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &unpacked(film)));
+        let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(128, 96).unwrap(), "{name}");
+        let wanted = [3, 9, 0, 5].into_iter().chain((0..10).rev());
+        for (number, picture) in (1..).zip(wanted) {
+            let which = if number % 2 == 0 { Which::Near } else { Which::Exact };
+            player.want(number, picture * 40_000_000, which, (128, 96));
+            let (pixels, from, _) = player.picture(number, (128, 96));
+            assert_eq!(from, picture * 40_000_000, "{name}");
+            is_near(&pixels, 48 * 128 + 64, [on_screen(40 + 16 * picture); 3]);
+        }
+    }
+}
+
+/// Older programs put the pictures of two samples into the first. That one is also 48 lines high, of which the film has 44; the others are neither dark nor
+/// light, and not to be seen.
+#[test]
+fn cineform_in_pairs_has_both_its_pictures() {
+    let folder = Folder::new("cineform-pairs");
+    let film = unpacked(include_str!("../films/cineform-pairs.avi.z.hex"));
+    let player = Player::new(&folder.film("pairs.avi", &film));
+    let Event::Film { size, .. } = player.hear() else { panic!("no film") };
+    assert_eq!(size, Size::new(64, 44).unwrap());
+    // The second of a pair first: it is found by going back.
+    for (number, picture) in (1..).zip([3, 0, 1, 2, 1, 3, 2, 0]) {
+        player.want(number, picture * 40_000_000, Which::Exact, (64, 44));
+        let (pixels, from, _) = player.picture(number, (64, 44));
+        assert_eq!(from, picture * 40_000_000);
+        // 800 and 200 of 1023, of which 64 to 940 are used.
+        let grey = if picture % 2 == 0 { 214 } else { 40 };
+        for line in [0, 20, 40, 43] {
+            is_near(&pixels, line * 64 + 30, [grey; 3]);
+        }
+    }
+}
+
+/// As red, green and blue of 12 bits, all of whose numbers are used.
+#[test]
+fn colours_of_cineform_are_in_their_places() {
+    let folder = Folder::new("cineform-colours");
+    let film = unpacked(include_str!("../films/cineform-rgb.mov.z.hex"));
+    let player = Player::new(&folder.film("rgb.mov", &film));
+    player.hear();
+    player.want(1, 0, Which::Exact, (128, 96));
+    let (pixels, ..) = player.picture(1, (128, 96));
+    for (x, y) in [(20, 20), (100, 20), (20, 76), (100, 76)] {
+        // Of 4095: 400 and 3200 of red and 800 and 3600 of green side by side, and 400 and 3600 of blue above each other.
+        let (green, red) = if x < 64 { (50, 25) } else { (224, 199) };
+        is_near(&pixels, y * 128 + x, [if y < 48 { 25 } else { 224 }, green, red]);
+    }
+}
+
+/// What cameras and studios put their films in: `DNxHD`, and MPEG-2 with pictures that are seen in another order than they are stored in.
+#[test]
+fn films_in_mxf_are_as_exact() {
+    let folder = Folder::new("mxf");
+    for (name, film, (width, height), step, count) in [
+        ("dnxhd.mxf", include_str!("../films/dnxhd.mxf.z.hex"), (1920, 1080), 60, 3),
+        ("mpeg2.mxf", include_str!("../films/mpeg2.mxf.z.hex"), (720, 576), 16, 10),
+    ] {
+        let player = Player::new(&folder.film(name, &unpacked(film)));
+        assert!(matches!(player.hear(), Event::Film { .. }), "{name}");
+        for (number, picture) in (1..).zip((0..count).chain((0..count).rev())) {
+            player.want(number, picture * 40_000_000, Which::Exact, (width, height));
+            let (pixels, from, _) = player.picture(number, (width, height));
+            assert_eq!(from, picture * 40_000_000, "{name}");
+            let middle = usize::try_from((height / 2 * width) + width / 2).unwrap();
+            is_near(&pixels, middle, [on_screen(40 + step * picture); 3]);
+        }
+    }
+}
+
 /// Every other line of `DNxHD` may be of a later time, always the second and those after it.
 #[test]
 fn dnxhd_of_two_fields_is_seen_as_two_pictures() {

@@ -176,6 +176,19 @@ fn a_tape_says_what_its_pictures_say() {
     has(&text, "Picture", &own);
 }
 
+/// What editors work with is called by its name, and what holds it too.
+#[test]
+fn films_of_studios_have_their_names() {
+    let of = |name: &str, film: &str| {
+        told(name, &paranoid_inflate::zlib(&bytes(film), 1 << 22).data).unwrap()
+    };
+    let text = of("film.mxf", include_str!("../films/dnxhd.mxf.z.hex"));
+    has(&text, "", &[("Type", "MXF, of cameras and studios")]);
+    has(&text, "Picture", &[("Size", "1920 × 1080"), ("Profile", "DNxHD")]);
+    let text = of("film.mov", include_str!("../films/cineform-rgb.mov.z.hex"));
+    has(&text, "Picture", &[("Format", "CineForm, of GoPro (CFHD)"), ("Profile", "444")]);
+}
+
 /// Its pictures say which of its kinds it is.
 #[test]
 fn a_film_of_dnxhr_says_which_kind_it_is() {

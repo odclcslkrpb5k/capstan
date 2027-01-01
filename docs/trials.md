@@ -960,3 +960,6 @@ nearest one in a drag, for what is made ahead and for what is played. The same m
 
 DNxHD beside it, on that machine: 1080p of 10 bits at 175 Mbit/s opens after 25 ms, and an exact seek takes 16 (median; 19 at p95); 2160p at 480 Mbit/s 62 and 49 (87). 2160p plays at 30 pictures a second,
 so 60 is not in reach there.
+
+CineForm, later that day, with eight threads free and a load of 4 to 6: 1080p of 10 bits at 130 Mbit/s opens after 34 ms, an exact seek takes 27 (median; 28 at p95), and it plays at 47 pictures a second.
+With much noise, at 650 Mbit/s, it is 44, 39 (50) and 31.

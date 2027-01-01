@@ -386,7 +386,7 @@ plant_fields_told_as_whole_pictures() { sed -i 's/^        if let Some(own) = ow
 plant_loudspeakers_that_are_not_there() { sed -i 's/unbounded_shr(\*bit) \& 1 == 1/unbounded_shr(*bit) \& 1 == 0/' crates/helper/src/about.rs; }
 plant_jpegs_not_made_beside() { sed -i 's/^        let is_group = self.codec.is_made_beside() \&\& own.data.len() == 1;$/        let is_group = self.codec.is_made_beside() \&\& own.data.len() == 2;/' crates/helper/src/film.rs; }
 plant_jpegs_on_more_threads_than_there_are() { sed -i 's/^        self.ahead = pictures.min(self.threads.get().saturating_sub(1));$/        self.ahead = pictures.min(self.threads.get());/' crates/helper/src/alone.rs; }
-plant_red_taken_for_blue_in_jpegs() { sed -i 's/^        std::mem::swap(blue, red);$/        std::mem::swap(red, blue);\n        std::mem::swap(blue, red);/' crates/helper/src/alone.rs; }
+plant_red_taken_for_blue_in_jpegs() { sed -i 's/^        std::mem::swap(blue, red);$/        std::mem::swap(red, blue);\n        std::mem::swap(blue, red);/' crates/helper/src/studio.rs; }
 plant_jpegs_wide_colours_not_doubled() { sed -i 's/^        if is_colour \&\& wide == 4 {/        if is_colour \&\& wide == 3 {/' crates/helper/src/alone.rs; }
 plant_jpegs_of_one_time() { sed -i 's/^        fields(false, is_upper_first/        fields(true, is_upper_first/' crates/helper/src/alone.rs; }
 plant_starts_of_old_films_believed() { sed -i 's/^            run.push(&\[\]).ok();$/            run.len();/' crates/helper/src/codec.rs; }
@@ -412,8 +412,12 @@ plant_headers_of_mpeg4_in_packets_not_read() { sed -i 's/track.setup(\*b"esds").
 plant_settings_of_wmv8_not_read() { sed -i '/^fn before_vc1(/,/^}/s/track.setup(\*b"priv")/track.setup(*b"none")/' crates/helper/src/codec.rs; }
 plant_nothing_in_place_of_an_unknown_picture() { sed -i 's/^        let seen = self.in_its_place(&stretch, number);$/        let seen = self.in_its_place(\&stretch, number).max(number);/' crates/helper/src/film.rs; }
 plant_beginnings_of_wmv8_by_the_file() { sed -i 's/^        if matches!(self, Self::BeforeVc1(_)) {$/        if matches!(self, Self::BeforeVc1(Version::First)) {/' crates/helper/src/codec.rs; }
-plant_all_colours_of_dnxhr_as_half() { sed -i 's/^                        paranoid_dnxhd::Chroma::Full => (false, false),$/                        paranoid_dnxhd::Chroma::Full => (false, true),/' crates/helper/src/alone.rs; }
-plant_later_lines_of_dnxhd_first() { sed -i 's/^                    fields: fields(info.is_progressive, true),$/                    fields: fields(info.is_progressive, false),/' crates/helper/src/alone.rs; }
-plant_plain_colours_in_other_places() { sed -i 's/^        std::mem::swap(light, blue);$/        std::mem::swap(light, red);/' crates/helper/src/alone.rs; }
+plant_all_colours_of_dnxhr_as_half() { sed -i 's/^            paranoid_dnxhd::Chroma::Full => (false, false),$/            paranoid_dnxhd::Chroma::Full => (false, true),/' crates/helper/src/studio.rs; }
+plant_later_lines_of_dnxhd_first() { sed -i 's/^        fields: fields(info.is_progressive, true),$/        fields: fields(info.is_progressive, false),/' crates/helper/src/studio.rs; }
+plant_plain_colours_in_other_places() { sed -i 's/^        std::mem::swap(light, blue);$/        std::mem::swap(light, red);/' crates/helper/src/studio.rs; }
 plant_dnxhd_as_wide_as_stored() { sed -i 's/own.width == width)?.pixel;/own.width != width)?.pixel;/' crates/helper/src/alone.rs; }
 plant_all_threads_while_it_plays() { sed -i 's/^        if which == Which::Exact \&\& self.begun == 0 {/        if which == Which::Exact {/' crates/helper/src/film.rs; }
+plant_gbr_of_dnxhr_as_light() { sed -i 's/^    let is_mistaken = info.kind == DNXHR_444 \&\& !info.is_rgb \&\& is_full;$/    let is_mistaken = info.kind == DNXHR_444 \&\& !info.is_rgb \&\& !is_full;/' crates/helper/src/studio.rs; }
+plant_range_of_cineform_not_heeded() { sed -i 's/^        full: info.colour.is_full,$/        full: !info.colour.is_full,/' crates/helper/src/studio.rs; }
+plant_second_of_cineform_as_the_first() { sed -i 's/^                let own = own.picture_in(data, is_second.into(), stop, \&mut room);$/                let own = own.picture_in(data, (!is_second).into(), stop, \&mut room);/' crates/helper/src/alone.rs; }
+plant_lines_of_cineform_not_cut() { sed -i 's/^        let (wide, high) = (plane.width.min(wide), plane.height.min(size.1));$/        let (wide, high) = (plane.width.min(wide), plane.height.max(size.1));/' crates/helper/src/studio.rs; }

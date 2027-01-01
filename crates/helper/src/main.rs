@@ -26,6 +26,7 @@ mod order;
 mod slow;
 mod sound;
 mod stream;
+mod studio;
 mod texts;
 mod voice;
 mod vp6;

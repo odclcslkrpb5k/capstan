@@ -1,8 +1,9 @@
-//! Films in which each picture stands alone: of cameras and editors `ProRes`, `DNxHD`, DV and Motion JPEG, and of captures `HuffYUV`. Any picture can be had at once, and in any order.
+//! Films in which each picture stands alone: of cameras and editors `ProRes`, `DNxHD`, `CineForm`, DV and Motion JPEG, and of captures `HuffYUV`. Any picture can be had at once, and in any order.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 
 use capstan_paint::{Colour, Fields, Place, Plane, Row, Rows, Samples};
@@ -13,11 +14,25 @@ use paranoid_mjpeg::Colours;
 use crate::codec::{BT601, Codec, Needs, WORK, Why, fields, older, parts, said};
 use crate::forward::Forward;
 use crate::lossless::{Manner, Stored};
+use crate::studio::{self, cut, plain};
 
 /// Which of them.
 enum Decoder {
     ProRes(paranoid_prores::Decoder),
-    Dnx(paranoid_dnxhd::Decoder),
+    Dnx {
+        own: paranoid_dnxhd::Decoder,
+        /// All numbers are used, and not only those in the middle, if the file says it. The pictures do not.
+        is_full: bool,
+    },
+    CineForm {
+        own: paranoid_cineform::Decoder,
+        /// What it works in, which is much, and is used again.
+        room: Mutex<paranoid_cineform::Room>,
+        /// As large as the film is. Pictures may have a few more lines and columns, to be a multiple of 8.
+        size: (usize, usize),
+        /// Whether the upper field is the earlier one. Only the file may say it.
+        is_upper_first: bool,
+    },
     Dv,
     Jpeg {
         own: paranoid_mjpeg::Decoder,
@@ -31,10 +46,10 @@ enum Decoder {
 }
 
 impl Decoder {
-    /// A picture, in the memory of an old one if that is of the same kind.
+    /// A picture, in the memory of an old one if that is of the same kind. Of a sample with two it is the first or the second.
     fn make(
         &self,
-        data: &[u8],
+        (data, is_second): (&[u8], bool),
         stop: &AtomicBool,
         old: Option<Made>,
     ) -> Result<Made, Option<Reason>> {
@@ -43,9 +58,19 @@ impl Decoder {
                 let room = if let Some(Made::ProRes(own)) = old { Some(own) } else { None };
                 Ok(Made::ProRes(own.picture_in(data, stop, room).map_err(Why::why)?))
             }
-            Self::Dnx(own) => {
-                let room = if let Some(Made::Dnx(own)) = old { Some(own) } else { None };
-                Ok(Made::Dnx(own.picture_in(data, stop, room).map_err(Why::why)?))
+            Self::Dnx { own, is_full } => {
+                let room = if let Some(Made::Dnx { own, .. }) = old { Some(own) } else { None };
+                let own = own.picture_in(data, stop, room).map_err(Why::why)?;
+                Ok(Made::Dnx { own, is_full: *is_full })
+            }
+            Self::CineForm { own, room, size, is_upper_first } => {
+                let mut room = room.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(Made::CineForm { own, .. }) = old {
+                    room.take(own);
+                }
+                let own = own.picture_in(data, is_second.into(), stop, &mut room);
+                let own = cut(own.map_err(Why::why)?, *size);
+                Ok(Made::CineForm { own, is_upper_first: *is_upper_first })
             }
             Self::Dv => {
                 let own = paranoid_dv::picture(data).map_err(|error| Some(why(error)))?;
@@ -71,7 +96,14 @@ impl Decoder {
 /// A decoded picture.
 pub(crate) enum Made {
     ProRes(paranoid_prores::Picture),
-    Dnx(paranoid_dnxhd::Picture),
+    Dnx {
+        own: paranoid_dnxhd::Picture,
+        is_full: bool,
+    },
+    CineForm {
+        own: paranoid_cineform::Picture,
+        is_upper_first: bool,
+    },
     /// With no fewer colours than one for two pixels side by side: see [`doubled`].
     Dv(paranoid_dv::Picture),
     Jpeg {
@@ -151,7 +183,7 @@ type Making<'s> = thread::ScopedJoinHandle<'s, Tried>;
 /// wanted. (By itself, so that it is not compiled anew for each caller of [`Alone::picture_told`].)
 fn make_all(
     decoder: &Decoder,
-    (wanted, old): (&[u8], Option<Made>),
+    (wanted, old): ((&[u8], bool), Option<Made>),
     others: Vec<(usize, &[u8])>,
     stop: &AtomicBool,
 ) -> (Tried, Vec<(usize, Made)>) {
@@ -160,7 +192,7 @@ fn make_all(
     }
     thread::scope(|scope| {
         let begin = |(number, data)| {
-            let make = move || decoder.make(data, stop, None);
+            let make = move || decoder.make((data, false), stop, None);
             let own = thread::Builder::new().spawn_scoped(scope, make).ok()?;
             Some((number, own))
         };
@@ -171,11 +203,28 @@ fn make_all(
     })
 }
 
+/// What the head of a sample says.
+#[derive(Clone, Copy)]
+struct Head {
+    pixels: u64,
+    /// It has a picture for the sample after it too.
+    is_double: bool,
+    /// It has none: its picture is the second of the one before it.
+    is_second: bool,
+}
+
+impl Head {
+    fn one(width: u32, height: u32) -> Self {
+        let pixels = u64::from(width).saturating_mul(height.into());
+        Self { pixels, is_double: false, is_second: false }
+    }
+}
+
 /// Samples in a row, as [`crate::codec::Run`] has them, with those of their pictures that are kept.
 pub(crate) struct Alone {
     decoder: Decoder,
-    /// How many pixels each has. None if its head is wrong.
-    pixels: Vec<Option<u64>>,
+    /// None if it is wrong.
+    heads: Vec<Option<Head>>,
     kept: Forward<Arc<Made>>,
     /// The last that was let go of: the next is made in its memory, as to ask the system for so much each time takes milliseconds.
     old: Option<Arc<Made>>,
@@ -191,10 +240,27 @@ impl Alone {
         Self::new(Decoder::ProRes(own), max_pixels)
     }
 
-    pub(crate) fn dnx(max_pixels: u64, threads: NonZeroUsize) -> Self {
+    pub(crate) fn dnx(track: &Track, max_pixels: u64, threads: NonZeroUsize) -> Self {
         let limits = paranoid_dnxhd::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
         let own = paranoid_dnxhd::Decoder::new(limits).on_threads(threads);
-        Self::new(Decoder::Dnx(own), max_pixels)
+        let is_full = track.colour.and_then(|own| own.is_full) == Some(true);
+        Self::new(Decoder::Dnx { own, is_full }, max_pixels)
+    }
+
+    pub(crate) fn cineform(track: &Track, max_pixels: u64, threads: NonZeroUsize) -> Self {
+        let limits =
+            paranoid_cineform::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+        let own = paranoid_cineform::Decoder::new(limits).on_threads(threads);
+        // (A film without a size has that of its pictures.)
+        let most = |own: u32| usize::try_from(own).ok().filter(|own| *own > 0);
+        let [width, height] =
+            [track.size.0, track.size.1].map(|own| most(own).unwrap_or(usize::MAX));
+        let is_upper_first = track.fields.is_none_or(|own| own.is_upper_shown_first);
+        let room = Mutex::default();
+        Self::new(
+            Decoder::CineForm { own, room, size: (width, height), is_upper_first },
+            max_pixels,
+        )
     }
 
     /// Its pictures have one of two sizes, so there is nothing to limit.
@@ -233,7 +299,7 @@ impl Alone {
     fn new(decoder: Decoder, most: u64) -> Self {
         Self {
             decoder,
-            pixels: Vec::new(),
+            heads: Vec::new(),
             kept: Forward::new(most),
             old: None,
             ahead: 0,
@@ -244,36 +310,62 @@ impl Alone {
     /// Reads the head of the next sample. It counts as one, whatever is wrong with it.
     pub(crate) fn push(&mut self, data: &[u8]) -> Result<Said, Reason> {
         let own = self.read(data);
-        self.pixels.try_reserve(1).map_err(|_unavailable| Reason::TooMuch)?;
-        self.pixels.push(own.ok());
-        own.map(|_pixels| Said { begins: true })
+        self.heads.try_reserve(1).map_err(|_unavailable| Reason::TooMuch)?;
+        let begins = !own.is_ok_and(|own| own.is_second);
+        self.heads.push(own.ok().and_then(|own| self.known(own)));
+        own.map(|_head| Said { begins })
     }
 
-    fn read(&self, data: &[u8]) -> Result<u64, Reason> {
+    /// The same, and of one without a picture as large as the one before it, if that has two.
+    fn known(&self, own: Head) -> Option<Head> {
+        if !own.is_second {
+            return Some(own);
+        }
+        let before = self.heads.last().copied().flatten().filter(|own| own.is_double)?;
+        Some(Head { pixels: before.pixels, ..own })
+    }
+
+    /// The sample that has the picture of one, and whether it is the second there.
+    fn source(&self, sample: usize) -> Result<(usize, Head), Reason> {
+        let head = self.heads.get(sample).copied().flatten().ok_or(Reason::Damaged)?;
+        Ok((if head.is_second { sample.saturating_sub(1) } else { sample }, head))
+    }
+
+    fn read(&self, data: &[u8]) -> Result<Head, Reason> {
         match &self.decoder {
             Decoder::ProRes(own) => {
                 let info =
                     own.info(data).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
-                Ok(u64::from(info.width).saturating_mul(info.height.into()))
+                Ok(Head::one(info.width, info.height))
             }
-            Decoder::Dnx(own) => {
+            Decoder::Dnx { own, .. } => {
                 let info =
                     own.info(data).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
-                Ok(u64::from(info.width).saturating_mul(info.height.into()))
+                Ok(Head::one(info.width, info.height))
             }
+            Decoder::CineForm { own, .. } => match own.info(data) {
+                Ok(info) => {
+                    let is_double = info.pictures > 1;
+                    Ok(Head { is_double, ..Head::one(info.width, info.height) })
+                }
+                Err(paranoid_cineform::Error::Second) => {
+                    Ok(Head { pixels: 0, is_double: false, is_second: true })
+                }
+                Err(error) => Err(error.why().unwrap_or(Reason::Damaged)),
+            },
             Decoder::Dv => {
                 let info = paranoid_dv::info(data).map_err(why)?;
-                let pixels = info.width.saturating_mul(info.height);
-                Ok(u64::try_from(pixels).unwrap_or(u64::MAX))
+                let side = |own: usize| u32::try_from(own).unwrap_or(u32::MAX);
+                Ok(Head::one(side(info.width), side(info.height)))
             }
             Decoder::Jpeg { own, .. } => {
                 let info =
                     own.info(data).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
-                Ok(u64::from(info.width).saturating_mul(info.height.into()))
+                Ok(Head::one(info.width, info.height))
             }
             Decoder::Huff { own, .. } => {
                 let info = own.info();
-                Ok(u64::from(info.width).saturating_mul(info.height.into()))
+                Ok(Head::one(info.width, info.height))
             }
         }
     }
@@ -288,17 +380,19 @@ impl Alone {
         let room = self.kept.most().saturating_sub(self.kept.held()).saturating_sub(pixels);
         let room = usize::try_from(room.div_euclid(pixels.max(1))).unwrap_or(usize::MAX);
         let next = sample.saturating_add(1)..self.len();
-        let is_wanted =
-            |own: &usize| self.pixels.get(*own) == Some(&Some(pixels)) && !self.kept.has(*own);
+        let is_wanted = |own: &usize| {
+            let head = self.heads.get(*own).copied().flatten();
+            head.is_some_and(|own| own.pixels == pixels && !own.is_second) && !self.kept.has(*own)
+        };
         next.take(self.ahead).filter(is_wanted).take(room).collect()
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.pixels.len()
+        self.heads.len()
     }
 
     pub(crate) fn needs(&self, sample: usize) -> Result<Option<Needs>, Reason> {
-        let pixels = self.pixels.get(sample).copied().flatten().ok_or(Reason::Damaged)?;
+        let (_, Head { pixels, .. }) = self.source(sample)?;
         let is_there = self.kept.has(sample);
         Ok(Some(if is_there { Needs::default() } else { Needs { frames: 1, pixels } }))
     }
@@ -315,11 +409,12 @@ impl Alone {
             return Ok(Some(Arc::clone(own)));
         }
         each(1);
-        let pixels = self.read(data(sample)).map_err(Some)?;
+        let (source, Head { pixels, is_second, .. }) = self.source(sample).map_err(Some)?;
         // (Not where it is still being painted.)
         let old = self.old.take().and_then(Arc::into_inner);
         let others = self.beside(sample, pixels).into_iter().map(|own| (own, data(own))).collect();
-        let (made, others) = make_all(&self.decoder, (data(sample), old), others, stop);
+        let (made, others) =
+            make_all(&self.decoder, ((data(source), is_second), old), others, stop);
         let made = Arc::new(made?);
         for (number, own) in others {
             self.kept.keep(number, Some((Arc::new(own), pixels)), number, &worth);
@@ -417,15 +512,6 @@ pub(crate) fn shape(codec: Codec, sample: &[u8], width: u32) -> Option<(u32, u32
     })
 }
 
-/// Planes that come as red, green and blue are painted from green, blue and red. What that is as a colour.
-fn plain<'p>(light: &mut Plane<'p>, colours: &mut Option<[Plane<'p>; 2]>, said: Colour) -> Colour {
-    if let Some([blue, red]) = colours {
-        std::mem::swap(light, blue);
-        std::mem::swap(blue, red);
-    }
-    Colour { matrix: 0, ..said }
-}
-
 impl Made {
     /// As [`crate::codec::Picture::to_paint`].
     pub(crate) fn to_paint(
@@ -451,29 +537,9 @@ impl Made {
                     fields: fields(info.is_progressive, info.top_first),
                 })
             }
-            Self::Dnx(own) => {
-                let info = own.info;
-                let (mut light, mut colours) = parts(&own.planes, |own| Plane {
-                    width: own.width,
-                    height: own.height,
-                    samples: Samples::Wide(&own.samples),
-                })?;
-                let said = colour(said!(info.colour));
-                Ok(capstan_paint::Picture {
-                    colour: if info.is_rgb { plain(&mut light, &mut colours, said) } else { said },
-                    light,
-                    colours,
-                    halved: match info.chroma {
-                        paranoid_dnxhd::Chroma::Quarter => (true, true),
-                        paranoid_dnxhd::Chroma::Half => (true, false),
-                        paranoid_dnxhd::Chroma::Full => (false, false),
-                    },
-                    depth: u8::try_from(info.depth).map_err(|_too_many| Reason::Unsupported)?,
-                    full: false,
-                    place: Place::Left,
-                    // The first line is always of the earlier time.
-                    fields: fields(info.is_progressive, true),
-                })
+            Self::Dnx { own, is_full } => studio::dnx(own, *is_full, colour),
+            Self::CineForm { own, is_upper_first } => {
+                studio::cineform(own, *is_upper_first, colour)
             }
             Self::Jpeg { info, planes, fields } => {
                 let (mut light, mut colours) = parts(planes, Lines::plane)?;
