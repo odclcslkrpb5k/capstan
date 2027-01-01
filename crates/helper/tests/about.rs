@@ -176,6 +176,19 @@ fn a_tape_says_what_its_pictures_say() {
     has(&text, "Picture", &own);
 }
 
+/// Its pictures say which of its kinds it is.
+#[test]
+fn a_film_of_dnxhr_says_which_kind_it_is() {
+    let film = bytes(include_str!("../films/dnxhr-hqx.mov.z.hex"));
+    let text = told("hqx.mov", &paranoid_inflate::zlib(&film, 1 << 20).data).unwrap();
+    let own = [
+        ("Format", "DNxHD or DNxHR, of Avid (AVdh)"),
+        ("Profile", "DNxHR HQX"),
+        ("Samples of colour", "4:2:2, one for each two pixels side by side"),
+    ];
+    has(&text, "Picture", &own);
+}
+
 #[test]
 fn what_is_no_film_or_not_there_has_a_reason() {
     assert_eq!(told("nothing", b"nothing at all"), Err(Why::Said(Reason::NoFilm)));

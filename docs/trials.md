@@ -921,3 +921,42 @@ run each, before and then after. Films of 8 s at 1080p with noise in them, a key
 
 The films of one slice and without entries can gain nothing from this, so what differs in their lines is chance: about as much as in the seeks of the others. With 12 of each the p95 is the
 slowest one.
+
+## Eight threads instead of four (2027-01-01)
+
+**Question:** the helper decodes on four threads at the most, since the first trials of AV1. Does it gain from eight, on four cores that run two each?
+
+**Answer: an exact seek and a start at an offset do, mostly in H.264. A drag does not, and some are worse, so it stays at four.** A drag without jitter comes before both (plan, goals).
+`measure`, painted at 1920x1080 on a desktop with an i7-6700T, load 2 to 3, the helper for any processor, four rounds by turns, 12 seeks and 12 starts in each. Films of 8 s at 1080p with
+noise in them, a key picture every 50. The median of the four rounds, in ms, four threads / eight:
+
+| | H.264, one slice | HEVC | HEVC, with entries for rows | AV1 |
+|---|---|---|---|---|
+| Exact seek, median | 283 / 239 | 128 / 114 | 125 / 115 | 156 / 154 |
+| Exact seek, p95 | 726 / 636 | 282 / 279 | 312 / 287 | 374 / 394 |
+| Start at an offset, median | 378 / 303 | 259 / 246 | 257 / 256 | 345 / 355 |
+| Playing, pictures a second | 53 / 56 | 56 / 58 | 54 / 56 | 35 / 36 |
+| Playing, p95 of one picture | 33 / 28 | 60 / 73 | 60 / 68 | 146 / 145 |
+| Drag over all, away from the pointer, median | 165 / 199 | 78 / 83 | 88 / 67 | 98 / 105 |
+| Drag over ten seconds, the same, median | 199 / 198 | 95 / 81 | 78 / 73 | 98 / 99 |
+| Drag over ten seconds, the same, p95 | 1015 / 991 | 550 / 505 | 442 / 532 | 522 / 607 |
+
+- In the drag over all of the H.264 film, each of the four rounds was worse with eight: 196 to 200, and 164 to 173 with four. Other differences in drags are within what the rounds differ.
+
+**Then both (the same day),** as paranoid-codecs `a1967c3` lets the number of threads be changed between two pictures: eight for an exact picture that is waited for, and four for the
+nearest one in a drag, for what is made ahead and for what is played. The same machine, films and count, by turns with four for everything, both of that version; median of four rounds, ms:
+
+| | H.264, one slice | HEVC | HEVC, with entries for rows | AV1 |
+|---|---|---|---|---|
+| Exact seek, median | 267 / 251 | 124 / 116 | 128 / 114 | 136 / 157 |
+| Exact seek, p95 | 724 / 628 | 276 / 264 | 294 / 280 | 342 / 394 |
+| Start at an offset, median | 351 / 299 | 261 / 239 | 244 / 248 | 341 / 361 |
+| Drag over all, away from the pointer, median | 186 / 169 | 85 / 97 | 88 / 90 | 100 / 96 |
+| Drag over ten seconds, the same, median | 200 / 173 | 95 / 91 | 94 / 108 | 102 / 92 |
+
+- **So H.264 and HEVC have it, and AV1 does not:** its seeks and starts at an offset were slower in each round. VP9 was not tried, and stays at four.
+- What is asked for in a drag is made on four threads either way, so the differences in the last two rows are chance. They show how much of it there is.
+- **Not tried:** sound beside it on a busy machine. Only what is waited for has more threads, which is when nothing plays.
+
+DNxHD beside it, on that machine: 1080p of 10 bits at 175 Mbit/s opens after 25 ms, and an exact seek takes 16 (median; 19 at p95); 2160p at 480 Mbit/s 62 and 49 (87). 2160p plays at 30 pictures a second,
+so 60 is not in reach there.

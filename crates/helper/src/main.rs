@@ -75,8 +75,11 @@ const MOST_TURNS: u32 = 128;
 /// So often is a picture of sound made again while more of the whole becomes known: it grows before one's eyes, and that costs little.
 const SHOWN_AGAIN: Duration = Duration::from_millis(250);
 
-/// More threads than this gain nothing: `docs/trials.md`.
+/// More threads than this gain nothing for anything but an exact picture that is waited for: `docs/trials.md`.
 const MOST_THREADS: usize = 4;
+
+/// And for that one not more than this: twice as many as the cores of the machine where eight were faster than four by a sixth. More were not tried.
+const MOST_WAITED_FOR: usize = 8;
 
 fn main() -> ExitCode {
     let mut told = env::args_os().skip(1);
@@ -300,8 +303,9 @@ fn lend_if_far(
 /// The helper for pictures, which may get a way to the graphics processor. Ends well when the player closes the socket.
 fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
     // It looks into files, so it is asked before the lock.
-    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get).min(MOST_THREADS);
-    let threads = NonZeroUsize::new(threads).unwrap_or(NonZeroUsize::MIN);
+    let there = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let threads = NonZeroUsize::new(there.min(MOST_THREADS)).unwrap_or(NonZeroUsize::MIN);
+    let all = NonZeroUsize::new(there.min(MOST_WAITED_FOR)).unwrap_or(NonZeroUsize::MIN);
     let talk = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let (buffers, chip) = if when.is_some() {
         let [one, two, three, four, five, chip, work, picture] = take_over(&talk)?;
@@ -318,7 +322,7 @@ fn run(path: &OsStr, when: Option<When>) -> Result<(), Box<dyn Error>> {
     let mut out = &talk;
     let none = |reason| Answer::Failed { number: 0, reason }.write();
     let Some((file, length)) = opened else { return Ok(out.write_all(&none(Reason::Unreadable))?) };
-    let mut playing = match Film::read(&file, length, threads) {
+    let mut playing = match Film::read(&file, length, all) {
         Ok(own) => own,
         // No pictures: what is heard is drawn, if there is anything.
         Err(Reason::NoFilm) => match contained(|| Drawn::read(&file, length, threads)) {

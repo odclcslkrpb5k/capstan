@@ -762,6 +762,7 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"smc " => "QuickTime Graphics",
         b"dvc " | b"dvcp" | b"dvpp" | b"dv5n" | b"dv5p" | b"dv50" => "DV",
         b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => "Apple ProRes",
+        b"avdn" | b"avdh" => "DNxHD or DNxHR, of Avid",
         b"ffv1" => "FFV1, lossless",
         b"hfyu" => "HuffYUV, lossless",
         b"ffvh" => "HuffYUV of FFmpeg, lossless",

@@ -1,4 +1,4 @@
-//! Films in which each picture stands alone: of cameras `ProRes`, DV and Motion JPEG, and of captures `HuffYUV`. Any picture can be had at once, and in any order.
+//! Films in which each picture stands alone: of cameras and editors `ProRes`, `DNxHD`, DV and Motion JPEG, and of captures `HuffYUV`. Any picture can be had at once, and in any order.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -10,13 +10,14 @@ use capstan_talk::{LONGEST_SIDE, Reason};
 use paranoid_film::Track;
 use paranoid_mjpeg::Colours;
 
-use crate::codec::{BT601, Needs, WORK, Why, fields, older, parts, said};
+use crate::codec::{BT601, Codec, Needs, WORK, Why, fields, older, parts, said};
 use crate::forward::Forward;
 use crate::lossless::{Manner, Stored};
 
 /// Which of them.
 enum Decoder {
     ProRes(paranoid_prores::Decoder),
+    Dnx(paranoid_dnxhd::Decoder),
     Dv,
     Jpeg {
         own: paranoid_mjpeg::Decoder,
@@ -42,6 +43,10 @@ impl Decoder {
                 let room = if let Some(Made::ProRes(own)) = old { Some(own) } else { None };
                 Ok(Made::ProRes(own.picture_in(data, stop, room).map_err(Why::why)?))
             }
+            Self::Dnx(own) => {
+                let room = if let Some(Made::Dnx(own)) = old { Some(own) } else { None };
+                Ok(Made::Dnx(own.picture_in(data, stop, room).map_err(Why::why)?))
+            }
             Self::Dv => {
                 let own = paranoid_dv::picture(data).map_err(|error| Some(why(error)))?;
                 Ok(Made::Dv(doubled(own).map_err(Some)?))
@@ -66,6 +71,7 @@ impl Decoder {
 /// A decoded picture.
 pub(crate) enum Made {
     ProRes(paranoid_prores::Picture),
+    Dnx(paranoid_dnxhd::Picture),
     /// With no fewer colours than one for two pixels side by side: see [`doubled`].
     Dv(paranoid_dv::Picture),
     Jpeg {
@@ -185,6 +191,12 @@ impl Alone {
         Self::new(Decoder::ProRes(own), max_pixels)
     }
 
+    pub(crate) fn dnx(max_pixels: u64, threads: NonZeroUsize) -> Self {
+        let limits = paranoid_dnxhd::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+        let own = paranoid_dnxhd::Decoder::new(limits).on_threads(threads);
+        Self::new(Decoder::Dnx(own), max_pixels)
+    }
+
     /// Its pictures have one of two sizes, so there is nothing to limit.
     pub(crate) fn dv(max_pixels: u64) -> Self {
         Self::new(Decoder::Dv, max_pixels)
@@ -240,6 +252,11 @@ impl Alone {
     fn read(&self, data: &[u8]) -> Result<u64, Reason> {
         match &self.decoder {
             Decoder::ProRes(own) => {
+                let info =
+                    own.info(data).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+                Ok(u64::from(info.width).saturating_mul(info.height.into()))
+            }
+            Decoder::Dnx(own) => {
                 let info =
                     own.info(data).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
                 Ok(u64::from(info.width).saturating_mul(info.height.into()))
@@ -384,8 +401,13 @@ fn doubled(mut own: paranoid_dv::Picture) -> Result<paranoid_dv::Picture, Reason
 }
 
 /// How wide a pixel of DV is, and how high, by its first picture. The 704 in the middle of its 720 pixels are what is 4 by 3, or 16 by 9, as in
-/// all video of that time (ITU-R BT.601): a film that says otherwise is believed.
-pub(crate) fn shape(sample: &[u8]) -> Option<(u32, u32)> {
+/// all video of that time (ITU-R BT.601): a film that says otherwise is believed. `DNxHD` says it itself, where its lines have as many samples as
+/// the film says: some files say how wide it is shown instead.
+pub(crate) fn shape(codec: Codec, sample: &[u8], width: u32) -> Option<(u32, u32)> {
+    if codec == Codec::Dnx {
+        let info = paranoid_dnxhd::Decoder::new(paranoid_dnxhd::Limits::default()).info(sample);
+        return info.ok().filter(|own| own.width == width)?.pixel;
+    }
     let info = paranoid_dv::info(sample).ok()?;
     Some(match (info.height, info.is_wide) {
         (480, false) => (10, 11),
@@ -393,6 +415,15 @@ pub(crate) fn shape(sample: &[u8]) -> Option<(u32, u32)> {
         (_, false) => (12, 11),
         (_, true) => (16, 11),
     })
+}
+
+/// Planes that come as red, green and blue are painted from green, blue and red. What that is as a colour.
+fn plain<'p>(light: &mut Plane<'p>, colours: &mut Option<[Plane<'p>; 2]>, said: Colour) -> Colour {
+    if let Some([blue, red]) = colours {
+        std::mem::swap(light, blue);
+        std::mem::swap(blue, red);
+    }
+    Colour { matrix: 0, ..said }
 }
 
 impl Made {
@@ -420,23 +451,40 @@ impl Made {
                     fields: fields(info.is_progressive, info.top_first),
                 })
             }
+            Self::Dnx(own) => {
+                let info = own.info;
+                let (mut light, mut colours) = parts(&own.planes, |own| Plane {
+                    width: own.width,
+                    height: own.height,
+                    samples: Samples::Wide(&own.samples),
+                })?;
+                let said = colour(said!(info.colour));
+                Ok(capstan_paint::Picture {
+                    colour: if info.is_rgb { plain(&mut light, &mut colours, said) } else { said },
+                    light,
+                    colours,
+                    halved: match info.chroma {
+                        paranoid_dnxhd::Chroma::Quarter => (true, true),
+                        paranoid_dnxhd::Chroma::Half => (true, false),
+                        paranoid_dnxhd::Chroma::Full => (false, false),
+                    },
+                    depth: u8::try_from(info.depth).map_err(|_too_many| Reason::Unsupported)?,
+                    full: false,
+                    place: Place::Left,
+                    // The first line is always of the earlier time.
+                    fields: fields(info.is_progressive, true),
+                })
+            }
             Self::Jpeg { info, planes, fields } => {
                 let (mut light, mut colours) = parts(planes, Lines::plane)?;
                 let is_plain = info.colours == Colours::Rgb;
-                if let Some([blue, red]) = &mut colours
-                    && is_plain
-                {
-                    // They come as red, green and blue, and are painted from green, blue and red.
-                    std::mem::swap(&mut light, blue);
-                    std::mem::swap(blue, red);
-                }
-                let colour = older(&colour);
+                let said = older(&colour);
                 Ok(capstan_paint::Picture {
+                    colour: if is_plain { plain(&mut light, &mut colours, said) } else { said },
                     light,
                     colours,
                     halved: (info.each.0 > 1, info.each.1 > 1),
                     depth: 8,
-                    colour: if is_plain { Colour { matrix: 0, ..colour } } else { colour },
                     full: info.is_full,
                     place: Place::Middle,
                     fields: *fields,

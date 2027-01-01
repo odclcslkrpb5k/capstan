@@ -1287,6 +1287,92 @@ fn prores_with_all_colours_has_them_in_their_places() {
     }
 }
 
+/// What editors work with, by Avid's codec: each picture stands alone here too.
+#[test]
+fn films_of_dnxhr_are_as_exact() {
+    let folder = Folder::new("dnxhr");
+    for (name, film) in [
+        ("dnxhr.mov", include_str!("../films/dnxhr.mov.z.hex")),
+        ("dnxhr.mkv", include_str!("../films/dnxhr.mkv.z.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &unpacked(film)));
+        let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(256, 128).unwrap(), "{name}");
+        // Ten pictures of 40 ms.
+        let wanted = [3, 9, 0, 5].into_iter().chain((0..10).rev());
+        for (number, picture) in (1..).zip(wanted) {
+            let which = if number % 2 == 0 { Which::Near } else { Which::Exact };
+            player.want(number, picture * 40_000_000, which, (256, 128));
+            let (pixels, from, _) = player.picture(number, (256, 128));
+            assert_eq!(from, picture * 40_000_000, "{name}");
+            is_near(&pixels, 64 * 256 + 128, [on_screen(40 + 16 * picture); 3]);
+        }
+    }
+}
+
+/// As red, green and blue, with one of each for each pixel; and as light and two colours of 12 bits, with one for two pixels.
+#[test]
+fn colours_of_dnxhr_are_in_their_places() {
+    let folder = Folder::new("dnxhr-colours");
+    let corners = [(40, 30), (200, 30), (40, 100), (200, 100)];
+    let film = unpacked(include_str!("../films/dnxhr-rgb.mov.z.hex"));
+    let player = Player::new(&folder.film("rgb.mov", &film));
+    player.hear();
+    player.want(1, 0, Which::Exact, (256, 128));
+    let (pixels, ..) = player.picture(1, (256, 128));
+    // FFmpeg made it of 100 and 800 (of 1023) of red and 200 and 900 of green side by side, and 100 and 900 of blue above each other. But it stores light
+    // and colours as other films do, and what the head says means another scale of colours: by ST 2019-1, 9.4.1.2, they are stronger by a
+    // 45th. These are worked out by that, from what is stored.
+    for ((x, y), wanted) in
+        corners.into_iter().zip([[24, 50, 24], [21, 225, 200], [229, 50, 24], [225, 225, 200]])
+    {
+        is_near(&pixels, y * 256 + x, wanted);
+    }
+    let film = unpacked(include_str!("../films/dnxhr-hqx.mov.z.hex"));
+    let player = Player::new(&folder.film("hqx.mov", &film));
+    player.hear();
+    player.want(1, 0, Which::Exact, (256, 128));
+    let (pixels, ..) = player.picture(1, (256, 128));
+    for (x, y) in corners {
+        let at = (y * 256 + x) * 4;
+        let [blue, green, red] = [0, 1, 2].map(|own| pixels[at + own]);
+        assert_eq!(green > 128, x > 128, "{x}, {y}: {blue} {green} {red}");
+        assert_eq!(blue > red, y > 64, "{x}, {y}: {blue} {green} {red}");
+    }
+}
+
+/// Every other line of `DNxHD` may be of a later time, always the second and those after it.
+#[test]
+fn dnxhd_of_two_fields_is_seen_as_two_pictures() {
+    let folder = Folder::new("dnxhd-fields");
+    let film = unpacked(include_str!("../films/dnxhd-fields.mov.z.hex"));
+    let player = Player::new(&folder.film("fields.mov", &film));
+    assert!(matches!(player.hear(), Event::Film { .. }));
+    for (number, light) in (0..).zip([60, 80, 100, 120]) {
+        let at = number * 20_000_000;
+        // (Made small, both would be mixed.)
+        player.want(number + 1, at, Which::Exact, (1920, 1080));
+        let (pixels, from, until) = player.picture(number + 1, (1920, 1080));
+        assert_eq!((from, until), (at, at + 20_000_000));
+        is_near(&pixels, 500 * 1920 + 900, [on_screen(light); 3]);
+    }
+}
+
+/// That its 1440 samples a line are as wide as 1920, its pictures say, and this file does not.
+#[test]
+fn dnxhd_says_how_wide_it_is() {
+    let folder = Folder::new("dnxhd-narrow");
+    let film = unpacked(include_str!("../films/dnxhd-narrow.avi.z.hex"));
+    let player = Player::new(&folder.film("narrow.avi", &film));
+    let Event::Film { size, .. } = player.hear() else { panic!("no film") };
+    assert_eq!(size, Size::new(1920, 1080).unwrap());
+}
+
+/// A film that is mostly the same bytes, as it is beside the others.
+fn unpacked(film: &str) -> Vec<u8> {
+    paranoid_inflate::zlib(&bytes(film), 1 << 22).data
+}
+
 /// Tapes: how large a picture is seen is told by its own first blocks, and the colours of those with 30 pictures a second lie four pixels apart.
 #[test]
 fn films_of_tapes_are_as_exact() {

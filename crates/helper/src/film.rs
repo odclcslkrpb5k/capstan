@@ -63,6 +63,9 @@ const AT_A_TIME: usize = 4;
 /// frames are small, and each costs a little to look through.
 const STRETCHES: usize = 64;
 
+/// More threads than this gain nothing for what is made while one drags or plays, and a drag gets worse: `docs/trials.md`.
+const USUAL_THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+
 /// While a film plays, so many pictures after the wanted one are begun with it: as many as there are threads besides the one that makes it.
 const BEGUN: usize = 3;
 
@@ -295,7 +298,7 @@ impl<'a> Film<'a> {
         let look = Look { turn, part, is_later: false, colour };
         let (second, shown) = (own.second, (own.starts, own.ends));
         let order = (own.is_counted && codec.is_out_of_order()).then(RefCell::default);
-        let is_shapeless = codec == Codec::Dv && own.pixel == (1, 1);
+        let is_shapeless = matches!(codec, Codec::Dv | Codec::Dnx) && own.pixel == (1, 1);
         let mut own = Self {
             index,
             track,
@@ -321,10 +324,10 @@ impl<'a> Film<'a> {
         };
         own.end = own.find_end().map_err(|reason| reason.unwrap_or(Reason::Damaged))?;
         if is_shapeless {
-            // DV says it in its pictures, and mostly nobody else does.
+            // DV and DNxHD say it in their pictures, and mostly nobody else does.
             let mut first = Vec::new();
             own.load(0, &mut first)?;
-            let pixel = alone::shape(&first).unwrap_or((1, 1));
+            let pixel = alone::shape(codec, &first, of_file.0).unwrap_or((1, 1));
             own.size = seen(of_file, pixel, turn).ok_or(Reason::TooMuch)?;
         }
         // What is wrong with the film as a whole is said at once, and not of each picture.
@@ -605,6 +608,7 @@ impl<'a> Film<'a> {
             self.read_on_in(&mut stretch, number.saturating_add(begun), stop);
         }
         stretch.run.read_ahead(begun);
+        stretch.run.set_threads(self.threads_for(wish.which));
         let (worth, first) = (self.worth(), stretch.first);
         let seen = self.in_its_place(&stretch, number);
         let (frames, since) = (stretch.left(seen).unwrap_or(0), Instant::now());
@@ -633,6 +637,17 @@ impl<'a> Film<'a> {
             Err(None) => Ok(None),
             Err(Some(reason)) => Err(reason),
         }
+    }
+
+    /// An exact picture that somebody waits for gets all threads there are. What is played is on time without, and the nearest one in a drag is not
+    /// there sooner.
+    fn threads_for(&self, which: Which) -> NonZeroUsize {
+        if which == Which::Exact && self.begun == 0 { self.threads } else { self.usual() }
+    }
+
+    /// So many threads for what nobody waits for.
+    fn usual(&self) -> NonZeroUsize {
+        self.threads.min(USUAL_THREADS)
     }
 
     /// The sample itself, or if it has no picture that can be had, the last one before it that has one: as long as nothing new can be seen, the old is. That is
@@ -810,6 +825,7 @@ impl<'a> Film<'a> {
         } else {
             stretch.run.set_max_pixels(self.next_room());
         }
+        stretch.run.set_threads(self.usual());
         let count = Cell::new(0_usize);
         let (worth, first) = (self.worth(), stretch.first);
         let began = Instant::now();
@@ -1033,7 +1049,7 @@ impl<'a> Film<'a> {
 
     fn new_run(&self) -> Result<Run, Reason> {
         let track = self.index.film().tracks().get(self.track).ok_or(Reason::Damaged)?;
-        let own = self.codec.run(track, ROOM.all, self.threads)?;
+        let own = self.codec.run(track, ROOM.all, self.usual())?;
         #[cfg(feature = "chip")]
         if !matches!(*self.chip.0.borrow(), Lent::None) {
             self.chip.1.set(self.chip.1.get().saturating_add(1));
@@ -1488,6 +1504,25 @@ mod tests {
                 assert_eq!(there, made, "on {threads} threads");
             }
         }
+    }
+
+    /// Only an exact picture that is waited for is made on more threads than four: a drag was behind by a fifth more on eight.
+    #[test]
+    fn what_is_waited_for_has_all_threads() {
+        let (own, length) = file(include_str!("../films/lossless-ffv1-411.avi.hex"));
+        let many = |own| NonZeroUsize::new(own).unwrap();
+        let mut film = Film::read(&own, length, many(8)).unwrap();
+        for (plays, which, threads) in [
+            (false, Which::Exact, 8),
+            (false, Which::Near, 4),
+            (false, Which::Soon, 4),
+            (true, Which::Exact, 4),
+        ] {
+            film.plays(plays);
+            assert_eq!(film.threads_for(which), many(threads), "{plays} {which:?}");
+        }
+        let few = Film::read(&own, length, many(2)).unwrap();
+        assert_eq!((few.threads_for(Which::Exact), few.usual()), (many(2), many(2)));
     }
 
     /// Of FFV1 a sample with nothing in it shows the picture before it, and one that has none before it shows nothing.
