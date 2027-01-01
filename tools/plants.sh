@@ -421,3 +421,4 @@ plant_gbr_of_dnxhr_as_light() { sed -i 's/^    let is_mistaken = info.kind == DN
 plant_range_of_cineform_not_heeded() { sed -i 's/^        full: info.colour.is_full,$/        full: !info.colour.is_full,/' crates/helper/src/studio.rs; }
 plant_second_of_cineform_as_the_first() { sed -i 's/^                let own = own.picture_in(data, is_second.into(), stop, \&mut room);$/                let own = own.picture_in(data, (!is_second).into(), stop, \&mut room);/' crates/helper/src/alone.rs; }
 plant_lines_of_cineform_not_cut() { sed -i 's/^        let (wide, high) = (plane.width.min(wide), plane.height.min(size.1));$/        let (wide, high) = (plane.width.min(wide), plane.height.max(size.1));/' crates/helper/src/studio.rs; }
+plant_memory_of_pictures_not_left_to_others() { sed -i 's/^        self.spare = spare.clone();$/        self.spare = Spare { room: spare.room.clone(), ..Spare::default() };/' crates/helper/src/alone.rs; }

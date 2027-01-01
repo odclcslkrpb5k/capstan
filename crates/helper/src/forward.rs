@@ -68,6 +68,11 @@ impl<T> Forward<T> {
 
     /// Lets go of what is worth least, until no more than so many pixels are held. Gives the last of it back, whose memory is of use for another.
     pub(crate) fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) -> Option<T> {
+        self.let_go(pixels, &worth)
+    }
+
+    /// The same, once for all ways to tell the worth, so that each way is no function more whose panics are to be read.
+    fn let_go(&mut self, pixels: u64, worth: &dyn Fn(usize) -> u64) -> Option<T> {
         let mut gone = None;
         while self.held() > pixels {
             let there = self.kept.iter().filter(|own| own.1.is_some());

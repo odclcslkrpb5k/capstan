@@ -963,3 +963,19 @@ so 60 is not in reach there.
 
 CineForm, later that day, with eight threads free and a load of 4 to 6: 1080p of 10 bits at 130 Mbit/s opens after 34 ms, an exact seek takes 27 (median; 28 at p95), and it plays at 47 pictures a second.
 With much noise, at 650 Mbit/s, it is 44, 39 (50) and 31.
+On a quiet machine 2160p of 10 bits at 500 Mbit/s opens after 93 to 110 ms, an exact seek takes 86 (100), and it plays at 14 pictures a second: too few. With much noise, at 2.6 Gbit/s, it is 129 to 141, 149 (246) and 8.
+
+**Question:** decoding such a picture of 2160p takes 17 ms alone. Why does the player need 55 to 65?
+
+**Answer:** each picture stands alone, and was a stretch of its own with a decoder of its own, which began without any memory: to ask the system for all of it again took longer than decoding. Painting
+takes 4 to 5 ms. Now the stretches of a film leave their memory to each other (Eliminate). `measure`, painted at 1920x1080, eight threads, before and after by turns, two rounds, load 3 to 6, with paranoid-codecs at `bb40a0f`, whose
+CineForm is twice as fast as in the lines above; median and p95 in ms:
+
+| | before | after |
+|---|---|---|
+| 2160p, 500 Mbit/s: pictures a second | 15 and 17 | 28 and 28 |
+| an exact seek | 103 (131) and 81 (84) | 53 (64) and 54 (64) |
+| 1080p, 130 Mbit/s: pictures a second | 54 and 62 | 70 and 80 |
+| an exact seek | 29 (31) and 23 (23) | 17 (19) and 17 (20) |
+
+Films of DNxHR gained nothing that could be told from the noise of a machine that had other work, in five rounds.

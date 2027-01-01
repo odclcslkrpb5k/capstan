@@ -27,7 +27,7 @@ enum Decoder {
     CineForm {
         own: paranoid_cineform::Decoder,
         /// What it works in, which is much, and is used again.
-        room: Mutex<paranoid_cineform::Room>,
+        room: Arc<Mutex<paranoid_cineform::Room>>,
         /// As large as the film is. Pictures may have a few more lines and columns, to be a multiple of 8.
         size: (usize, usize),
         /// Whether the upper field is the earlier one. Only the file may say it.
@@ -203,6 +203,34 @@ fn make_all(
     })
 }
 
+/// Memory for the next picture of a film, whichever samples it is made with: that of the last one that was let go of, and what `CineForm` works in. To ask the
+/// system for so much each time takes longer than to decode into it, and each sample is a stretch of its own, which would begin with nothing (Eliminate).
+#[derive(Clone, Default)]
+pub(crate) struct Spare {
+    old: Arc<Mutex<Option<Arc<Made>>>>,
+    room: Arc<Mutex<paranoid_cineform::Room>>,
+}
+
+impl Spare {
+    /// Puts the memory of a picture here, and lets go of what was here before.
+    fn put(&self, own: Option<Arc<Made>>) {
+        if own.is_some() {
+            *self.old.lock().unwrap_or_else(PoisonError::into_inner) = own;
+        }
+    }
+
+    /// None as well where that picture is still being painted.
+    fn take(&self) -> Option<Made> {
+        let own = self.old.lock().unwrap_or_else(PoisonError::into_inner).take();
+        own.and_then(Arc::into_inner)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_there(&self) -> bool {
+        self.old.lock().unwrap().is_some()
+    }
+}
+
 /// What the head of a sample says.
 #[derive(Clone, Copy)]
 struct Head {
@@ -226,8 +254,7 @@ pub(crate) struct Alone {
     /// None if it is wrong.
     heads: Vec<Option<Head>>,
     kept: Forward<Arc<Made>>,
-    /// The last that was let go of: the next is made in its memory, as to ask the system for so much each time takes milliseconds.
-    old: Option<Arc<Made>>,
+    spare: Spare,
     /// So many of the next ones may be made beside one, by as many threads.
     ahead: usize,
     threads: NonZeroUsize,
@@ -256,7 +283,7 @@ impl Alone {
         let [width, height] =
             [track.size.0, track.size.1].map(|own| most(own).unwrap_or(usize::MAX));
         let is_upper_first = track.fields.is_none_or(|own| own.is_upper_shown_first);
-        let room = Mutex::default();
+        let room = Arc::default();
         Self::new(
             Decoder::CineForm { own, room, size: (width, height), is_upper_first },
             max_pixels,
@@ -278,7 +305,7 @@ impl Alone {
             None => own,
         };
         let is_upper_first = track.fields.map(|own| own.is_upper_shown_first);
-        Self { threads, ..Self::new(Decoder::Jpeg { own, is_upper_first }, max_pixels) }
+        Self::new(Decoder::Jpeg { own, is_upper_first }, max_pixels).on_threads(threads)
     }
 
     /// The file says of all pictures at once what they are.
@@ -293,7 +320,7 @@ impl Alone {
         let own = paranoid_lossless::huffyuv::Decoder::new(limits, format)
             .map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
         let decoder = Decoder::Huff { own, manner: Manner::of(track) };
-        Ok(Self { threads, ..Self::new(decoder, max_pixels) })
+        Ok(Self::new(decoder, max_pixels).on_threads(threads))
     }
 
     fn new(decoder: Decoder, most: u64) -> Self {
@@ -301,9 +328,22 @@ impl Alone {
             decoder,
             heads: Vec::new(),
             kept: Forward::new(most),
-            old: None,
+            spare: Spare::default(),
             ahead: 0,
             threads: NonZeroUsize::MIN,
+        }
+    }
+
+    fn on_threads(mut self, threads: NonZeroUsize) -> Self {
+        self.threads = threads;
+        self
+    }
+
+    /// Has the memory of its film's other stretches from now on, and leaves its own to them.
+    pub(crate) fn share(&mut self, spare: &Spare) {
+        self.spare = spare.clone();
+        if let Decoder::CineForm { room, .. } = &mut self.decoder {
+            *room = Arc::clone(&spare.room);
         }
     }
 
@@ -410,8 +450,7 @@ impl Alone {
         }
         each(1);
         let (source, Head { pixels, is_second, .. }) = self.source(sample).map_err(Some)?;
-        // (Not where it is still being painted.)
-        let old = self.old.take().and_then(Arc::into_inner);
+        let old = self.spare.take();
         let others = self.beside(sample, pixels).into_iter().map(|own| (own, data(own))).collect();
         let (made, others) =
             make_all(&self.decoder, ((data(source), is_second), old), others, stop);
@@ -419,7 +458,7 @@ impl Alone {
         for (number, own) in others {
             self.kept.keep(number, Some((Arc::new(own), pixels)), number, &worth);
         }
-        self.old = self.kept.keep(sample, Some((Arc::clone(&made), pixels)), sample, &worth);
+        self.spare.put(self.kept.keep(sample, Some((Arc::clone(&made), pixels)), sample, &worth));
         Ok(Some(made))
     }
 
@@ -428,13 +467,17 @@ impl Alone {
     }
 
     pub(crate) fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) {
-        let gone = self.kept.let_go_by(pixels, worth);
-        // With less room than it has for itself, others are to have it, and nothing more will be made here soon.
-        self.old = gone.or(self.old.take()).filter(|_| pixels >= self.kept.most());
+        self.spare.put(self.kept.let_go_by(pixels, worth));
     }
 
     pub(crate) fn set_max_pixels(&mut self, pixels: u64) {
         self.kept.set_most(pixels);
+    }
+}
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        self.let_go_by(0, |_sample| 0);
     }
 }
 

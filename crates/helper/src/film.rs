@@ -14,7 +14,7 @@ use capstan_talk::{Quarters, Reason, Size, Which, Wish};
 use capstan_time::Offset;
 use paranoid_film::{Kind, Sample, Shown, Track};
 
-use crate::alone;
+use crate::alone::{self, Spare};
 #[cfg(feature = "chip")]
 use crate::chip::{Lent, Shared};
 #[cfg(feature = "chip")]
@@ -222,6 +222,8 @@ pub(crate) struct Film<'a> {
     codec: Codec,
     /// Whether decoding can begin at samples that were read to find that out: see [`Self::begin_read`].
     starts: RefCell<BTreeMap<usize, bool>>,
+    /// What its stretches leave to each other, where each picture stands alone.
+    spare: Spare,
     /// Units of time in a second, over so many.
     second: (u32, u32),
     /// The first moment that is shown, and the first after the film if the file says.
@@ -304,6 +306,7 @@ impl<'a> Film<'a> {
             track,
             codec,
             starts: RefCell::default(),
+            spare: Spare::default(),
             second,
             shown,
             size,
@@ -1049,7 +1052,10 @@ impl<'a> Film<'a> {
 
     fn new_run(&self) -> Result<Run, Reason> {
         let track = self.index.film().tracks().get(self.track).ok_or(Reason::Damaged)?;
-        let own = self.codec.run(track, ROOM.all, self.usual())?;
+        let mut own = self.codec.run(track, ROOM.all, self.usual())?;
+        if let Run::Alone(own) = &mut own {
+            own.share(&self.spare);
+        }
         #[cfg(feature = "chip")]
         if !matches!(*self.chip.0.borrow(), Lent::None) {
             self.chip.1.set(self.chip.1.get().saturating_add(1));
@@ -1348,13 +1354,19 @@ mod tests {
         Offset::from_nanos((number * 1001 * 1_000_000_000).div_ceil(24_000))
     }
 
-    fn file(hex: &str) -> (File, u64) {
-        let digits: Vec<_> = hex.chars().filter_map(|own| own.to_digit(16)).collect();
-        let bytes: Vec<_> =
-            digits.chunks(2).map(|two| u8::try_from(two[0] * 16 + two[1]).unwrap()).collect();
+    fn file(own: &str) -> (File, u64) {
+        in_memory(&hex(own))
+    }
+
+    fn hex(own: &str) -> Vec<u8> {
+        let digits: Vec<_> = own.chars().filter_map(|own| own.to_digit(16)).collect();
+        digits.chunks(2).map(|two| u8::try_from(two[0] * 16 + two[1]).unwrap()).collect()
+    }
+
+    fn in_memory(bytes: &[u8]) -> (File, u64) {
         let own = rustix::fs::memfd_create("film", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
         let mut file = File::from(own);
-        file.write_all(&bytes).unwrap();
+        file.write_all(bytes).unwrap();
         let length = u64::try_from(bytes.len()).unwrap();
         (file, length)
     }
@@ -1549,6 +1561,19 @@ mod tests {
         let first = light(1).unwrap();
         assert_eq!((light(2).unwrap(), light(3).unwrap()), (first.clone(), first.clone()));
         assert_ne!(light(4).unwrap(), first);
+    }
+
+    /// Where each picture is a stretch of its own, one that has to go leaves its memory to the next.
+    #[test]
+    fn pictures_that_stand_alone_leave_their_memory_to_others() {
+        let packed = hex(include_str!("../films/cineform.mov.z.hex"));
+        let (file, length) = in_memory(&paranoid_inflate::zlib(&packed, 1 << 22).data);
+        let mut playing = Film::read(&file, length, NonZeroUsize::MIN).unwrap();
+        let never = AtomicBool::new(false);
+        assert!(playing.picture(&wish(0, Which::Exact), &never, &|_| ()).unwrap().is_some());
+        assert!(!playing.spare.is_there());
+        playing.stretches.clear();
+        assert!(playing.spare.is_there());
     }
 
     /// A drag that was answered with a picture near by.
