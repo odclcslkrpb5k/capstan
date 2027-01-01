@@ -1,4 +1,4 @@
-//! How the pictures of `DNxHD`, `DNxHR` and `CineForm` are painted, which editors work with.
+//! How the pictures of `DNxHD`, `DNxHR`, `CineForm` and APV are painted, which editors work with.
 
 use capstan_paint::{Colour, Place, Plane, Samples};
 use capstan_talk::Reason;
@@ -76,6 +76,34 @@ pub(crate) fn cineform(
         full: info.colour.is_full,
         place: Place::Left,
         fields: fields(info.is_progressive, is_upper_first),
+    })
+}
+
+/// A picture of APV. It tells its colours itself, and its film has a say only where it does not.
+pub(crate) fn apv(
+    own: &paranoid_apv::Picture,
+    is_full: bool,
+    colour: impl Fn(Colour) -> Colour,
+) -> Result<capstan_paint::Picture<'_>, Reason> {
+    let info = own.info;
+    // (How opaque it is, the fourth, is not asked for.)
+    let planes = own.planes.get(..info.kind.planes().min(3)).unwrap_or_default();
+    let (light, colours) = parts(planes, |own| Plane {
+        width: own.width,
+        height: own.height,
+        samples: Samples::Wide(&own.samples),
+    })?;
+    let said = said!(info.colour);
+    Ok(capstan_paint::Picture {
+        light,
+        colours,
+        halved: (info.kind == paranoid_apv::Kind::Half, false),
+        // No profile has more than 12 bits, which is as much as is painted.
+        depth: u8::try_from(info.depth).ok().filter(|own| *own <= 12).ok_or(Reason::Unsupported)?,
+        full: if said == Colour::UNSAID { is_full } else { info.colour.is_full },
+        colour: colour(said),
+        place: Place::Left,
+        fields: capstan_paint::Fields::One,
     })
 }
 

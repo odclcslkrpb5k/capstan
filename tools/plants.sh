@@ -422,3 +422,5 @@ plant_range_of_cineform_not_heeded() { sed -i 's/^        full: info.colour.is_f
 plant_second_of_cineform_as_the_first() { sed -i 's/^                let own = own.picture_in(data, is_second.into(), stop, \&mut room);$/                let own = own.picture_in(data, (!is_second).into(), stop, \&mut room);/' crates/helper/src/alone.rs; }
 plant_lines_of_cineform_not_cut() { sed -i 's/^        let (wide, high) = (plane.width.min(wide), plane.height.min(size.1));$/        let (wide, high) = (plane.width.min(wide), plane.height.max(size.1));/' crates/helper/src/studio.rs; }
 plant_memory_of_pictures_not_left_to_others() { sed -i 's/^        self.spare = spare.clone();$/        self.spare = Spare { room: spare.room.clone(), ..Spare::default() };/' crates/helper/src/alone.rs; }
+plant_range_of_apv_not_heeded() { sed -i 's/^        full: if said == Colour::UNSAID { is_full } else { info.colour.is_full },$/        full: is_full,/' crates/helper/src/studio.rs; }
+plant_colours_of_apv_as_light_and_two() { sed -i 's/^    let said = said!(info.colour);$/    let said = Colour { matrix: 1, ..said!(info.colour) };/' crates/helper/src/studio.rs; }

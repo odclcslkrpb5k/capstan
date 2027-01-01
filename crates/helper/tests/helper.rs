@@ -1417,6 +1417,40 @@ fn colours_of_cineform_are_in_their_places() {
     }
 }
 
+/// What phones record for editing. Each picture stands alone there too.
+#[test]
+fn films_of_apv_are_as_exact() {
+    let folder = Folder::new("apv");
+    let player =
+        Player::new(&folder.film("apv.mp4", &unpacked(include_str!("../films/apv.mp4.z.hex"))));
+    let Event::Film { size, .. } = player.hear() else { panic!("no film") };
+    assert_eq!(size, Size::new(64, 48).unwrap());
+    let wanted = [3, 9, 0, 5].into_iter().chain((0..10).rev());
+    for (number, picture) in (1..).zip(wanted) {
+        let which = if number % 2 == 0 { Which::Near } else { Which::Exact };
+        player.want(number, picture * 40_000_000, which, (64, 48));
+        let (pixels, from, _) = player.picture(number, (64, 48));
+        assert_eq!(from, picture * 40_000_000);
+        is_near(&pixels, 24 * 64 + 32, [on_screen(40 + 16 * picture); 3]);
+    }
+}
+
+/// As green, blue and red, all of whose numbers are used, as only the pictures themselves say.
+#[test]
+fn colours_of_apv_are_in_their_places() {
+    let folder = Folder::new("apv-colours");
+    let film = unpacked(include_str!("../films/apv-rgb.mp4.z.hex"));
+    let player = Player::new(&folder.film("rgb.mp4", &film));
+    player.hear();
+    player.want(1, 0, Which::Exact, (64, 48));
+    let (pixels, ..) = player.picture(1, (64, 48));
+    for (x, y) in [(10, 10), (50, 10), (10, 40), (50, 40)] {
+        // Of 1023: 200 and 900 of green and 100 and 800 of red side by side, and 100 and 900 of blue above each other.
+        let (green, red) = if x < 32 { (50, 25) } else { (224, 199) };
+        is_near(&pixels, y * 64 + x, [if y < 24 { 25 } else { 224 }, green, red]);
+    }
+}
+
 /// What cameras and studios put their films in: `DNxHD`, and MPEG-2 with pictures that are seen in another order than they are stored in.
 #[test]
 fn films_in_mxf_are_as_exact() {

@@ -1,4 +1,4 @@
-//! Films in which each picture stands alone: of cameras and editors `ProRes`, `DNxHD`, `CineForm`, DV and Motion JPEG, and of captures `HuffYUV`. Any picture can be had at once, and in any order.
+//! Films in which each picture stands alone: of cameras and editors `ProRes`, `DNxHD`, `CineForm`, APV, DV and Motion JPEG, and of captures `HuffYUV`. Any picture can be had at once, and in any order.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -22,6 +22,11 @@ enum Decoder {
     Dnx {
         own: paranoid_dnxhd::Decoder,
         /// All numbers are used, and not only those in the middle, if the file says it. The pictures do not.
+        is_full: bool,
+    },
+    Apv {
+        own: paranoid_apv::Decoder,
+        /// As the file has it, for pictures that say nothing of colours.
         is_full: bool,
     },
     CineForm {
@@ -63,6 +68,15 @@ impl Decoder {
                 let own = own.picture_in(data, stop, room).map_err(Why::why)?;
                 Ok(Made::Dnx { own, is_full: *is_full })
             }
+            Self::Apv { own, is_full } => {
+                // (It works in nothing but the memory of its picture.)
+                let mut room = paranoid_apv::Room::default();
+                if let Some(Made::Apv { own, .. }) = old {
+                    room.take(own);
+                }
+                let own = own.picture_in(data, stop, &mut room).map_err(Why::why)?;
+                Ok(Made::Apv { own, is_full: *is_full })
+            }
             Self::CineForm { own, room, size, is_upper_first } => {
                 let mut room = room.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(Made::CineForm { own, .. }) = old {
@@ -98,6 +112,10 @@ pub(crate) enum Made {
     ProRes(paranoid_prores::Picture),
     Dnx {
         own: paranoid_dnxhd::Picture,
+        is_full: bool,
+    },
+    Apv {
+        own: paranoid_apv::Picture,
         is_full: bool,
     },
     CineForm {
@@ -274,6 +292,13 @@ impl Alone {
         Self::new(Decoder::Dnx { own, is_full }, max_pixels)
     }
 
+    pub(crate) fn apv(track: &Track, max_pixels: u64, threads: NonZeroUsize) -> Self {
+        let limits = paranoid_apv::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+        let own = paranoid_apv::Decoder::new(limits).on_threads(threads);
+        let is_full = track.colour.and_then(|own| own.is_full) == Some(true);
+        Self::new(Decoder::Apv { own, is_full }, max_pixels)
+    }
+
     pub(crate) fn cineform(track: &Track, max_pixels: u64, threads: NonZeroUsize) -> Self {
         let limits =
             paranoid_cineform::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
@@ -379,6 +404,11 @@ impl Alone {
                 Ok(Head::one(info.width, info.height))
             }
             Decoder::Dnx { own, .. } => {
+                let info =
+                    own.info(data).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+                Ok(Head::one(info.width, info.height))
+            }
+            Decoder::Apv { own, .. } => {
                 let info =
                     own.info(data).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
                 Ok(Head::one(info.width, info.height))
@@ -581,6 +611,7 @@ impl Made {
                 })
             }
             Self::Dnx { own, is_full } => studio::dnx(own, *is_full, colour),
+            Self::Apv { own, is_full } => studio::apv(own, *is_full, colour),
             Self::CineForm { own, is_upper_first } => {
                 studio::cineform(own, *is_upper_first, colour)
             }

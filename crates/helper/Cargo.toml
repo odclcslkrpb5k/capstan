@@ -42,6 +42,7 @@ paranoid-h264 = { workspace = true, optional = true }
 paranoid-hevc = { workspace = true, optional = true }
 paranoid-flac.workspace = true
 paranoid-gsm.workspace = true
+paranoid-apv.workspace = true
 paranoid-cineform.workspace = true
 paranoid-dnxhd.workspace = true
 paranoid-dv.workspace = true

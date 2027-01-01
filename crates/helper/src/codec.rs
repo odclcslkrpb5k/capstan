@@ -52,6 +52,7 @@ pub(crate) enum Codec {
     /// `DNxHD` and `DNxHR`.
     Dnx,
     CineForm,
+    Apv,
     Dv,
     /// Motion JPEG: each picture is one, or two of half as many lines.
     Jpeg,
@@ -97,6 +98,7 @@ impl Codec {
             // By the program of Avid, and `DNxHR`.
             b"avdn" | b"avdh" => Some(Self::Dnx),
             b"cfhd" => Some(Self::CineForm),
+            b"apv1" => Some(Self::Apv),
             // One for tapes at home, and others for those of studios. What each is, its pictures say.
             b"dvc " | b"dvcp" | b"dvpp" | b"dv5n" | b"dv5p" | b"dv50" => Some(Self::Dv),
             // As cameras for everybody had it; and with two fields, of Apple's and Avid's programs.
@@ -145,6 +147,7 @@ impl Codec {
             | Self::ProRes
             | Self::Dnx
             | Self::CineForm
+            | Self::Apv
             | Self::Dv
             | Self::Jpeg
             | Self::Huff
@@ -155,7 +158,7 @@ impl Codec {
         }
     }
 
-    /// Whether each picture stands alone and takes a thread some time, so that several are best made at once. (Those of `ProRes`, `DNxHD` and `CineForm` have parts for that, and
+    /// Whether each picture stands alone and takes a thread some time, so that several are best made at once. (Those of `ProRes`, `DNxHD`, `CineForm` and APV have parts for that, and
     /// DV takes little.)
     pub(crate) fn is_made_beside(self) -> bool {
         matches!(self, Self::Jpeg | Self::Huff)
@@ -181,7 +184,13 @@ impl Codec {
             Self::Ffv1 => 2,
             // Flash's second may need the last whole one too.
             Self::Old => 3,
-            Self::ProRes | Self::Dnx | Self::CineForm | Self::Dv | Self::Jpeg | Self::Huff => 1,
+            Self::ProRes
+            | Self::Dnx
+            | Self::CineForm
+            | Self::Apv
+            | Self::Dv
+            | Self::Jpeg
+            | Self::Huff => 1,
             #[cfg(feature = "h264")]
             Self::H264 => 17,
             #[cfg(feature = "hevc")]
@@ -253,6 +262,7 @@ impl Codec {
             Self::ProRes => Ok(Run::Alone(Box::new(Alone::prores(max_pixels, threads)))),
             Self::Dnx => Ok(Run::Alone(Box::new(Alone::dnx(track, max_pixels, threads)))),
             Self::CineForm => Ok(Run::Alone(Box::new(Alone::cineform(track, max_pixels, threads)))),
+            Self::Apv => Ok(Run::Alone(Box::new(Alone::apv(track, max_pixels, threads)))),
             Self::Dv => Ok(Run::Alone(Box::new(Alone::dv(max_pixels)))),
             Self::Jpeg => Ok(Run::Alone(Box::new(Alone::jpeg(track, max_pixels, threads)))),
             Self::Huff => Ok(Run::Alone(Box::new(Alone::huff(track, max_pixels, threads)?))),
@@ -351,6 +361,17 @@ why!(paranoid_vp8::Error);
 why!(paranoid_vp9::Error);
 why!(paranoid_prores::Error);
 why!(paranoid_dnxhd::Error);
+
+impl Why for paranoid_apv::Error {
+    fn why(self) -> Option<Reason> {
+        match self {
+            Self::Stopped => None,
+            Self::Unsupported(_) => Some(Reason::Unsupported),
+            Self::Truncated | Self::Corrupt(_) | Self::NoPicture => Some(Reason::Damaged),
+            Self::TooLarge { .. } | Self::WorkLimit | Self::OutOfMemory => Some(Reason::TooMuch),
+        }
+    }
+}
 
 impl Why for paranoid_cineform::Error {
     fn why(self) -> Option<Reason> {

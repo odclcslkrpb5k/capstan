@@ -979,3 +979,6 @@ CineForm is twice as fast as in the lines above; median and p95 in ms:
 | an exact seek | 29 (31) and 23 (23) | 17 (19) and 17 (20) |
 
 Films of DNxHR gained nothing that could be told from the noise of a machine that had other work, in five rounds.
+
+APV, the same day, paranoid-codecs at `7168eac`, eight threads, a machine with a load of 5 to 6 from other work: 2160p of 10 bits, in PQ, 8 MB a picture (1.6 Gbit/s at 25), painted at 1920x1080. It opens after 87 to 106 ms, an exact
+seek takes 94 to 152, and it plays at 12 to 17 pictures a second in four runs: too few for a film of 24. No film of a phone was at hand.

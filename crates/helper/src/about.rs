@@ -765,6 +765,7 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => "Apple ProRes",
         b"avdn" | b"avdh" => "DNxHD or DNxHR, of Avid",
         b"cfhd" => "CineForm, of GoPro",
+        b"apv1" => "APV, of phones and cameras",
         b"ffv1" => "FFV1, lossless",
         b"hfyu" => "HuffYUV, lossless",
         b"ffvh" => "HuffYUV of FFmpeg, lossless",
