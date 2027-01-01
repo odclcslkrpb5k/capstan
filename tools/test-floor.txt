@@ -7,9 +7,9 @@ capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 38
 capstan-graph 12
 capstan-helper::about 8
-capstan-helper::bin/capstan-helper 56
+capstan-helper::bin/capstan-helper 59
 capstan-helper::drawn 7
-capstan-helper::helper 50
+capstan-helper::helper 53
 capstan-helper::sound 47
 capstan-helper::texts 10
 capstan-keeper 0

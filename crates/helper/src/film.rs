@@ -577,6 +577,7 @@ impl<'a> Film<'a> {
             Which::Near if !is_shown => self.near(&stretch, wanted),
             Which::Near | Which::Exact | Which::Soon => wanted,
         };
+        self.know_end(number, stop, busy)?;
         let sample = self.sample(number).ok_or(Reason::Damaged)?;
         // Where there is no time for all pictures, there is none for halves.
         if wish.which == Which::Soon {
@@ -689,6 +690,25 @@ impl<'a> Film<'a> {
                 return;
             }
         }
+    }
+
+    /// Reads more of the index of a long film, until it is known when a sample ends. In a film that is too heavy it may be the last one that is known, as
+    /// there is no time to read ahead: it would be taken for the last of all, and stand until the film ends.
+    fn know_end(
+        &mut self,
+        number: usize,
+        stop: &AtomicBool,
+        busy: &dyn Fn(u32),
+    ) -> Result<(), Reason> {
+        while self.sample(number).is_some_and(|own| own.until.is_none())
+            && !stop.load(Ordering::Acquire)
+        {
+            busy(u32::MAX);
+            if !self.index.read_on()? {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Reads the stretch in use up to a sample, or to its end.
@@ -1078,6 +1098,7 @@ impl<'a> Film<'a> {
         stop: &AtomicBool,
     ) -> Result<usize, Option<Reason>> {
         let Run::Old(run) = run else { return Ok(0) };
+        run.next_is_key(film.sample(self.track, number).and_then(|own| own.begins));
         let is_first = run.len() == 0;
         let form = |own| film.sample(self.track, own).map_or(0, |own| own.form);
         // A decoder begins with the first description.
@@ -1432,16 +1453,49 @@ mod tests {
     /// Where each picture stands alone, and takes a while: some that follow are made at once with it, and only while the film plays.
     #[test]
     fn jpegs_that_follow_are_made_beside_while_it_plays() {
-        let (file, length) = file(include_str!("../films/jpeg-usual.avi.hex"));
-        for (threads, plays, made) in [(4, true, 2), (2, true, 1), (4, false, 0), (1, true, 0)] {
-            let mut playing =
-                Film::read(&file, length, NonZeroUsize::new(threads).unwrap()).unwrap();
-            playing.plays(plays);
-            assert_eq!(seen_at(&mut playing, 0, Which::Exact), 0);
-            let own = playing.stretches.back().unwrap();
-            let there = (1..own.data.len()).filter(|number| own.left(*number) == Some(0)).count();
-            assert_eq!(there, made, "on {threads} threads");
+        for film in [
+            include_str!("../films/jpeg-usual.avi.hex"),
+            include_str!("../films/lossless-huff-yuv.avi.hex"),
+        ] {
+            let (file, length) = file(film);
+            for (threads, plays, made) in [(4, true, 2), (2, true, 1), (4, false, 0), (1, true, 0)]
+            {
+                let mut playing =
+                    Film::read(&file, length, NonZeroUsize::new(threads).unwrap()).unwrap();
+                playing.plays(plays);
+                assert_eq!(seen_at(&mut playing, 0, Which::Exact), 0);
+                let own = playing.stretches.back().unwrap();
+                let is_there = |number: &usize| own.left(*number) == Some(0);
+                let there = (1..own.data.len()).filter(is_there).count();
+                assert_eq!(there, made, "on {threads} threads");
+            }
         }
+    }
+
+    /// Of FFV1 a sample with nothing in it shows the picture before it, and one that has none before it shows nothing.
+    #[test]
+    fn a_sample_with_nothing_shows_the_one_before() {
+        let (own, length) = file(include_str!("../films/lossless-ffv1-411.avi.hex"));
+        let read = Film::read(&own, length, NonZeroUsize::MIN).unwrap();
+        let mut all = vec![Vec::new(); 5];
+        read.load(0, &mut all[1]).unwrap();
+        read.load(1, &mut all[4]).unwrap();
+        let mut run = read.new_run().unwrap();
+        for own in &all {
+            run.push(own);
+        }
+        let mut light = |number: usize| {
+            let never = AtomicBool::new(false);
+            let data = |own: usize| all[own].as_slice();
+            let own = run.picture(number, data, &never, |_| 0, |_| ()).ok()?;
+            let own = own.to_paint(|own| own).unwrap().light;
+            let capstan_paint::Samples::Narrow(own) = own.samples else { panic!("wide") };
+            Some(own.to_vec())
+        };
+        assert_eq!(light(0), None);
+        let first = light(1).unwrap();
+        assert_eq!((light(2).unwrap(), light(3).unwrap()), (first.clone(), first.clone()));
+        assert_ne!(light(4).unwrap(), first);
     }
 
     /// A drag that was answered with a picture near by.
@@ -1506,6 +1560,30 @@ mod tests {
     #[test]
     fn a_long_matroska_is_read_only_where_it_is_wanted() {
         is_read_where_it_is_wanted(&crate::index::tests::slow_matroska());
+    }
+
+    /// There is no time to read ahead then, and still none is taken for the last of the film, which would be seen until that ends.
+    #[test]
+    fn no_picture_of_a_film_that_is_too_heavy_stays_until_its_end() {
+        for bytes in [crate::index::tests::slow(), crate::index::tests::slow_matroska()] {
+            let own = rustix::fs::memfd_create("film", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+            let mut file = File::from(own);
+            file.write_all(&bytes).unwrap();
+            let length = file.metadata().unwrap().len();
+            let most = Most { short: 0, head: 1 << 20 };
+            let mut playing = Film::read_most(&file, length, NonZeroUsize::MIN, most).unwrap();
+            let second = |own: u64| Offset::from_nanos(own * 1_000_000_000);
+            for (shown, takes) in (0..55).flat_map(|own| [(own, 0), (own, 1), (own, 5)]) {
+                playing.takes = Duration::from_secs(takes);
+                let mut wish = wish(0, Which::Soon);
+                (wish.at, wish.shown) = (second(shown + 1), Some(second(shown)));
+                let found = playing.picture(&wish, &AtomicBool::new(false), &|_| ()).unwrap();
+                let Some(Found::Picture { from, until, .. }) = found else { panic!("{shown}") };
+                // (Matroska has whole milliseconds, not all of them alike.)
+                let long = until.nanos() - from.nanos();
+                assert!(long < 1_100_000_000, "{shown}, {takes}: {long}");
+            }
+        }
     }
 
     fn is_read_where_it_is_wanted(bytes: &[u8]) {

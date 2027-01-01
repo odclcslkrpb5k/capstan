@@ -1,4 +1,4 @@
-//! Films in which each picture stands alone, as cameras record them: `ProRes`, DV and Motion JPEG. Any picture can be had at once, and in any order.
+//! Films in which each picture stands alone: of cameras `ProRes`, DV and Motion JPEG, and of captures `HuffYUV`. Any picture can be had at once, and in any order.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -12,6 +12,7 @@ use paranoid_mjpeg::Colours;
 
 use crate::codec::{BT601, Needs, WORK, Why, fields, older, parts, said};
 use crate::forward::Forward;
+use crate::lossless::{Manner, Stored};
 
 /// Which of them.
 enum Decoder {
@@ -21,6 +22,10 @@ enum Decoder {
         own: paranoid_mjpeg::Decoder,
         /// Whether the upper field is the earlier one, if the file says it.
         is_upper_first: Option<bool>,
+    },
+    Huff {
+        own: paranoid_lossless::huffyuv::Decoder,
+        manner: Manner,
     },
 }
 
@@ -49,6 +54,11 @@ impl Decoder {
                 let own = own.picture_in(data, stop, room).map_err(Why::why)?;
                 of_jpeg(own, *is_upper_first).map_err(Some)
             }
+            Self::Huff { own, manner } => {
+                let room = if let Some(Made::Huff(own)) = old { Some(own.room()) } else { None };
+                let own = own.picture_in(data, stop, room).map_err(Why::why)?;
+                Ok(Made::Huff(Stored::of(own, *manner).map_err(Some)?))
+            }
         }
     }
 }
@@ -64,6 +74,7 @@ pub(crate) enum Made {
         planes: Vec<Lines>,
         fields: Fields,
     },
+    Huff(Stored),
 }
 
 /// A plane of a JPEG, whose lines may be longer than what is seen of them.
@@ -192,6 +203,21 @@ impl Alone {
         Self { threads, ..Self::new(Decoder::Jpeg { own, is_upper_first }, max_pixels) }
     }
 
+    /// The file says of all pictures at once what they are.
+    pub(crate) fn huff(
+        track: &Track,
+        max_pixels: u64,
+        threads: NonZeroUsize,
+    ) -> Result<Self, Reason> {
+        let limits =
+            paranoid_lossless::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+        let format = track.setup(*b"strf").ok_or(Reason::Damaged)?;
+        let own = paranoid_lossless::huffyuv::Decoder::new(limits, format)
+            .map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+        let decoder = Decoder::Huff { own, manner: Manner::of(track) };
+        Ok(Self { threads, ..Self::new(decoder, max_pixels) })
+    }
+
     fn new(decoder: Decoder, most: u64) -> Self {
         Self {
             decoder,
@@ -226,6 +252,10 @@ impl Alone {
             Decoder::Jpeg { own, .. } => {
                 let info =
                     own.info(data).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+                Ok(u64::from(info.width).saturating_mul(info.height.into()))
+            }
+            Decoder::Huff { own, .. } => {
+                let info = own.info();
                 Ok(u64::from(info.width).saturating_mul(info.height.into()))
             }
         }
@@ -412,6 +442,7 @@ impl Made {
                     fields: *fields,
                 })
             }
+            Self::Huff(own) => own.to_paint(colour),
             Self::Dv(own) => {
                 let info = own.info;
                 let (light, colours) = parts(&own.planes, |own| Plane {

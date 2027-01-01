@@ -1,5 +1,6 @@
 //! The codecs of the first films on home computers: Cinepak, those of Windows (Video 1 and RLE) and those of `QuickTime` (Animation, Video and Graphics).
-//! Their pictures are red, green and blue, many of them by a palette, which may change along the film.
+//! Their pictures are red, green and blue, many of them by a palette, which may change along the film. And both versions of what Flash has for films of
+//! screens, which are of the same kind.
 
 use std::sync::atomic::AtomicBool;
 
@@ -24,18 +25,31 @@ pub(crate) struct Old {
     run: Run,
     setup: Setup,
     limits: Limits,
+    /// Whether the size is only what the file says: the samples of Flash's say it themselves, and that is what counts.
+    is_sized_by_file: bool,
+    /// Whether the film says that the next sample is a key picture.
+    is_key: Option<bool>,
 }
 
 impl Old {
     pub(crate) fn new(track: &Track, max_pixels: u64) -> Result<Self, Reason> {
         let limits = Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
-        Self::of(&setup(track, 0)?, limits)
+        let screen = |codec| {
+            let (width, height) = (track.size.0.max(1), track.size.1.max(1));
+            let setup = Setup { codec, width, height, bits: 24, palette: None };
+            Ok(Self { is_sized_by_file: true, ..Self::of(&setup, limits)? })
+        };
+        match &track.codec {
+            b"FSV1" => screen(paranoid_oldvideo::Codec::Screen),
+            b"FSV2" => screen(paranoid_oldvideo::Codec::Screen2),
+            _ => Self::of(&setup(track, 0)?, limits),
+        }
     }
 
     fn of(setup: &Setup, limits: Limits) -> Result<Self, Reason> {
         let run =
             Run::new(limits, setup).map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
-        Ok(Self { run, setup: *setup, limits })
+        Ok(Self { run, setup: *setup, limits, is_sized_by_file: false, is_key: None })
     }
 
     /// Goes by another description of the same track from the next sample on. Of what is decoded already only the palette can change.
@@ -63,7 +77,27 @@ impl Old {
     }
 
     pub(crate) fn push(&mut self, data: &[u8]) -> Result<Said, Error> {
-        self.run.push(data)
+        if self.is_sized_by_file && !data.is_empty() {
+            self.size_by(data)?;
+        }
+        self.run.push_told(data, self.is_key.take())
+    }
+
+    /// What the film says of the next sample: Flash's second version goes by it, as its pictures are made of the last key picture.
+    pub(crate) const fn next_is_key(&mut self, is_key: Option<bool>) {
+        self.is_key = is_key;
+    }
+
+    /// Goes by the size that the first sample says which has anything. Those before it show nothing.
+    fn size_by(&mut self, data: &[u8]) -> Result<(), Error> {
+        let is_second = self.setup.codec == paranoid_oldvideo::Codec::Screen2;
+        let Some(setup) = Setup::of_screen(data, is_second) else { return Ok(()) };
+        let mut run = Run::new(self.limits, &setup)?;
+        for _ in 0..self.run.len() {
+            run.push(&[])?;
+        }
+        (self.run, self.setup, self.is_sized_by_file) = (run, setup, false);
+        Ok(())
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -95,6 +129,7 @@ impl Old {
     }
 
     pub(crate) fn set_max_pixels(&mut self, pixels: u64) {
+        self.limits.max_pixels = pixels;
         self.run.set_max_pixels(pixels);
     }
 }

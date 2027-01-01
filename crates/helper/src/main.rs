@@ -20,6 +20,7 @@ mod forward;
 mod halves;
 mod index;
 mod list;
+mod lossless;
 mod old;
 mod order;
 mod slow;

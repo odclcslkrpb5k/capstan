@@ -394,3 +394,13 @@ plant_palette_changes_late() { sed -i 's/^        let until = all.partition_poin
 plant_first_change_of_a_palette_wins() { sed -i 's/^            if some == other \&\& !\*is_said {$/            if some == other {/' crates/helper/src/old.rs; }
 plant_other_descriptions_not_gone_by() { sed -i 's/^        let is_other = form(number) != before;$/        let is_other = form(number) > before.max(1);/' crates/helper/src/film.rs; }
 plant_red_taken_for_blue_in_old_films() { sed -i 's/^            colours: Some(\[plane(&self.blue), plane(&self.red)\]),$/            colours: Some([plane(\&self.red), plane(\&self.blue)]),/' crates/helper/src/old.rs; }
+plant_samples_of_archives_too_bright() { sed -i 's/^            own.info.depth = MOST_BITS;$/            own.info.depth = MOST_BITS.saturating_sub(1);/' crates/helper/src/lossless.rs; }
+plant_few_colours_spread_too_far() { sed -i 's/between(\*own, between(\*own, \*beside));$/between(*own, *beside);/' crates/helper/src/lossless.rs; }
+plant_red_taken_for_blue_in_archives() { sed -i 's/^                    std::mem::swap(first, second);$/                    std::mem::swap(second, first);\n                    std::mem::swap(first, second);/' crates/helper/src/lossless.rs; }
+plant_grey_archives_too_harsh() { sed -i 's/^            Colours::Grey => ((false, false), true),$/            Colours::Grey => ((false, false), false),/' crates/helper/src/lossless.rs; }
+plant_range_of_archives_not_believed() { sed -i 's/^            is_full: track.colour.and_then(|own| own.is_full),$/            is_full: track.colour.and_then(|own| own.is_full).filter(|own| !own),/' crates/helper/src/lossless.rs; }
+plant_empty_samples_of_archives_seen() { sed -i 's/^            let is_seen = !data.is_empty();$/            let is_seen = data.len() < usize::MAX;/' crates/helper/src/lossless.rs; }
+plant_captures_not_made_beside() { sed -i 's/^        matches!(self, Self::Jpeg | Self::Huff)$/        matches!(self, Self::Jpeg)/' crates/helper/src/codec.rs; }
+plant_size_of_screens_by_the_file() { sed -i 's/^        if self.is_sized_by_file \&\& !data.is_empty() {$/        if self.is_sized_by_file \&\& data.is_empty() {/' crates/helper/src/old.rs; }
+plant_key_pictures_of_screens_not_told() { sed -i 's/^        self.run.push_told(data, self.is_key.take())$/        self.run.push_told(data, self.is_key.take().filter(|own| *own))/' crates/helper/src/old.rs; }
+plant_end_of_a_heavy_picture_not_looked_for() { sed -i 's/^            if !self.index.read_on()? {$/            if self.index.is_long() || !self.index.read_on()? {/' crates/helper/src/film.rs; }

@@ -1467,7 +1467,7 @@ fn what_the_decoder_has_cut_is_not_cut_again() {
     }
 }
 
-/// The codecs of the first films on home computers: four fields of colour, which get darker by a third with each picture. Some have five bits for a colour.
+/// The codecs of the first films on home computers. Some have five bits for a colour.
 #[test]
 fn films_of_the_first_codecs_are_as_exact() {
     let folder = Folder::new("old");
@@ -1478,24 +1478,102 @@ fn films_of_the_first_codecs_are_as_exact() {
         ("rpza.mov", include_str!("../films/old-rpza.mov.hex")),
         ("smc.mov", include_str!("../films/old-smc.mov.hex")),
     ] {
-        let player = Player::new(&folder.film(name, &bytes(film)));
-        let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
-        assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
-        for (number, picture) in (1..).zip([0, 1, 2, 1, 0, 2]) {
-            let at = picture * 100_000_000;
-            player.want(number, at, Which::Exact, (64, 48));
-            let (pixels, from, _) = player.picture(number, (64, 48));
-            assert_eq!(from, at, "{name}");
-            let light = |own: u64| u8::try_from((own * (3 - picture) + 1) / 3).unwrap();
-            // Blue, green and red, as they are painted.
-            for (x, y, colour) in [
-                (16, 12, [0, 0, 255]),
-                (48, 12, [0, 255, 0]),
-                (16, 36, [255, 0, 0]),
-                (48, 36, [132, 132, 132]),
-            ] {
-                is_near(&pixels, y * 64 + x, colour.map(light));
+        has_four_fields(name, &folder.film(name, &bytes(film)));
+    }
+}
+
+/// Captures and archives, with samples of all kinds: red, green and blue of 8 and 16 bits, colours for each two pixels, for four side by side and for sixteen, of 8
+/// bits and of 10; and with all of the range used, as the file says.
+#[test]
+fn films_that_lose_nothing_are_as_exact() {
+    let folder = Folder::new("lossless");
+    for (name, film) in [
+        ("huff-rgb.avi", include_str!("../films/lossless-huff-rgb.avi.hex")),
+        ("huff-yuv.avi", include_str!("../films/lossless-huff-yuv.avi.hex")),
+        ("huff-410.avi", include_str!("../films/lossless-huff-410.avi.hex")),
+        ("huff-10.mkv", include_str!("../films/lossless-huff-10.mkv.hex")),
+        ("ffv1-411.avi", include_str!("../films/lossless-ffv1-411.avi.hex")),
+        ("ffv1-10.mov", include_str!("../films/lossless-ffv1-10.mov.hex")),
+        ("ffv1-rgb.mkv", include_str!("../films/lossless-ffv1-rgb.mkv.hex")),
+        ("ffv1-full.mkv", include_str!("../films/lossless-ffv1-full.mkv.hex")),
+    ] {
+        has_four_fields(name, &folder.film(name, &bytes(film)));
+    }
+    // Of the same without colours, how light each is; and all of the range is used, though nothing says so.
+    let grey = bytes(include_str!("../films/lossless-ffv1-grey.avi.hex"));
+    has_fields("grey.avi", &folder.film("grey.avi", &grey), [[76; 3], [150; 3], [29; 3], [132; 3]]);
+}
+
+/// Films of screens, in both versions that Flash has. How large they are, their samples say: it is so too where the file does not.
+#[test]
+fn films_of_screens_are_as_exact() {
+    let folder = Folder::new("screen");
+    for (name, film) in [
+        ("one.flv", include_str!("../films/screen-one.flv.hex")),
+        ("two.flv", include_str!("../films/screen-two.flv.hex")),
+    ] {
+        let film = bytes(film);
+        has_four_fields(name, &folder.film(name, &film));
+        let at = film.windows(5).position(|own| own == b"width").unwrap();
+        let mut untold = film.clone();
+        untold[at] = b'W';
+        has_four_fields(name, &folder.film(&format!("untold-{name}"), &untold));
+        // A wrong one: 32 instead of 64, as a number of 8 bytes after its kind.
+        let mut wrong = film;
+        assert_eq!(wrong[at + 5..at + 8], [0, 0x40, 0x50]);
+        wrong[at + 7] = 0x40;
+        let player = Player::new(&folder.film(&format!("wrong-{name}"), &wrong));
+        assert!(matches!(player.hear(), Event::Film { .. }), "{name}");
+        player.want(1, 0, Which::Exact, (32, 48));
+        let (pixels, ..) = player.picture(1, (32, 48));
+        is_near(&pixels, 12 * 32 + 24, [0, 255, 0]);
+    }
+}
+
+/// The film says which pictures others are made of: not the one just before, though that has all in it too.
+#[test]
+fn screens_are_made_of_the_last_key_picture() {
+    /// Blue, green and red.
+    const RED: [u8; 3] = [0, 0, 200];
+    const GREEN: [u8; 3] = [0, 200, 0];
+    const BLUE: [u8; 3] = [200, 0, 0];
+    let folder = Folder::new("screen-key");
+    let film = folder.film("key.flv", &bytes(include_str!("../films/screen-key.flv.hex")));
+    // Near the upper edge, in the middle, and in the other half, which stays as it was before.
+    let wanted = [[RED, RED, RED], [BLUE, BLUE, BLUE], [RED, GREEN, BLUE]];
+    for order in [[0, 1, 2], [2, 1, 0]] {
+        let player = Player::new(&film);
+        assert!(matches!(player.hear(), Event::Film { .. }));
+        for (number, picture) in (1..).zip(order) {
+            let at = u64::try_from(picture).unwrap() * 100_000_000;
+            player.want(number, at, Which::Exact, (32, 16));
+            let (pixels, ..) = player.picture(number, (32, 16));
+            for ((x, y), colour) in [(8, 2), (8, 8), (24, 8)].into_iter().zip(wanted[picture]) {
+                is_near(&pixels, y * 32 + x, colour);
             }
+        }
+    }
+}
+
+/// Red, green, blue and grey, as they are painted: blue first.
+fn has_four_fields(name: &str, film: &Path) {
+    has_fields(name, film, [[0, 0, 255], [0, 255, 0], [255, 0, 0], [132; 3]]);
+}
+
+/// Three pictures of four fields of colour, which get darker by a third with each: forth and back.
+fn has_fields(name: &str, film: &Path, [first, second, third, fourth]: [[u64; 3]; 4]) {
+    let player = Player::new(film);
+    let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
+    assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
+    for (number, picture) in (1..).zip([0, 1, 2, 1, 0, 2]) {
+        let at = picture * 100_000_000;
+        player.want(number, at, Which::Exact, (64, 48));
+        let (pixels, from, _) = player.picture(number, (64, 48));
+        assert_eq!(from, at, "{name}");
+        let light = |own: u64| u8::try_from((own * (3 - picture) + 1) / 3).unwrap();
+        for (x, y, colour) in [(16, 12, first), (48, 12, second), (16, 36, third), (48, 36, fourth)]
+        {
+            is_near(&pixels, y * 64 + x, colour.map(light));
         }
     }
 }

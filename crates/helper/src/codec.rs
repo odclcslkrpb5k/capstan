@@ -15,6 +15,7 @@ use paranoid_film::Track;
 use crate::alone::{Alone, Made};
 #[cfg(feature = "chip")]
 use crate::chip::{ChipRun, Shared};
+use crate::lossless::{Ffv1, Stored};
 use crate::old::{Old, Split};
 use crate::vp6;
 
@@ -49,7 +50,11 @@ pub(crate) enum Codec {
     Dv,
     /// Motion JPEG: each picture is one, or two of half as many lines.
     Jpeg,
-    /// Those of the first films on home computers: see [`crate::old`].
+    /// Of captures, each picture alone, and nothing of it lost.
+    Huff,
+    /// Of archives, and nothing lost either.
+    Ffv1,
+    /// Those of the first films on home computers, and Flash's of screens: see [`crate::old`].
     Old,
     #[cfg(feature = "h264")]
     H264,
@@ -85,7 +90,10 @@ impl Codec {
             b"dvc " | b"dvcp" | b"dvpp" | b"dv5n" | b"dv5p" | b"dv50" => Some(Self::Dv),
             // As cameras for everybody had it; and with two fields, of Apple's and Avid's programs.
             b"jpeg" | b"mjpa" | b"mjpb" | b"avdj" => Some(Self::Jpeg),
-            b"cvid" | b"cram" | b"msvc" | b"mrle" | b"rle " | b"rpza" | b"smc " => Some(Self::Old),
+            b"hfyu" | b"ffvh" => Some(Self::Huff),
+            b"ffv1" => Some(Self::Ffv1),
+            b"cvid" | b"cram" | b"msvc" | b"mrle" | b"rle " | b"rpza" | b"smc " | b"fsv1"
+            | b"fsv2" => Some(Self::Old),
             #[cfg(feature = "h264")]
             b"avc1" | b"avc3" => Some(Self::H264),
             #[cfg(feature = "hevc")]
@@ -123,6 +131,8 @@ impl Codec {
             | Self::ProRes
             | Self::Dv
             | Self::Jpeg
+            | Self::Huff
+            | Self::Ffv1
             | Self::Old => false,
         }
     }
@@ -130,7 +140,7 @@ impl Codec {
     /// Whether each picture stands alone and takes a thread some time, so that several are best made at once. (Those of `ProRes` have parts for that, and
     /// DV takes little.)
     pub(crate) fn is_made_beside(self) -> bool {
-        self == Self::Jpeg
+        matches!(self, Self::Jpeg | Self::Huff)
     }
 
     /// How many frames are needed at once at the most: those that one can be made of, and that one.
@@ -139,8 +149,10 @@ impl Codec {
             Self::Av1 => 9,
             Self::Mpeg | Self::Mpeg4 | Self::Flash | Self::Real | Self::Theora | Self::Vp6 => 3,
             Self::Vp8 | Self::Vp9 => 4,
-            Self::Old => 2,
-            Self::ProRes | Self::Dv | Self::Jpeg => 1,
+            Self::Ffv1 => 2,
+            // Flash's second may need the last whole one too.
+            Self::Old => 3,
+            Self::ProRes | Self::Dv | Self::Jpeg | Self::Huff => 1,
             #[cfg(feature = "h264")]
             Self::H264 => 17,
             #[cfg(feature = "hevc")]
@@ -224,6 +236,8 @@ impl Codec {
             Self::ProRes => Ok(Run::Alone(Box::new(Alone::prores(max_pixels, threads)))),
             Self::Dv => Ok(Run::Alone(Box::new(Alone::dv(max_pixels)))),
             Self::Jpeg => Ok(Run::Alone(Box::new(Alone::jpeg(track, max_pixels, threads)))),
+            Self::Huff => Ok(Run::Alone(Box::new(Alone::huff(track, max_pixels, threads)?))),
+            Self::Ffv1 => Ok(Run::Ffv1(Box::new(Ffv1::new(track, max_pixels, threads)?))),
             Self::Old => Ok(Run::Old(Box::new(Old::new(track, max_pixels)?))),
             #[cfg(feature = "h264")]
             Self::H264 => {
@@ -296,6 +310,7 @@ why!(paranoid_vp9::Error);
 why!(paranoid_prores::Error);
 why!(paranoid_mjpeg::Error);
 why!(paranoid_oldvideo::Error);
+why!(paranoid_lossless::Error);
 #[cfg(feature = "h264")]
 why!(paranoid_h264::Error);
 #[cfg(feature = "hevc")]
@@ -351,6 +366,7 @@ pub(crate) enum Run {
     Vp9(Box<paranoid_vp9::Run>),
     /// Those whose pictures each stand alone.
     Alone(Box<Alone>),
+    Ffv1(Box<Ffv1>),
     Old(Box<Old>),
     #[cfg(feature = "h264")]
     H264(Box<paranoid_h264::Run>),
@@ -378,6 +394,7 @@ macro_rules! each {
             Self::Vp8($run) => $does,
             Self::Vp9($run) => $does,
             Self::Alone($run) => $does,
+            Self::Ffv1($run) => $does,
             Self::Old($run) => $does,
             #[cfg(feature = "h264")]
             Self::H264($run) => $does,
@@ -435,6 +452,7 @@ impl Run {
             | Self::Theora(_)
             | Self::Vp6(_)
             | Self::Vp8(_)
+            | Self::Ffv1(_)
             | Self::Old(_) => {}
             Self::Alone(run) => run.read_ahead(pictures),
             #[cfg(feature = "chip")]
@@ -473,6 +491,7 @@ impl Run {
             | Self::Vp8(_)
             | Self::Vp9(_)
             | Self::Alone(_)
+            | Self::Ffv1(_)
             | Self::Old(_) => Some(sample),
             #[cfg(feature = "h264")]
             Self::H264(run) => run.place(sample),
@@ -556,6 +575,9 @@ impl Run {
             Self::Alone(run) => {
                 run.picture_told(sample, data, stop, worth, each).map(|own| own.map(Picture::Alone))
             }
+            Self::Ffv1(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Lossless)),
             Self::Old(run) => {
                 run.picture_told(sample, data, stop, worth, each).map(|own| own.map(Picture::Old))
             }
@@ -636,6 +658,7 @@ pub(crate) enum Picture {
     Vp8(paranoid_vp8::Picture),
     Vp9(paranoid_vp9::Picture),
     Alone(Arc<Made>),
+    Lossless(Stored),
     Old(Split),
     #[cfg(feature = "h264")]
     /// Where it was decoded, so that nothing is copied. The run cannot use its memory again until it is let go of.
@@ -732,6 +755,7 @@ impl Picture {
             Self::Vp8(own) => of_vp8(own, colour),
             Self::Vp9(own) => of_vp9(own, colour),
             Self::Alone(own) => own.to_paint(colour),
+            Self::Lossless(own) => own.to_paint(colour),
             Self::Old(own) => Ok(own.to_paint(colour)),
             #[cfg(feature = "h264")]
             Self::H264(own) => of_still_h264(own, colour),
