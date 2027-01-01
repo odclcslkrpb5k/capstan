@@ -1080,6 +1080,13 @@ fn films_from_before_vc1_are_as_exact() {
             include_str!("../films/mp43.light.hex"),
             (64, 48),
         ),
+        // As FFmpeg copies it into Matroska, where it has a name of its own.
+        (
+            "mp43.mkv",
+            include_str!("../films/mp43.mkv.hex"),
+            include_str!("../films/mp43.light.hex"),
+            (64, 48),
+        ),
         (
             "wmv1.wmv",
             include_str!("../films/wmv1.wmv.hex"),

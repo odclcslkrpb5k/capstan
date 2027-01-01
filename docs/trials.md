@@ -902,3 +902,22 @@ made again, for which the helper had to end a frame that it was decoding ahead. 
 
 `startup.rs` itself had a mistake. In some rounds it saw no picture for 20 seconds, though there was one: the window had the same number as that of the player before, which the X server had not yet
 forgotten. It waits until that is gone now.
+
+## Slices of H.264 and rows of HEVC, read at once (2027-01-01)
+
+**Question:** what does it bring that paranoid-codecs `c073c99` reads the slices of an H.264 picture at once, and the rows of a key picture of HEVC where the film has an entry for each
+(`entropy_coding_sync`)?
+
+**Answer: the first picture of an H.264 film of four slices comes in about half the time. A jump into the middle of a film gains little**, as most of its time goes into the pictures
+between the key picture and the wanted one. `measure`, painted at 1920x1080 on a desktop with an i7-6700T, of which 4 threads were given, load 3 to 4, the helper for any processor, one
+run each, before and then after. Films of 8 s at 1080p with noise in them, a key picture every 50, H.264 at 20 Mbit a second and HEVC at 12. Of 12 each; ms, median / p95:
+
+| Film | First picture at the beginning, before | after | Exact seek, before | after |
+|---|---|---|---|---|
+| H.264, four slices | 183 / 236 | 97 / 99 | 390 / 904 | 374 / 786 |
+| H.264, one slice | 178 / 185 | 169 / 176 | 410 / 1013 | 385 / 953 |
+| HEVC, with entries for rows | 157 / 178 | 161 / 174 | 203 / 450 | 173 / 387 |
+| HEVC, without | 152 / 172 | 158 / 183 | 123 / 305 | 124 / 271 |
+
+The films of one slice and without entries can gain nothing from this, so what differs in their lines is chance: about as much as in the seeks of the others. With 12 of each the p95 is the
+slowest one.
