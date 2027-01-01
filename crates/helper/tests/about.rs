@@ -187,6 +187,18 @@ fn what_is_no_film_or_not_there_has_a_reason() {
     assert_eq!(own, Err(Why::Said(Reason::Unreadable)));
 }
 
+/// Sold films and music are mostly locked. That is no damage, and no codec that is missing here.
+#[test]
+fn what_is_encrypted_is_called_so() {
+    let mut film = bytes(include_str!("../films/eac3.mp4.hex"));
+    let at = film.windows(4).position(|own| own == b"ec-3").unwrap();
+    for name in [b"enca", b"drms"] {
+        film[at..at + 4].copy_from_slice(name);
+        let text = told("locked.mp4", &film).unwrap();
+        assert!(text.contains("encrypted, and cannot be played"), "{text}");
+    }
+}
+
 #[test]
 fn a_list_says_which_files_it_has() {
     let read = |name: &str, bytes: &[u8]| {

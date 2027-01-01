@@ -406,3 +406,9 @@ plant_key_pictures_of_screens_not_told() { sed -i 's/^        self.run.push_told
 plant_end_of_a_heavy_picture_not_looked_for() { sed -i 's/^            if !self.index.read_on()? {$/            if self.index.is_long() || !self.index.read_on()? {/' crates/helper/src/film.rs; }
 plant_parts_in_the_colours_of_the_first() { sed -i 's/let colours = own.palette.to_vec();$/let colours = event.objects().next()?.palette.to_vec();/' crates/helper/src/texts.rs; }
 plant_vc1_settings_of_mp4_not_read() { sed -i 's/track.setup(\*b"priv").or_else(|| track.setup(\*b"dvc1"))/track.setup(*b"priv").or_else(|| track.setup(*b"dvcC"))/' crates/helper/src/codec.rs; }
+plant_encrypted_sound_not_known() { sed -i 's/^        b"enca" | b"encv" | b"drms" | b"drmi" => /        b"encv" | b"drmi" => /' crates/helper/src/about.rs; }
+plant_headers_of_mpeg_in_packets_not_read() { sed -i '/^fn mpeg(/,/^}/s/track.setup(\*b"priv")/track.setup(*b"none")/' crates/helper/src/codec.rs; }
+plant_headers_of_mpeg4_in_packets_not_read() { sed -i 's/track.setup(\*b"esds").or_else(|| track.setup(\*b"priv"))/track.setup(*b"esds").or_else(|| track.setup(*b"none"))/' crates/helper/src/codec.rs; }
+plant_settings_of_wmv8_not_read() { sed -i '/^fn before_vc1(/,/^}/s/track.setup(\*b"priv")/track.setup(*b"none")/' crates/helper/src/codec.rs; }
+plant_nothing_in_place_of_an_unknown_picture() { sed -i 's/^        let seen = self.in_its_place(&stretch, number);$/        let seen = self.in_its_place(\&stretch, number).max(number);/' crates/helper/src/film.rs; }
+plant_beginnings_of_wmv8_by_the_file() { sed -i 's/^        if matches!(self, Self::BeforeVc1(_)) {$/        if matches!(self, Self::BeforeVc1(Version::First)) {/' crates/helper/src/codec.rs; }

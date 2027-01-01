@@ -606,9 +606,10 @@ impl<'a> Film<'a> {
         }
         stretch.run.read_ahead(begun);
         let (worth, first) = (self.worth(), stretch.first);
-        let (frames, since) = (stretch.left(number).unwrap_or(0), Instant::now());
+        let seen = self.in_its_place(&stretch, number);
+        let (frames, since) = (stretch.left(seen).unwrap_or(0), Instant::now());
         let made = stretch.picture(
-            number.saturating_sub(first),
+            seen.saturating_sub(first),
             stop,
             |own| worth.of(first, own),
             // Once for each frame, so this is progress, and not only a sign of life.
@@ -621,6 +622,8 @@ impl<'a> Film<'a> {
         self.keep(stretch);
         let is_of_two =
             wish.which != Which::Soon && made.as_ref().is_ok_and(Picture::is_of_two_times);
+        // One that stands in another's place has its halves behind it.
+        let is_of_two = is_of_two && seen == number;
         self.two_times = is_of_two.then_some(number);
         let (from, until, is_later) = self.times_at(number, &sample, at);
         match made {
@@ -630,6 +633,21 @@ impl<'a> Film<'a> {
             Err(None) => Ok(None),
             Err(Some(reason)) => Err(reason),
         }
+    }
+
+    /// The sample itself, or if it has no picture that can be had, the last one before it that has one: as long as nothing new can be seen, the old is. That is
+    /// one that is damaged, or of a kind that its decoder does not know, as some of Windows Media Video 8. Itself too if there is none.
+    fn in_its_place(&self, stretch: &Stretch, number: usize) -> usize {
+        let mut own = number;
+        for _ in 0..LOOK {
+            if stretch.left(own).is_some() {
+                return own;
+            }
+            let before = self.beside(own, true).filter(|before| self.is_in(stretch, *before));
+            let Some(before) = before else { break };
+            own = before;
+        }
+        number
     }
 
     /// What can be said of wishes while [`Self::ahead`] works, after a picture that was the answer to one.
@@ -1032,7 +1050,7 @@ impl<'a> Film<'a> {
     /// The last sample up to one where decoding can begin. One below `least` is not looked for: then
     /// it is the one before `least`, or the first of all.
     fn begin(&self, wanted: usize, least: usize) -> Result<usize, Reason> {
-        if self.codec == Codec::Old {
+        if self.codec.is_asked_where_it_begins() {
             return self.begin_read(wanted, least);
         }
         if let Some(mut first) = self.index.film().begin(self.track, wanted) {
@@ -1060,7 +1078,7 @@ impl<'a> Film<'a> {
         Ok(least.saturating_sub(1))
     }
 
-    /// [`Self::begin`] for old codecs, whose files say of samples that need others that decoding can begin there: those are read, and tell it themselves.
+    /// [`Self::begin`] for codecs whose files cannot be believed: the samples where decoding is said to begin are read, and tell it themselves.
     fn begin_read(&self, wanted: usize, least: usize) -> Result<usize, Reason> {
         let mut until = wanted;
         loop {

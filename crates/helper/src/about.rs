@@ -766,6 +766,12 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"hfyu" => "HuffYUV, lossless",
         b"ffvh" => "HuffYUV of FFmpeg, lossless",
         b"theo" => "Theora",
+        b"mpg4" | b"mp41" | b"div1" => "MS-MPEG4, version 1",
+        b"mp42" | b"div2" => "MS-MPEG4, version 2",
+        b"mp43" | b"div3" | b"div4" | b"div5" | b"div6" | b"ap41" | b"col0" | b"col1" | b"mpg3"
+        | b"dvx3" => "MS-MPEG4, version 3, or DivX 3",
+        b"wmv1" => "Windows Media Video 7",
+        b"wmv2" => "Windows Media Video 8",
         b"wmv3" => "Windows Media Video 9, VC-1",
         b"wvc1" | b"vc-1" => "VC-1",
         b"ac-3" => "AC-3, Dolby Digital",
@@ -815,6 +821,8 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"mp4s" => "pictures of text, as DVDs have them",
         b"pgs " => "pictures of text, as Blu-rays have them",
         b"dvbs" => "pictures of text, as broadcasts have them",
+        // ISO/IEC 14496-12, 8.12, and the names that films from iTunes have: whatever it is, it needs a key.
+        b"enca" | b"encv" | b"drms" | b"drmi" => "encrypted, and cannot be played",
         _ => "not known here",
     }
 }

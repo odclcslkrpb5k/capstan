@@ -11,6 +11,8 @@ use capstan_paint::{Colour, Fields, Place, Plane, Samples};
 use capstan_paint::{Row, Rows};
 use capstan_talk::{LONGEST_SIDE, Reason};
 use paranoid_film::Track;
+#[cfg(feature = "vc1")]
+use paranoid_vc1::older::Version;
 
 use crate::alone::{Alone, Made};
 #[cfg(feature = "chip")]
@@ -68,6 +70,9 @@ pub(crate) enum Codec {
     Wmv9,
     #[cfg(feature = "vc1")]
     Vc1,
+    /// What Microsoft had before it: MS-MPEG4, whose third version is known as `DivX` 3 too, and Windows Media Video 7 and 8.
+    #[cfg(feature = "vc1")]
+    BeforeVc1(Version),
 }
 
 impl Codec {
@@ -104,6 +109,9 @@ impl Codec {
             b"wmv3" => Some(Self::Wmv9),
             #[cfg(feature = "vc1")]
             b"wvc1" | b"vc-1" => Some(Self::Vc1),
+            // These have many names, all of which their decoder knows.
+            #[cfg(feature = "vc1")]
+            own if Version::of(*own).is_some() => Version::of(*own).map(Self::BeforeVc1),
             _ => None,
         }
     }
@@ -134,6 +142,8 @@ impl Codec {
             | Self::Huff
             | Self::Ffv1
             | Self::Old => false,
+            #[cfg(feature = "vc1")]
+            Self::BeforeVc1(_) => false,
         }
     }
 
@@ -141,6 +151,16 @@ impl Codec {
     /// DV takes little.)
     pub(crate) fn is_made_beside(self) -> bool {
         matches!(self, Self::Jpeg | Self::Huff)
+    }
+
+    /// Whether samples are asked themselves if decoding can begin there, whatever the file says. With old codecs it says so of samples that need others; and with
+    /// Windows Media Video 8 of some that their decoder does not know, after which what was seen before them is nearer than nothing.
+    pub(crate) fn is_asked_where_it_begins(self) -> bool {
+        #[cfg(feature = "vc1")]
+        if matches!(self, Self::BeforeVc1(_)) {
+            return true;
+        }
+        self == Self::Old
     }
 
     /// How many frames are needed at once at the most: those that one can be made of, and that one.
@@ -161,6 +181,8 @@ impl Codec {
             Self::LaterReal => 3,
             #[cfg(feature = "vc1")]
             Self::Wmv9 | Self::Vc1 => 3,
+            #[cfg(feature = "vc1")]
+            Self::BeforeVc1(_) => 2,
         }
     }
 
@@ -178,22 +200,8 @@ impl Codec {
                     paranoid_av1::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
                 Ok(Run::Av1(Box::new(paranoid_av1::Run::new(limits).on_threads(threads))))
             }
-            Self::Mpeg => {
-                let limits =
-                    paranoid_mpeg2::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
-                Ok(Run::Mpeg(Box::new(paranoid_mpeg2::Run::new(limits).on_threads(threads))))
-            }
-            Self::Mpeg4 => {
-                let limits =
-                    paranoid_mpeg4::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
-                // It has no use for more than one thread.
-                let mut run = paranoid_mpeg4::Run::new(limits);
-                if let Some(own) = track.setup(*b"esds") {
-                    // Its samples may say it better, and mostly say it all again.
-                    run.setup(own).unwrap_or_default();
-                }
-                Ok(Run::Mpeg4(Box::new(run)))
-            }
+            Self::Mpeg => Ok(mpeg(track, max_pixels, threads)),
+            Self::Mpeg4 => Ok(mpeg4(track, max_pixels)),
             Self::Flash => {
                 let limits =
                     paranoid_mpeg4::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
@@ -273,8 +281,31 @@ impl Codec {
             Self::LaterReal => later_real(track, max_pixels),
             #[cfg(feature = "vc1")]
             Self::Wmv9 | Self::Vc1 => windows(self, track, max_pixels),
+            #[cfg(feature = "vc1")]
+            Self::BeforeVc1(version) => before_vc1(version, track, max_pixels),
         }
     }
+}
+
+/// A decoder of MPEG-1 and MPEG-2. Its samples may say their headers better than what the film has apart from them, and mostly say them all again; but some
+/// films have them only once.
+fn mpeg(track: &Track, max_pixels: u64, threads: NonZeroUsize) -> Run {
+    let limits = paranoid_mpeg2::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+    let mut run = paranoid_mpeg2::Run::new(limits).on_threads(threads);
+    if let Some(own) = track.setup(*b"priv") {
+        run.setup(own).unwrap_or_default();
+    }
+    Run::Mpeg(Box::new(run))
+}
+
+/// A decoder of MPEG-4, whose headers are as those of [`mpeg`]: in a box of MP4, or as they are. It has no use for more than one thread.
+fn mpeg4(track: &Track, max_pixels: u64) -> Run {
+    let limits = paranoid_mpeg4::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+    let mut run = paranoid_mpeg4::Run::new(limits);
+    if let Some(own) = track.setup(*b"esds").or_else(|| track.setup(*b"priv")) {
+        run.setup(own).unwrap_or_default();
+    }
+    Run::Mpeg4(Box::new(run))
 }
 
 /// Errors of all decoders, as what the player is told. None is that the picture is wanted no more.
@@ -348,6 +379,17 @@ fn windows(codec: Codec, track: &Track, max_pixels: u64) -> Result<Run, Reason> 
     Ok(Run::Vc1(Box::new(run)))
 }
 
+/// A decoder of what Windows had before. Its pictures do not say how large they are, and it has no use for more than one thread.
+#[cfg(feature = "vc1")]
+fn before_vc1(version: Version, track: &Track, max_pixels: u64) -> Result<Run, Reason> {
+    let limits = paranoid_vc1::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+    // Only the last version needs it, and says so itself.
+    let setup = track.setup(*b"priv").unwrap_or_default();
+    let run = paranoid_vc1::older::Run::new(version, track.size, setup, limits)
+        .map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+    Ok(Run::BeforeVc1(Box::new(run)))
+}
+
 /// What is still to be decoded for a picture.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Needs {
@@ -381,6 +423,8 @@ pub(crate) enum Run {
     Real(Box<paranoid_realvideo::Run>),
     #[cfg(feature = "vc1")]
     Vc1(Box<paranoid_vc1::Run>),
+    #[cfg(feature = "vc1")]
+    BeforeVc1(Box<paranoid_vc1::older::Run>),
 }
 
 /// The same for each decoder.
@@ -409,6 +453,8 @@ macro_rules! each {
             Self::Real($run) => $does,
             #[cfg(feature = "vc1")]
             Self::Vc1($run) => $does,
+            #[cfg(feature = "vc1")]
+            Self::BeforeVc1($run) => $does,
         }
     };
 }
@@ -463,7 +509,7 @@ impl Run {
             #[cfg(feature = "realvideo")]
             Self::Real(_) => {}
             #[cfg(feature = "vc1")]
-            Self::Vc1(_) => {}
+            Self::Vc1(_) | Self::BeforeVc1(_) => {}
         }
     }
 
@@ -506,6 +552,8 @@ impl Run {
             Self::Real(run) => run.place(sample),
             #[cfg(feature = "vc1")]
             Self::Vc1(run) => run.place(sample),
+            #[cfg(feature = "vc1")]
+            Self::BeforeVc1(_) => Some(sample),
         }
     }
 
@@ -609,6 +657,11 @@ impl Run {
                 .map_err(Why::why),
             #[cfg(feature = "vc1")]
             Self::Vc1(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Vc1))
+                .map_err(Why::why),
+            #[cfg(feature = "vc1")]
+            Self::BeforeVc1(run) => run
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Vc1))
                 .map_err(Why::why),

@@ -165,6 +165,9 @@ fn films_in_packets_have_their_pictures_too() {
         ("mpeg2.ts", include_str!("../films/mpeg2.ts.hex")),
         ("mpeg2.mpg", include_str!("../films/mpeg2.mpg.hex")),
         ("mpeg4.ts", include_str!("../films/mpeg4.ts.hex")),
+        // Their headers come only once, before the first picture.
+        ("mpeg2-once.ts", include_str!("../films/mpeg2-once.ts.hex")),
+        ("mpeg4-once.ts", include_str!("../films/mpeg4-once.ts.hex")),
         ("mpeg1.mpg", include_str!("../films/mpeg1.mpg.hex")),
         ("bare.m2v", include_str!("../films/bare.m2v.hex")),
         #[cfg(feature = "h264")]
@@ -959,6 +962,8 @@ fn films_of_vc1_are_as_exact() {
     // the first picture.
     let mp4 = bytes(include_str!("../films/wvc1.mp4.hex"));
     let packets = bytes(include_str!("../films/wvc1.ts.hex"));
+    // Here they come only once.
+    let once = bytes(include_str!("../films/wvc1-once.ts.hex"));
     let asf = bytes(include_str!("../films/wmv3.wmv.hex"));
     let exact: fn(u64) -> u64 = begins;
     let rounded: fn(u64) -> u64 = |own| (begins(own) + 500_000) / 1_000_000 * 1_000_000;
@@ -970,6 +975,7 @@ fn films_of_vc1_are_as_exact() {
         ("wvc1.avi", wvc1.clone(), advanced(false), (70, 68), exact),
         ("wvc1.mp4", mp4, advanced(true), (70, 68), exact),
         ("wvc1.ts", packets, advanced(false), (70, 68), counted),
+        ("wvc1-once.ts", once, advanced(false), (70, 68), counted),
     ] {
         let player = Player::new(&folder.film(name, &film));
         let length = Offset::from_nanos(begins(u64::try_from(lights.len()).unwrap()));
@@ -1047,6 +1053,91 @@ fn later_films_of_real_are_as_exact() {
         let wanted = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 4, 1, 8, 2, 10, 0];
         has_the_lights(&player, name, (64, 48), (&times, &all), &wanted);
     }
+}
+
+/// What Microsoft had before VC-1: MS-MPEG4, for whose first version no encoder is at hand, so that its film is by lot, and Windows Media Video 7 and 8. What `FFmpeg`
+/// makes of them is beside them: how light each picture is, in parts of 8 by 8.
+#[test]
+#[cfg(feature = "vc1")]
+fn films_from_before_vc1_are_as_exact() {
+    let folder = Folder::new("before-vc1");
+    for (name, film, light, size) in [
+        (
+            "mpg4.avi",
+            include_str!("../films/mpg4.avi.hex"),
+            include_str!("../films/mpg4.light.hex"),
+            (56, 32),
+        ),
+        (
+            "mp42.avi",
+            include_str!("../films/mp42.avi.hex"),
+            include_str!("../films/mp42.light.hex"),
+            (64, 48),
+        ),
+        (
+            "mp43.avi",
+            include_str!("../films/mp43.avi.hex"),
+            include_str!("../films/mp43.light.hex"),
+            (64, 48),
+        ),
+        (
+            "wmv1.wmv",
+            include_str!("../films/wmv1.wmv.hex"),
+            include_str!("../films/wmv1.light.hex"),
+            (64, 48),
+        ),
+        (
+            "wmv2.wmv",
+            include_str!("../films/wmv2.wmv.hex"),
+            include_str!("../films/wmv2.light.hex"),
+            (64, 48),
+        ),
+    ] {
+        let player = Player::new(&folder.film(name, &bytes(film)));
+        let Event::Film { size: own, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(own, Size::new(size.0, size.1).unwrap(), "{name}");
+        let light = bytes(light);
+        let parts = usize::try_from(size.0 * size.1 / 64).unwrap();
+        let all: Vec<_> = light.chunks(parts).collect();
+        let times: Vec<_> =
+            (0..all.len()).map(|own| u64::try_from(own).unwrap() * 100_000_000).collect();
+        // Forwards, back, and across.
+        let count = all.len();
+        let across = (0..count).map(|own| own * 5 % count);
+        let wanted: Vec<_> = (0..count).chain((0..count).rev()).chain(across).collect();
+        has_the_lights(&player, name, size, (&times, &all), &wanted);
+    }
+}
+
+/// Windows Media Video 8 has a second kind of pictures that are made of nothing else, which their decoder does not know. The last one before it is seen in its
+/// place, and those that are made of it are made of that one.
+#[test]
+#[cfg(feature = "vc1")]
+fn a_picture_of_an_unknown_kind_does_not_end_the_film() {
+    /// What the first picture of the second group begins with: that it is made of nothing else, seven bits that do not matter, five of its scale, and then the
+    /// one that says which kind it is.
+    const BEGINS: [u8; 4] = [0x00, 0x20, 0x5C, 0x02];
+    const KIND: u8 = 0b100;
+    let folder = Folder::new("other-kind");
+    let mut film = bytes(include_str!("../films/wmv2.wmv.hex"));
+    let at = film.windows(4).position(|own| own == BEGINS).unwrap();
+    film[at + 1] |= KIND;
+    let player = Player::new(&folder.film("other.wmv", &film));
+    let Event::Film { .. } = player.hear() else { panic!("no film") };
+    let size = (64, 48);
+    // The seventh is of that kind. (Asked for first too, when nothing before it was read yet.)
+    let seen: Vec<_> = (1..)
+        .zip([6, 5, 6, 7, 11, 6])
+        .map(|(number, picture)| {
+            let at = picture * 100_000_000;
+            player.want(number, at, Which::Exact, size);
+            let (pixels, from, _) = player.picture(number, size);
+            assert_eq!(from, at);
+            pixels
+        })
+        .collect();
+    assert!([0, 2, 5].iter().all(|own| seen[*own] == seen[1]));
+    assert!(seen[3] != seen[1] && seen[4] != seen[3]);
 }
 
 /// VP6 as each kind of file has it: three pictures of 48 by 32, by lot, of paranoid-codecs' making. Flash says before each that 8 columns and 8 rows are to be left out, and
