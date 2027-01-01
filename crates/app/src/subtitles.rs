@@ -597,9 +597,15 @@ mod tests {
     /// On the screen that is only seen for certain where there is something: right after a jump there is nothing for a moment in any case.
     #[test]
     fn of_a_picture_only_what_is_forced_is_kept() {
-        let part = |at, is_forced| Part { at: (at, 0), size: (1, 1), is_forced, dots: vec![0] };
+        let part = |at, is_forced| Part {
+            at: (at, 0),
+            size: (1, 1),
+            is_forced,
+            colours: vec![[9; 4]],
+            dots: vec![0],
+        };
         let parts = vec![part(1, false), part(2, true), part(3, false)];
-        let own = only_forced(Drawing { frame: (9, 9), colours: vec![[9; 4]], parts });
+        let own = only_forced(Drawing { frame: (9, 9), parts });
         assert_eq!(own.parts, [part(2, true)]);
         assert_eq!(only_forced(Drawing { parts: vec![part(1, false)], ..own }).parts, []);
     }
@@ -641,11 +647,11 @@ mod tests {
     fn a_picture_is_seen_from_its_beginning_until_the_next() {
         let drawing = |wide: u16| Drawing {
             frame: (160, 90),
-            colours: vec![[9; 4]],
             parts: vec![Part {
                 at: (1, 2),
                 size: (wide, 1),
                 is_forced: false,
+                colours: vec![[9; 4]],
                 dots: vec![0; wide.into()],
             }],
         };

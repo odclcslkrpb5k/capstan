@@ -400,16 +400,17 @@ fn drawing(event: &Event<'_>) -> Option<Drawing> {
             dots.extend(row);
         }
         let (at, size) = ((word(own.x)?, word(own.y)?), (word(own.width)?, word(own.height)?));
-        Some(Part { at, size, is_forced: own.is_forced, dots })
+        let colours = own.palette.to_vec();
+        Some(Part { at, size, is_forced: own.is_forced, colours, dots })
     };
     let parts = event.objects().map(part).collect::<Option<Vec<_>>>()?;
     let frame = (word(event.canvas.0)?, word(event.canvas.1)?);
-    (!parts.is_empty()).then(|| Drawing { frame, colours: event.palette.to_vec(), parts })
+    (!parts.is_empty()).then_some(Drawing { frame, parts })
 }
 
 /// None for one of a kind that is not known.
 fn decoder(track: &Track) -> Option<Speller> {
-    if matches!(&track.codec, b"pgs " | b"mp4s") {
+    if matches!(&track.codec, b"pgs " | b"mp4s" | b"dvbs") {
         let limits = pictures::Limits {
             side: LONGEST_FRAME.into(),
             pixels: MOST_DOTS,

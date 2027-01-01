@@ -11,7 +11,7 @@ capstan-helper::bin/capstan-helper 59
 capstan-helper::drawn 7
 capstan-helper::helper 53
 capstan-helper::sound 47
-capstan-helper::texts 10
+capstan-helper::texts 11
 capstan-keeper 0
 capstan-keeper-proof::about 1
 capstan-keeper-proof::bin/capstan-keeper-proof 0

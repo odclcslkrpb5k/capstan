@@ -322,7 +322,7 @@ plant_monkey_passed_not_counted() { sed -i 's/^                passed = end;/   
 plant_monkey_last_frame_too_long() { sed -i 's/|own| own.saturating_sub(shown))/|own| own.saturating_add(shown).saturating_add(1))/' crates/helper/src/sound.rs; }
 plant_monkey_wanted_frame_passed() { sed -i 's/self.place(own) <= self.wanted())/self.place(own) >= self.wanted())/' crates/helper/src/sound.rs; }
 plant_speex_not_made_ready() { sed -i 's/^const LEAD_OF_SPEEX: usize = 50;/const LEAD_OF_SPEEX: usize = 10;/' crates/helper/src/voice.rs; }
-plant_drawing_in_a_colour_that_is_not_there() { sed -i 's/usize::from(\*own) < self.colours.len())/usize::from(*own) <= self.colours.len())/' crates/talk/src/drawings.rs; }
+plant_drawing_in_a_colour_that_is_not_there() { sed -i 's/usize::from(\*dot) < own.colours.len())/usize::from(*dot) <= own.colours.len())/' crates/talk/src/drawings.rs; }
 plant_drawing_of_the_one_before() { sed -i 's/is_some_and(|own| own <= at));/is_some_and(|own| own < at));/' crates/helper/src/texts.rs; }
 plant_drawing_without_what_came_before() { sed -i 's/load(\*own, &mut bytes) && decoder.begins(&bytes));/load(*own, \&mut bytes) \&\& !bytes.is_empty());/' crates/helper/src/texts.rs; }
 plant_drawing_not_turned_with_the_film() { sed -i 's/Rect::new(below(\*place), place.x(), place.h(), place.w()),/Rect::new(below(*place), place.y(), place.h(), place.w()),/' crates/app/src/overlays.rs; }
@@ -404,3 +404,5 @@ plant_captures_not_made_beside() { sed -i 's/^        matches!(self, Self::Jpeg 
 plant_size_of_screens_by_the_file() { sed -i 's/^        if self.is_sized_by_file \&\& !data.is_empty() {$/        if self.is_sized_by_file \&\& data.is_empty() {/' crates/helper/src/old.rs; }
 plant_key_pictures_of_screens_not_told() { sed -i 's/^        self.run.push_told(data, self.is_key.take())$/        self.run.push_told(data, self.is_key.take().filter(|own| *own))/' crates/helper/src/old.rs; }
 plant_end_of_a_heavy_picture_not_looked_for() { sed -i 's/^            if !self.index.read_on()? {$/            if self.index.is_long() || !self.index.read_on()? {/' crates/helper/src/film.rs; }
+plant_parts_in_the_colours_of_the_first() { sed -i 's/let colours = own.palette.to_vec();$/let colours = event.objects().next()?.palette.to_vec();/' crates/helper/src/texts.rs; }
+plant_vc1_settings_of_mp4_not_read() { sed -i 's/track.setup(\*b"priv").or_else(|| track.setup(\*b"dvc1"))/track.setup(*b"priv").or_else(|| track.setup(*b"dvcC"))/' crates/helper/src/codec.rs; }

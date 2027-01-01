@@ -305,13 +305,13 @@ mod tests {
             Cued::Texts { number: 0, count: 1, language: None },
             Cued::Nothing(Reason::Unsupported),
             Cued::Cues { number: 9, bytes: 65_536, until: END },
-            Cued::Drawn { number: 9, bytes: 2_074_649, until: END },
+            Cued::Drawn { number: 9, bytes: 2_090_165, until: END },
         ] {
             assert_eq!(Cued::read(&own.write()), Ok(own));
         }
         let wrong = Cued::Texts { number: 2, count: 2, language };
         assert_eq!(Cued::read(&wrong.write()), Err(Malformed));
-        let wrong = Cued::Drawn { number: 9, bytes: 2_074_650, until: END };
+        let wrong = Cued::Drawn { number: 9, bytes: 2_090_166, until: END };
         assert_eq!(Cued::read(&wrong.write()), Err(Malformed));
         let wrong = Cued::Cues { number: 9, bytes: 65_537, until: END };
         assert_eq!(Cued::read(&wrong.write()), Err(Malformed));

@@ -164,6 +164,7 @@ fn films_in_packets_have_their_pictures_too() {
     let films = [
         ("mpeg2.ts", include_str!("../films/mpeg2.ts.hex")),
         ("mpeg2.mpg", include_str!("../films/mpeg2.mpg.hex")),
+        ("mpeg4.ts", include_str!("../films/mpeg4.ts.hex")),
         ("mpeg1.mpg", include_str!("../films/mpeg1.mpg.hex")),
         ("bare.m2v", include_str!("../films/bare.m2v.hex")),
         #[cfg(feature = "h264")]
@@ -904,9 +905,9 @@ fn films_out_of_order_without_times_are_as_exact() {
     }
 }
 
-/// The light of each picture in the order in which they are seen, by the decoder alone.
+/// The light of each picture in the order in which they are seen, by the decoder alone; or in the one in which they are stored.
 #[cfg(feature = "vc1")]
-fn lights(mut run: paranoid_vc1::Run, film: &[u8]) -> Vec<Vec<u8>> {
+fn lights(mut run: paranoid_vc1::Run, film: &[u8], is_stored: bool) -> Vec<Vec<u8>> {
     // After the name of the list of samples; each has a name and its length before it, and an even place.
     let mut at = film.windows(4).position(|own| own == b"movi").unwrap() + 4;
     let mut samples = Vec::new();
@@ -923,7 +924,7 @@ fn lights(mut run: paranoid_vc1::Run, film: &[u8]) -> Vec<Vec<u8>> {
     let mut all = vec![Vec::new(); samples.len()];
     for sample in 0..samples.len() {
         // The last one that others are made of has its place at the end.
-        let place = run.place(sample).unwrap_or(samples.len() - 1);
+        let place = if is_stored { sample } else { run.place(sample).unwrap_or(samples.len() - 1) };
         let own = run.picture(sample, |own| samples[own], &never).unwrap().unwrap();
         all[place].clone_from(&own.planes[0].samples);
     }
@@ -948,17 +949,27 @@ fn films_of_vc1_are_as_exact() {
     };
     let mut simple = Run::new(Limits::default());
     simple.setup_simple(&setup(&wmv3), (46, 64)).unwrap();
-    let simple = lights(simple, &wmv3);
-    let mut advanced = Run::new(Limits::default());
-    advanced.setup(&setup(&wvc1)).unwrap();
-    let advanced = lights(advanced, &wvc1);
+    let simple = lights(simple, &wmv3, false);
+    let advanced = |is_stored| {
+        let mut own = Run::new(Limits::default());
+        own.setup(&setup(&wvc1)).unwrap();
+        lights(own, &wvc1, is_stored)
+    };
+    // The same pictures, whose times these files say, and so that they are seen as they are stored. In one the description is a box, in the other it is before
+    // the first picture.
+    let mp4 = bytes(include_str!("../films/wvc1.mp4.hex"));
+    let packets = bytes(include_str!("../films/wvc1.ts.hex"));
     let asf = bytes(include_str!("../films/wmv3.wmv.hex"));
     let exact: fn(u64) -> u64 = begins;
     let rounded: fn(u64) -> u64 = |own| (begins(own) + 500_000) / 1_000_000 * 1_000_000;
+    // Counted in parts of a second of which there are 90,000: a picture of 1001/24000 s has 3753.75 of them, and what is left over is cut off.
+    let counted: fn(u64) -> u64 = |own| (own * 15_015 / 4 * 100_000).div_ceil(9);
     for (name, film, lights, size, begins) in [
         ("wmv3.avi", wmv3, simple.clone(), (46, 64), exact),
         ("wmv3.wmv", asf, simple, (46, 64), rounded),
-        ("wvc1.avi", wvc1, advanced, (70, 68), exact),
+        ("wvc1.avi", wvc1.clone(), advanced(false), (70, 68), exact),
+        ("wvc1.mp4", mp4, advanced(true), (70, 68), exact),
+        ("wvc1.ts", packets, advanced(false), (70, 68), counted),
     ] {
         let player = Player::new(&folder.film(name, &film));
         let length = Offset::from_nanos(begins(u64::try_from(lights.len()).unwrap()));
@@ -1499,6 +1510,10 @@ fn films_that_lose_nothing_are_as_exact() {
     ] {
         has_four_fields(name, &folder.film(name, &bytes(film)));
     }
+    // Colours for each sixteen pixels, and sides that are odd: the last columns and rows have none of their own.
+    let odd = bytes(include_str!("../films/lossless-huff-odd.avi.hex"));
+    let fields = [[0, 0, 255], [0, 255, 0], [255, 0, 0], [132; 3]];
+    has_fields_of("huff-odd.avi", &folder.film("huff-odd.avi", &odd), (63, 47), fields);
     // Of the same without colours, how light each is; and all of the range is used, though nothing says so.
     let grey = bytes(include_str!("../films/lossless-ffv1-grey.avi.hex"));
     has_fields("grey.avi", &folder.film("grey.avi", &grey), [[76; 3], [150; 3], [29; 3], [132; 3]]);
@@ -1561,19 +1576,30 @@ fn has_four_fields(name: &str, film: &Path) {
 }
 
 /// Three pictures of four fields of colour, which get darker by a third with each: forth and back.
-fn has_fields(name: &str, film: &Path, [first, second, third, fourth]: [[u64; 3]; 4]) {
+fn has_fields(name: &str, film: &Path, fields: [[u64; 3]; 4]) {
+    has_fields_of(name, film, (64, 48), fields);
+}
+
+/// The same of a film of another size, a little smaller.
+fn has_fields_of(
+    name: &str,
+    film: &Path,
+    size: (u32, u32),
+    [first, second, third, fourth]: [[u64; 3]; 4],
+) {
     let player = Player::new(film);
-    let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
-    assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
+    let Event::Film { size: told, .. } = player.hear() else { panic!("{name}: no film") };
+    assert_eq!(told, Size::new(size.0, size.1).unwrap(), "{name}");
+    let wide = usize::try_from(size.0).unwrap();
     for (number, picture) in (1..).zip([0, 1, 2, 1, 0, 2]) {
         let at = picture * 100_000_000;
-        player.want(number, at, Which::Exact, (64, 48));
-        let (pixels, from, _) = player.picture(number, (64, 48));
+        player.want(number, at, Which::Exact, size);
+        let (pixels, from, _) = player.picture(number, size);
         assert_eq!(from, at, "{name}");
         let light = |own: u64| u8::try_from((own * (3 - picture) + 1) / 3).unwrap();
         for (x, y, colour) in [(16, 12, first), (48, 12, second), (16, 36, third), (48, 36, fourth)]
         {
-            is_near(&pixels, y * 64 + x, colour.map(light));
+            is_near(&pixels, y * wide + x, colour.map(light));
         }
     }
 }

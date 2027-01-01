@@ -814,6 +814,7 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"wvtt" | b"webv" => "text, WebVTT",
         b"mp4s" => "pictures of text, as DVDs have them",
         b"pgs " => "pictures of text, as Blu-rays have them",
+        b"dvbs" => "pictures of text, as broadcasts have them",
         _ => "not known here",
     }
 }

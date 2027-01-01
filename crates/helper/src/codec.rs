@@ -335,7 +335,8 @@ fn later_real(track: &Track, max_pixels: u64) -> Result<Run, Reason> {
 fn windows(codec: Codec, track: &Track, max_pixels: u64) -> Result<Run, Reason> {
     let limits = paranoid_vc1::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
     let mut run = paranoid_vc1::Run::new(limits);
-    match (track.setup(*b"priv"), codec) {
+    let setup = track.setup(*b"priv").or_else(|| track.setup(*b"dvc1"));
+    match (setup, codec) {
         (Some(own), Codec::Wmv9) => run
             .setup_simple(own, track.size)
             .map_err(|error| error.why().unwrap_or(Reason::Damaged))?,

@@ -213,9 +213,9 @@ fn texts(case: &str, path: &Path, talk: &mut UnixStream) -> Done {
         }
         if case.starts_with("drawn") {
             let dots = vec![0, 1];
-            let part = Part { at: (3, 4), size: (2, 1), is_forced: false, dots };
             let colours = vec![[1, 2, 3, 4], [5, 6, 7, 8]];
-            let own = Drawing { frame: (5, 5), colours, parts: vec![part] };
+            let part = Part { at: (3, 4), size: (2, 1), is_forced: false, colours, dots };
+            let own = Drawing { frame: (5, 5), parts: vec![part] };
             bytes = write_drawing(&own).ok_or("no drawing")?;
             told = u32::try_from(bytes.len())?;
             match case {

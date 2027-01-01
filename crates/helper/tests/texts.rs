@@ -217,12 +217,56 @@ fn subtitles_of_discs_are_seen_as_they_are_meant() {
                             1
                         }];
                         assert_eq!(
-                            own.colours[usize::from(*dot)],
+                            own_part.colours[usize::from(*dot)],
                             wanted,
                             "{name} at {at}: {x}, {y}"
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+/// As ffmpeg makes them of those above, for a broadcast and in Matroska. Each part has its own colours: in the fourth
+/// second only those of the lower one are others. None is forced.
+#[test]
+fn subtitles_of_broadcasts_are_seen_too() {
+    const LOW: ((u16, u16), (u16, u16)) = ((30, 60), (40, 20));
+    const HIGH: ((u16, u16), (u16, u16)) = ((8, 4), (24, 12));
+    for (name, film) in [
+        ("dvb.ts", include_str!("../films/pictures-dvb.ts.hex")),
+        ("dvb.mkv", include_str!("../films/pictures-dvb.mkv.hex")),
+    ] {
+        let film = Film::new(name, &bytes(film));
+        let mut own = film.read(None);
+        assert!(own.listed().unwrap()[0].is_drawn, "{name}");
+        // Forth, and then back.
+        for (at, wanted, white) in [
+            (500, &[LOW][..], [255, 255]),
+            (1500, &[], [0, 0]),
+            (2500, &[LOW, HIGH], [255, 255]),
+            (3500, &[LOW, HIGH], [0, 255]),
+            (4500, &[], [0, 0]),
+            (5500, &[HIGH], [255, 255]),
+            (2500, &[LOW, HIGH], [255, 255]),
+            (500, &[LOW], [255, 255]),
+        ] {
+            let drawn = seen(&mut own, at).0;
+            let parts = drawn.iter().flat_map(|own| &own.parts);
+            let mut places: Vec<_> = parts.clone().map(|own| (own.at, own.size)).collect();
+            places.sort_by_key(|own| own.0.0);
+            places.reverse();
+            assert_eq!(places, wanted, "{name} at {at}");
+            for part in parts {
+                assert!(!part.is_forced);
+                let wide = usize::from(part.size.0);
+                let colour =
+                    |x: usize, y: usize| part.colours[usize::from(part.dots[y * wide + x])];
+                let own = colour(wide / 2, 5);
+                let white = if part.at == LOW.0 { white[0] } else { white[1] };
+                assert!(own[..3].iter().all(|own| own.abs_diff(white) <= 2), "{name}: {own:?}");
+                assert_eq!(colour(0, 0)[3], 0, "{name} at {at}");
             }
         }
     }
@@ -239,7 +283,7 @@ fn subtitles_of_dvds_are_seen_too() {
         let part = &drawn.parts[0];
         assert_eq!((part.at, part.size), (place, size), "at {at}");
         let colour =
-            |x: usize, y: usize| drawn.colours[usize::from(part.dots[y * usize::from(size.0) + x])];
+            |x: usize, y: usize| part.colours[usize::from(part.dots[y * usize::from(size.0) + x])];
         // What is within the lower of both, and in its edge.
         let (x, y) = (usize::from(size.0) - 20, usize::from(size.1) - 10);
         assert_eq!(colour(x, y), [255, 255, 255, 255], "at {at}");

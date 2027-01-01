@@ -30,7 +30,8 @@ impl Span {
     pub(crate) fn new(from: Offset, until: Offset, drawing: Option<&Drawing>) -> Self {
         let Some(own) = drawing else { return Self { from, until, ..Self::default() } };
         let parts = own.parts.iter().filter_map(|part| {
-            let colour = |dot: &u8| own.colours.get(usize::from(*dot)).copied().unwrap_or_default();
+            let colour =
+                |dot: &u8| part.colours.get(usize::from(*dot)).copied().unwrap_or_default();
             let size = Size::new(part.size.0.into(), part.size.1.into());
             let image = Image::new(size, part.dots.iter().map(colour).collect())?;
             let place = Rect::new(part.at.0.into(), part.at.1.into(), size.w(), size.h());
@@ -123,8 +124,9 @@ mod tests {
 
     /// Three dots beside each other, over three others: red, blue, clear; blue, blue, red.
     fn span(place: (u16, u16), frame: (u16, u16)) -> Span {
-        let part = Part { at: place, size: (3, 2), is_forced: false, dots: vec![1, 2, 0, 2, 2, 1] };
-        let own = Drawing { frame, colours: vec![CLEAR, RED, BLUE], parts: vec![part] };
+        let (colours, dots) = (vec![CLEAR, RED, BLUE], vec![1, 2, 0, 2, 2, 1]);
+        let part = Part { at: place, size: (3, 2), is_forced: false, colours, dots };
+        let own = Drawing { frame, parts: vec![part] };
         Span::new(at(5), at(9), Some(&own))
     }
 
