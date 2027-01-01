@@ -12,12 +12,14 @@ use std::collections::BTreeSet;
 pub(crate) struct Forward<T> {
     /// With the pixels of each.
     kept: BTreeMap<usize, Option<(T, u64)>>,
+    /// Of all of them together: counted as they come and go.
+    held: u64,
     most: u64,
 }
 
 impl<T> Forward<T> {
     pub(crate) fn new(most: u64) -> Self {
-        Self { kept: BTreeMap::new(), most }
+        Self { kept: BTreeMap::new(), held: 0, most }
     }
 
     /// Whether a sample was gone through, and its picture is there if it shows one.
@@ -38,7 +40,9 @@ impl<T> Forward<T> {
         wanted: usize,
         worth: impl Fn(usize) -> u64,
     ) -> Option<T> {
-        self.kept.insert(sample, made);
+        let pixels = made.as_ref().map_or(0, |own| own.1);
+        let before = self.kept.insert(sample, made).flatten().map_or(0, |own| own.1);
+        self.held = self.held.saturating_sub(before).saturating_add(pixels);
         let worth = |own| if own == wanted { u64::MAX } else { worth(own) };
         self.let_go_by(self.most, worth)
     }
@@ -62,8 +66,8 @@ impl<T> Forward<T> {
         all.into_iter().filter(|own| way.contains(own)).chain([wanted]).collect()
     }
 
-    pub(crate) fn held(&self) -> u64 {
-        self.kept.values().flatten().fold(0, |all, own| all.saturating_add(own.1))
+    pub(crate) const fn held(&self) -> u64 {
+        self.held
     }
 
     /// Lets go of what is worth least, until no more than so many pixels are held. Gives the last of it back, whose memory is of use for another.
@@ -77,7 +81,9 @@ impl<T> Forward<T> {
         while self.held() > pixels {
             let there = self.kept.iter().filter(|own| own.1.is_some());
             let Some(least) = there.map(|own| *own.0).min_by_key(|own| worth(*own)) else { break };
-            gone = self.kept.remove(&least).flatten().map(|own| own.0);
+            let Some((own, pixels)) = self.kept.remove(&least).flatten() else { break };
+            self.held = self.held.saturating_sub(pixels);
+            gone = Some(own);
         }
         gone
     }
@@ -130,5 +136,8 @@ mod tests {
         // A sample that shows nothing takes no room.
         own.keep(9, None, 9, |_| 0);
         assert_eq!((own.has(9), own.get(9), own.held()), (true, None, 20));
+        // One that is kept again counts once.
+        own.keep(0, Some((0, 10)), 0, |_| 0);
+        assert_eq!(own.held(), 20);
     }
 }

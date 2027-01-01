@@ -47,6 +47,9 @@ pub(crate) enum Codec {
     /// On2's, of later films of Flash and older ones in AVI.
     Vp6,
     Vp8,
+    /// `QuickTime`'s before H.264: Sorenson Video 1, and 3.
+    Svq1,
+    Svq3,
     Vp9,
     ProRes,
     /// `DNxHD` and `DNxHR`.
@@ -93,6 +96,8 @@ impl Codec {
             b"vp60" | b"vp61" | b"vp62" | b"vp6f" | b"vp6a" => Some(Self::Vp6),
             // As Matroska has them, or MP4; and as IVF does.
             b"vp08" | b"vp80" => Some(Self::Vp8),
+            b"svq1" => Some(Self::Svq1),
+            b"svq3" => Some(Self::Svq3),
             b"vp09" | b"vp90" => Some(Self::Vp9),
             b"apco" | b"apcs" | b"apcn" | b"apch" | b"ap4h" | b"ap4x" => Some(Self::ProRes),
             // By the program of Avid, and `DNxHR`.
@@ -128,7 +133,7 @@ impl Codec {
     pub(crate) fn is_out_of_order(self) -> bool {
         match self {
             // The second has pictures between others, and says when each is seen.
-            Self::Mpeg4 | Self::Real => true,
+            Self::Mpeg4 | Self::Real | Self::Svq3 => true,
             #[cfg(feature = "h264")]
             Self::H264 => true,
             #[cfg(feature = "hevc")]
@@ -143,6 +148,7 @@ impl Codec {
             | Self::Theora
             | Self::Vp6
             | Self::Vp8
+            | Self::Svq1
             | Self::Vp9
             | Self::ProRes
             | Self::Dnx
@@ -179,9 +185,15 @@ impl Codec {
     pub(crate) fn frames(self) -> u64 {
         match self {
             Self::Av1 => 9,
-            Self::Mpeg | Self::Mpeg4 | Self::Flash | Self::Real | Self::Theora | Self::Vp6 => 3,
+            Self::Mpeg
+            | Self::Mpeg4
+            | Self::Flash
+            | Self::Real
+            | Self::Theora
+            | Self::Vp6
+            | Self::Svq3 => 3,
             Self::Vp8 | Self::Vp9 => 4,
-            Self::Ffv1 => 2,
+            Self::Ffv1 | Self::Svq1 => 2,
             // Flash's second may need the last whole one too.
             Self::Old => 3,
             Self::ProRes
@@ -254,6 +266,12 @@ impl Codec {
                 // It has no use for more than one thread.
                 Ok(Run::Vp8(Box::new(paranoid_vp8::Run::new(limits))))
             }
+            Self::Svq1 => {
+                let limits =
+                    paranoid_svq1::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+                Ok(Run::Svq1(Box::new(paranoid_svq1::Run::new(limits))))
+            }
+            Self::Svq3 => svq3(track, max_pixels),
             Self::Vp9 => {
                 let limits =
                     paranoid_vp9::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
@@ -329,6 +347,15 @@ fn mpeg4(track: &Track, max_pixels: u64) -> Run {
     Run::Mpeg4(Box::new(run))
 }
 
+/// What is not in its pictures, the file has for all of them. Some have nothing.
+fn svq3(track: &Track, max_pixels: u64) -> Result<Run, Reason> {
+    let limits = paranoid_svq3::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+    let head = track.setup(*b"SMI ").unwrap_or_default();
+    let run = paranoid_svq3::Run::new(limits, track.size, head)
+        .map_err(|error| error.why().unwrap_or(Reason::Damaged))?;
+    Ok(Run::Svq3(Box::new(run)))
+}
+
 /// Errors of all decoders, as what the player is told. None is that the picture is wanted no more.
 pub(crate) trait Why {
     fn why(self) -> Option<Reason>;
@@ -358,6 +385,8 @@ why!(paranoid_mpeg4::Error);
 why!(paranoid_theora::Error);
 why!(paranoid_vp6::Error);
 why!(paranoid_vp8::Error);
+why!(paranoid_svq1::Error);
+why!(paranoid_svq3::Error);
 why!(paranoid_vp9::Error);
 why!(paranoid_prores::Error);
 why!(paranoid_dnxhd::Error);
@@ -452,6 +481,8 @@ pub(crate) enum Run {
     Theora(Box<paranoid_theora::Run>),
     Vp6(Box<vp6::Film>),
     Vp8(Box<paranoid_vp8::Run>),
+    Svq1(Box<paranoid_svq1::Run>),
+    Svq3(Box<paranoid_svq3::Run>),
     Vp9(Box<paranoid_vp9::Run>),
     /// Those whose pictures each stand alone.
     Alone(Box<Alone>),
@@ -483,6 +514,8 @@ macro_rules! each {
             Self::Theora($run) => $does,
             Self::Vp6($run) => $does,
             Self::Vp8($run) => $does,
+            Self::Svq1($run) => $does,
+            Self::Svq3($run) => $does,
             Self::Vp9($run) => $does,
             Self::Alone($run) => $does,
             Self::Ffv1($run) => $does,
@@ -561,6 +594,8 @@ impl Run {
             | Self::Theora(_)
             | Self::Vp6(_)
             | Self::Vp8(_)
+            | Self::Svq1(_)
+            | Self::Svq3(_)
             | Self::Ffv1(_)
             | Self::Old(_) => {}
             Self::Alone(run) => run.read_ahead(pictures),
@@ -593,11 +628,13 @@ impl Run {
     pub(crate) fn place(&self, sample: usize) -> Option<usize> {
         match self {
             Self::Mpeg4(run) => run.place(sample),
+            Self::Svq3(run) => run.place(sample),
             Self::Av1(_)
             | Self::Mpeg(_)
             | Self::Theora(_)
             | Self::Vp6(_)
             | Self::Vp8(_)
+            | Self::Svq1(_)
             | Self::Vp9(_)
             | Self::Alone(_)
             | Self::Ffv1(_)
@@ -678,6 +715,14 @@ impl Run {
             Self::Vp8(run) => run
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Vp8))
+                .map_err(Why::why),
+            Self::Svq1(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Svq1))
+                .map_err(Why::why),
+            Self::Svq3(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Svq3))
                 .map_err(Why::why),
             Self::Vp9(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -772,6 +817,8 @@ pub(crate) enum Picture {
     Theora(paranoid_theora::Picture),
     Vp6(paranoid_vp6::Picture),
     Vp8(paranoid_vp8::Picture),
+    Svq1(paranoid_svq1::Picture),
+    Svq3(paranoid_svq3::Picture),
     Vp9(paranoid_vp9::Picture),
     Alone(Arc<Made>),
     Lossless(Stored),
@@ -869,6 +916,14 @@ impl Picture {
             Self::Theora(own) => of_theora(own, colour),
             Self::Vp6(own) => of_vp6(own, colour),
             Self::Vp8(own) => of_vp8(own, colour),
+            Self::Svq1(own) => {
+                let planes = parts(&own.planes, |own| plane((own.width, own.height), &own.samples));
+                Ok(of_sorenson(planes?, Place::Fours, older(&colour)))
+            }
+            Self::Svq3(own) => {
+                let planes = parts(&own.planes, |own| plane((own.width, own.height), &own.samples));
+                Ok(of_sorenson(planes?, Place::Middle, older(&colour)))
+            }
             Self::Vp9(own) => of_vp9(own, colour),
             Self::Alone(own) => own.to_paint(colour),
             Self::Lossless(own) => own.to_paint(colour),
@@ -1078,6 +1133,29 @@ fn of_vp8(
         place: Place::Middle,
         fields: Fields::One,
     })
+}
+
+const fn plane((width, height): (usize, usize), samples: &[u8]) -> Plane<'_> {
+    Plane { width, height, samples: Samples::Narrow(samples) }
+}
+
+/// [`Picture::to_paint`] for a picture of Sorenson Video. It says nothing of colours. Films use all numbers,
+/// as a JPEG does; that was measured, and nothing says it of the first. Where the colours lie is a guess.
+const fn of_sorenson(
+    (light, colours): Parts<'_>,
+    place: Place,
+    colour: Colour,
+) -> capstan_paint::Picture<'_> {
+    capstan_paint::Picture {
+        light,
+        colours,
+        halved: (true, true),
+        depth: 8,
+        colour,
+        full: true,
+        place,
+        fields: Fields::One,
+    }
 }
 
 /// [`Picture::to_paint`] for a picture of VP9.

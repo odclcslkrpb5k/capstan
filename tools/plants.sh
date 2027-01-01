@@ -101,7 +101,7 @@ plant_near_says_wanted() { sed -i 's/^        let sample = self.sample(number).o
 plant_any_codec() { sed -i 's/^            _ => None,$/            _ => name.is_ascii().then_some(Self::Av1),/' "$codec"; }
 plant_wide_colours_as_narrow() { sed -i 's/9 | 10 => (2627, 593)/9 | 10 => (2125, 722)/' "$paint_colour"; }
 plant_darker_wraps() { sed -i 's/own.wrapping_shr(POINT).clamp(0, 255)/own.wrapping_shr(POINT) \& 255/' "$paint_colour"; }
-plant_colours_shifted() { sed -i 's/Some(true) => middle.saturating_sub(whole \/ 2) \/ 2,/Some(true) => (middle \/ 2).saturating_sub(whole \/ 2).max(0),/' "$paint_scale"; }
+plant_colours_shifted() { sed -i 's/Some(true) => part(middle.saturating_sub(whole \/ 2)),/Some(true) => part(middle).saturating_sub(whole \/ 2).max(0),/' "$paint_scale"; }
 plant_lines_flicker() { sed -i 's/from.checked_div(to).and_then(NonZeroUsize::new)/from.checked_div(to).and(NonZeroUsize::new(1))/' "$paint_scale"; }
 plant_panic_not_contained() { sed -i 's/panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Reason::Damaged))/panic::catch_unwind(AssertUnwindSafe(|| ())).map_or(Err(Reason::Damaged), |()| work())/' "$helper_main"; }
 plant_offset_forgotten() { sed -i 's/seeker: Seeker::new(at),/seeker: Seeker::new(Offset::from_nanos(at.nanos().min(1))),/' "$player"; }
@@ -424,3 +424,7 @@ plant_lines_of_cineform_not_cut() { sed -i 's/^        let (wide, high) = (plane
 plant_memory_of_pictures_not_left_to_others() { sed -i 's/^        self.spare = spare.clone();$/        self.spare = Spare { room: spare.room.clone(), ..Spare::default() };/' crates/helper/src/alone.rs; }
 plant_range_of_apv_not_heeded() { sed -i 's/^        full: if said == Colour::UNSAID { is_full } else { info.colour.is_full },$/        full: is_full,/' crates/helper/src/studio.rs; }
 plant_colours_of_apv_as_light_and_two() { sed -i 's/^    let said = said!(info.colour);$/    let said = Colour { matrix: 1, ..said!(info.colour) };/' crates/helper/src/studio.rs; }
+plant_kept_again_counts_twice() { sed -i 's/^        self.held = self.held.saturating_sub(before).saturating_add(pixels);$/        self.held = self.held.saturating_sub(before.min(1)).saturating_add(pixels);/' crates/helper/src/forward.rs; }
+plant_fours_of_colours_as_twos() { sed -i 's/^        let halved = if self.place == Place::Fours { 4 } else { 2 };$/        let halved = if self.place == Place::Fours { 3 } else { 2 };/' crates/paint/src/lib.rs; }
+plant_still_of_another_codec_not_passed_over() { sed -i 's/^        let wanted = self.of_its_kind(wanted);$/        let wanted = self.of_its_kind(wanted).min(wanted);/' crates/helper/src/film.rs; }
+plant_sorenson_in_the_middle_numbers() { sed -i '/^const fn of_sorenson(/,/^}$/s/^        full: true,$/        full: false,/' crates/helper/src/codec.rs; }

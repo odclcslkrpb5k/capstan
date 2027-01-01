@@ -189,6 +189,17 @@ fn films_of_studios_have_their_names() {
     has(&text, "Picture", &[("Format", "CineForm, of GoPro (CFHD)"), ("Profile", "444")]);
 }
 
+#[test]
+fn old_films_of_quicktime_have_their_names() {
+    for (film, name) in [
+        (include_str!("../films/svq3.mov.z.hex"), "Sorenson Video 3 (SVQ3)"),
+        (include_str!("../films/svq1-after-a-still.mov.z.hex"), "Sorenson Video 1 (SVQ1)"),
+    ] {
+        let film = paranoid_inflate::zlib(&bytes(film), 1 << 22).data;
+        has(&told("film.mov", &film).unwrap(), "Picture", &[("Format", name)]);
+    }
+}
+
 /// Its pictures say which of its kinds it is.
 #[test]
 fn a_film_of_dnxhr_says_which_kind_it_is() {

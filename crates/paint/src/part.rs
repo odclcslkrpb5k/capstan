@@ -57,7 +57,7 @@ fn from(at: usize, length: usize, step: usize) -> (usize, usize) {
 
 /// Paints a part of a picture as [`paint`] does all of it.
 ///
-/// It begins where a sample of its colours does, and with a row of the first of two times: up to three rows and one column of it may be left
+/// It begins where a sample of its colours does, and with a row of the first of two times: up to seven rows and three columns of it may be left
 /// out for that, and none is seen that should not be. A part that is not within the picture is of another one, and all of this one is painted.
 ///
 /// # Errors
@@ -70,8 +70,7 @@ pub fn paint_part(
     threads: NonZeroUsize,
 ) -> Result<(), Error> {
     check(picture)?;
-    let step = |is_halved: bool| if is_halved { 2 } else { 1 };
-    let steps = (step(picture.halved.0), step(picture.halved.1));
+    let steps = picture.steps();
     let times = if picture.fields == Fields::One { 1 } else { 2 };
     let (x, width) = from(part.x, part.width, steps.0);
     let (y, height) = from(part.y, part.height, steps.1.saturating_mul(times));

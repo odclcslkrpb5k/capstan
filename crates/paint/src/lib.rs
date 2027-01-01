@@ -70,6 +70,8 @@ pub enum Place {
     Corner,
     /// In the middle of all of them, as in MPEG-1.
     Middle,
+    /// The same, where what is halved is halved once more, as in old films for computers: one for 4 by 4 pixels (4:1:0).
+    Fours,
 }
 
 /// When the rows of a picture were taken.
@@ -135,6 +137,15 @@ pub struct Picture<'a> {
     pub fields: Fields,
 }
 
+impl Picture<'_> {
+    /// How many pixels have one sample of the colours, side by side and above each other.
+    fn steps(&self) -> (usize, usize) {
+        let halved = if self.place == Place::Fours { 4 } else { 2 };
+        let step = |is_halved: bool| if is_halved { halved } else { 1 };
+        (step(self.halved.0), step(self.halved.1))
+    }
+}
+
 /// Why nothing was painted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -184,18 +195,20 @@ pub fn paint(
         None => None,
     };
     let half = |own: bool, place| if own { Some(place) } else { None };
-    let across = half(picture.halved.0, picture.place);
-    let down = half(picture.halved.1, picture.place);
+    let place = if picture.place == Place::Fours { Place::Middle } else { picture.place };
+    let across = half(picture.halved.0, place);
+    let down = half(picture.halved.1, place);
+    let steps = picture.steps();
     let size = (light.width, light.height);
     let small = colours.as_ref().map_or(size, |[blue, _]| (blue.width, blue.height));
     // Between rows is where the colours of the others are, so only `Corner` moves them; and between columns those of `Middle`.
     let down = down.map(|place| place == Place::Corner);
     let across = across.map(|place| place != Place::Middle);
     let job = Job {
-        columns: Columns::new(taps(size.0, size.0, width, None)?),
-        colour_columns: Columns::new(taps(size.0, small.0, width, across)?),
-        rows: taps(size.1, size.1, height, None)?,
-        colour_rows: taps(size.1, small.1, height, down)?,
+        columns: Columns::new(taps((size.0, 1), size.0, width, None)?),
+        colour_columns: Columns::new(taps((size.0, steps.0), small.0, width, across)?),
+        rows: taps((size.1, 1), size.1, height, None)?,
+        colour_rows: taps((size.1, steps.1), small.1, height, down)?,
         mix: Mix::new(picture),
         light,
         colours,
@@ -250,8 +263,8 @@ fn check(picture: &Picture<'_>) -> Result<(), Error> {
         }
     };
     let light = &picture.light;
-    let part = |own: usize, halved: bool| if halved { own.div_ceil(2) } else { own };
-    let small = (part(light.width, picture.halved.0), part(light.height, picture.halved.1));
+    let steps = picture.steps();
+    let small = (light.width.div_ceil(steps.0), light.height.div_ceil(steps.1));
     let colours = picture.colours.iter().flatten();
     let all = colours.clone().all(|own| fits(own) && (own.width, own.height) == small);
     if fits(light) && all && (8..=12).contains(&picture.depth) {

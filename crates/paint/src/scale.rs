@@ -284,17 +284,19 @@ fn averages_of_many<T: Copy + Into<u32>>(
     Ok(())
 }
 
-/// For each of `to` pixels, where it lies among `count` samples of a plane, whose light has `light` of
-/// them. `corner` is `None` for light and for colours that are not halved. For halved ones it says
-/// whether each lies at the first of its two, and not between them.
+/// For each of `to` pixels, where it lies among `count` samples of a plane, each of which is there for `step` of the `light` samples of light.
+/// `corner` is `None` for light and for colours that are not halved. For halved ones it says whether each lies at the first of those, and not in
+/// the middle of them.
 pub(crate) fn taps(
-    light: usize,
+    (light, step): (usize, usize),
     count: usize,
     to: usize,
     corner: Option<bool>,
 ) -> Result<Vec<Tap>, Error> {
     let number = |own: usize| i64::try_from(own).map_err(|_error| Error::Room);
     let (light, last, to) = (number(light)?, count.saturating_sub(1), number(to)?);
+    let step = number(step)?;
+    let part = |own: i64| own.checked_div(step).unwrap_or(own);
     let whole = i64::from(WHOLE);
     let most = number(last)?.saturating_mul(whole);
     let mut own = Vec::new();
@@ -305,8 +307,8 @@ pub(crate) fn taps(
         let middle = middle.saturating_mul(whole).checked_div(to.saturating_mul(2)).unwrap_or(0);
         let place = match corner {
             None => middle.saturating_sub(whole / 2),
-            Some(true) => middle.saturating_sub(whole / 2) / 2,
-            Some(false) => (middle / 2).saturating_sub(whole / 2),
+            Some(true) => part(middle.saturating_sub(whole / 2)),
+            Some(false) => part(middle).saturating_sub(whole / 2),
         };
         let place = place.clamp(0, most);
         let at = usize::try_from(place.wrapping_shr(POINT)).unwrap_or(0);
@@ -455,7 +457,7 @@ mod tests {
             let cases = [(light, None, false), (small, Some(true), true)];
             for (count, corner, is_double) in cases {
                 let row: Vec<i32> = (0..40).map(|own| own * 7919 % 1021).take(count).collect();
-                let own = taps(light, count, light, corner).unwrap();
+                let own = taps((light, 2), count, light, corner).unwrap();
                 let columns = Columns::new(own.clone());
                 // A single sample can be either.
                 let is_quick = matches!(
@@ -474,7 +476,7 @@ mod tests {
     #[test]
     fn other_sizes_are_not_quick() {
         for to in [7, 9, 15, 17, 32] {
-            let own = Columns::new(taps(16, 16, to, None).unwrap());
+            let own = Columns::new(taps((16, 1), 16, to, None).unwrap());
             assert!(matches!(own, Columns::Any(_)), "{to}: {own:?}");
         }
     }

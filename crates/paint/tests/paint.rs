@@ -225,6 +225,30 @@ fn halved_colours_lie_where_they_should() {
     assert_eq!(row(Place::Middle, (true, false))[..5], between);
 }
 
+/// Colours of a quarter of the size lie in the middle of their four pixels: the second at 5.5 and the third at 9.5, so the pixels between them are an eighth,
+/// three, five and seven of the way.
+#[test]
+fn colours_of_four_by_four_lie_in_the_middle_of_them() {
+    let small = [128, 128, 228, 228].repeat(4);
+    let picture = Picture {
+        light: plane(16, 16, &[128; 256]),
+        colours: Some([plane(4, 4, &[128; 16]), plane(4, 4, &small)]),
+        halved: (true, true),
+        depth: 8,
+        colour: mixed(6),
+        full: true,
+        place: Place::Fours,
+        fields: Fields::One,
+    };
+    let mut out = [0; 256 * PIXEL];
+    paint(&picture, (16, 16), &mut out, ONE).unwrap();
+    for row in out.chunks(16 * PIXEL) {
+        let reds = row.chunks(PIXEL).map(|own| f64::from(own[2] - 128) / 1.402);
+        let eighths: Vec<_> = reds.map(|own| (own / 12.5).round()).collect();
+        assert_eq!(eighths[..10], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 3.0, 5.0, 7.0]);
+    }
+}
+
 #[test]
 fn what_does_not_fit_is_refused() {
     let good = Picture {
@@ -563,15 +587,16 @@ proptest! {
         (wide, high) in (12_usize..40, 12_usize..40),
         (left, up, right, down) in (0_usize..6, 0_usize..6, 0_usize..5, 0_usize..5),
         halved in any::<(bool, bool)>(),
-        is_two in any::<bool>(),
+        (is_two, is_fours) in any::<(bool, bool)>(),
         kind in 0..3,
         seed in any::<u16>(),
     ) {
         let numbers = |count: usize, by: u16| -> Vec<u16> {
             (0_u16..).take(count).map(|own| own.wrapping_mul(by).wrapping_add(seed) & 255).collect()
         };
-        let part = |own: usize, is_halved: bool| if is_halved { own.div_ceil(2) } else { own };
-        let small = (part(wide, halved.0), part(high, halved.1));
+        let step = |is_halved: bool| if !is_halved { 1 } else if is_fours { 4 } else { 2 };
+        let steps = (step(halved.0), step(halved.1));
+        let small = (wide.div_ceil(steps.0), high.div_ceil(steps.1));
         let all = [numbers(wide * high, 151), numbers(small.0 * small.1, 67), numbers(small.0 * small.1, 91)];
         let bytes = all.each_ref().map(|own| own.iter().map(|own| u8::try_from(*own).unwrap()).collect::<Vec<_>>());
         let widths = [wide, small.0, small.0];
@@ -590,11 +615,10 @@ proptest! {
             depth: 8,
             colour: mixed(1),
             full: false,
-            place: Place::Left,
+            place: if is_fours { Place::Fours } else { Place::Left },
             fields: if is_two { Fields::UpperFirst } else { Fields::One },
         };
         let own = Part { x: left, y: up, width: wide - left - right, height: high - up - down };
-        let steps = (if halved.0 { 2 } else { 1 }, if halved.1 { 2 } else { 1 });
         let from = (left.next_multiple_of(steps.0), up.next_multiple_of(if is_two { steps.1 * 2 } else { steps.1 }));
         prop_assume!(from.0 < wide - right && from.1 < high - down);
         let size = (wide - right - from.0, high - down - from.1);

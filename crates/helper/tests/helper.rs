@@ -1451,6 +1451,65 @@ fn colours_of_apv_are_in_their_places() {
     }
 }
 
+/// The films of `QuickTime` from 1998 on: each picture but two needs others, and of the later codec some are stored after one that is seen later.
+#[test]
+fn films_of_sorenson_are_as_exact() {
+    let folder = Folder::new("sorenson");
+    for (name, film) in [
+        ("svq1.mov", include_str!("../films/svq1.mov.z.hex")),
+        ("svq3.mov", include_str!("../films/svq3.mov.z.hex")),
+    ] {
+        let player = Player::new(&folder.film(name, &unpacked(film)));
+        let Event::Film { size, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
+        for (number, picture) in (1..).zip([3, 9, 0, 5].into_iter().chain((0..10).rev())) {
+            player.want(number, picture * 40_000_000, Which::Exact, (64, 48));
+            let (pixels, from, _) = player.picture(number, (64, 48));
+            assert_eq!(from, picture * 40_000_000, "{name}");
+            let grey = u8::try_from(40 + 16 * picture).unwrap();
+            is_near(&pixels, 24 * 64 + 32, [grey; 3]);
+        }
+    }
+}
+
+/// It has one sample of each colour for 4 by 4 pixels.
+#[test]
+fn colours_of_sorenson_1_are_in_their_places() {
+    let folder = Folder::new("svq1-colours");
+    let film = unpacked(include_str!("../films/svq1-colours.mov.z.hex"));
+    let player = Player::new(&folder.film("colours.mov", &film));
+    player.hear();
+    player.want(1, 0, Which::Exact, (64, 48));
+    let (pixels, ..) = player.picture(1, (64, 48));
+    for (x, y) in [(12, 10), (52, 10), (12, 38), (52, 38)] {
+        // By BT.601, of 127 of light: blue 90 or 160 side by side, and red 100 or 170 above each other.
+        let wanted = match (x < 32, y < 24) {
+            (true, true) => [60, 160, 88],
+            (false, true) => [184, 136, 88],
+            (true, false) => [60, 110, 186],
+            (false, false) => [184, 86, 186],
+        };
+        is_near(&pixels, y * 64 + x, wanted);
+    }
+}
+
+/// Some old films begin with a still of another codec, which our decoder cannot read: then the first picture of the film itself is there.
+#[test]
+fn a_still_of_another_codec_is_passed_over() {
+    let folder = Folder::new("still-first");
+    let film = unpacked(include_str!("../films/svq1-after-a-still.mov.z.hex"));
+    let player = Player::new(&folder.film("still.mov", &film));
+    assert!(matches!(player.hear(), Event::Film { .. }));
+    // The still is there for the first 40 ms.
+    for (number, picture) in (1..).zip([0, 1, 4, 10, 0, 7]) {
+        player.want(number, picture * 40_000_000, Which::Exact, (64, 48));
+        let (pixels, from, _) = player.picture(number, (64, 48));
+        let own = picture.max(1);
+        assert_eq!(from, own * 40_000_000);
+        is_near(&pixels, 24 * 64 + 32, [u8::try_from(40 + 16 * (own - 1)).unwrap(); 3]);
+    }
+}
+
 /// What cameras and studios put their films in: `DNxHD`, and MPEG-2 with pictures that are seen in another order than they are stored in.
 #[test]
 fn films_in_mxf_are_as_exact() {

@@ -6,10 +6,10 @@ capstan-confine 3
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 38
 capstan-graph 12
-capstan-helper::about 11
+capstan-helper::about 12
 capstan-helper::bin/capstan-helper 61
 capstan-helper::drawn 7
-capstan-helper::helper 66
+capstan-helper::helper 69
 capstan-helper::sound 47
 capstan-helper::texts 11
 capstan-keeper 0
@@ -19,7 +19,7 @@ capstan-keeper-proof::keeper 21
 capstan-keeper-proof::listener 6
 capstan-keeper-proof::speller 3
 capstan-paint 9
-capstan-paint::paint 22
+capstan-paint::paint 23
 capstan-sound 10
 capstan-sound::voice 12
 capstan-talk 10

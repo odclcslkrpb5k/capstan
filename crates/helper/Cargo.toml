@@ -61,6 +61,8 @@ paranoid-opus.workspace = true
 paranoid-pcm.workspace = true
 paranoid-realvideo = { workspace = true, optional = true }
 paranoid-vc1 = { workspace = true, optional = true }
+paranoid-svq1.workspace = true
+paranoid-svq3.workspace = true
 paranoid-theora.workspace = true
 paranoid-ape.workspace = true
 paranoid-atrac.workspace = true

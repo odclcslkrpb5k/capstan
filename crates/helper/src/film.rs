@@ -562,6 +562,7 @@ impl<'a> Film<'a> {
             Err(Some(reason)) => return Err(reason),
         };
         self.clock = None;
+        let wanted = self.of_its_kind(wanted);
         let wanted = match wish.shown.filter(|_| wish.which == Which::Soon) {
             Some(shown) => {
                 self.clock = Some((wish.at, Instant::now(), shown));
@@ -640,6 +641,32 @@ impl<'a> Film<'a> {
             Err(None) => Ok(None),
             Err(Some(reason)) => Err(reason),
         }
+    }
+
+    /// Whether a sample goes by another description than the film does, so that our decoder cannot read it: some old films of `QuickTime` begin with a still of
+    /// another codec. (The old codecs of palettes can change over.)
+    fn is_of_another_kind(&self, number: usize) -> bool {
+        let track = self.index.film().tracks().get(self.track);
+        let is_other = |sample: Sample| track.is_some_and(|own| own.form != sample.form);
+        self.codec != Codec::Old && self.sample(number).is_some_and(is_other)
+    }
+
+    /// The sample itself, or the nearest one after it, or else before it, that our decoder can read.
+    fn of_its_kind(&self, number: usize) -> usize {
+        if !self.is_of_another_kind(number) {
+            return number;
+        }
+        let nearest = |is_before| {
+            let mut own = number;
+            for _ in 0..LOOK {
+                own = self.beside(own, is_before)?;
+                if !self.is_of_another_kind(own) {
+                    return Some(own);
+                }
+            }
+            None
+        };
+        nearest(false).or_else(|| nearest(true)).unwrap_or(number)
     }
 
     /// An exact picture that somebody waits for gets all threads there are. What is played is on time without, and the nearest one in a drag is not
@@ -935,7 +962,7 @@ impl<'a> Film<'a> {
             let own = if let Shown::Sample(own) = film.at(self.track, time) { own } else { 0 };
             film.begin(self.track, own).unwrap_or(0)
         } else {
-            self.begin(self.known_at(time).unwrap_or(0), 0)?
+            self.begin(self.of_its_kind(self.known_at(time).unwrap_or(0)), 0)?
         };
         // One that is only there to decode others is not to be seen.
         let is_seen = |own: &Sample| own.shown >= self.shown.0;
@@ -1140,9 +1167,10 @@ impl<'a> Film<'a> {
         let Run::Old(run) = run else { return Ok(0) };
         run.next_is_key(film.sample(self.track, number).and_then(|own| own.begins));
         let is_first = run.len() == 0;
-        let form = |own| film.sample(self.track, own).map_or(0, |own| own.form);
-        // A decoder begins with the first description.
-        let before = number.checked_sub(1).filter(|_| !is_first).map_or(0, form);
+        // A decoder begins with the description that the track tells of.
+        let usual = film.tracks().get(self.track).map_or(0, |own| own.form);
+        let form = |own| film.sample(self.track, own).map_or(usual, |own| own.form);
+        let before = number.checked_sub(1).filter(|_| !is_first).map_or(usual, form);
         let is_other = form(number) != before;
         if is_other {
             let track = film.tracks().get(self.track).ok_or(Reason::Damaged)?;
@@ -1183,7 +1211,10 @@ impl<'a> Film<'a> {
                 return Err(None);
             }
             let mut bytes = Vec::new();
-            self.load(number, &mut bytes)?;
+            // (A sample counts, and has nothing for a decoder that it is not for.)
+            if !self.is_of_another_kind(number) {
+                self.load(number, &mut bytes)?;
+            }
             let palette = self.colour(self.index.film(), &mut stretch.run, number, stop)?;
             stretch.bytes = stretch.bytes.saturating_add(bytes.len()).saturating_add(palette);
             let with = |sum: usize, own: &Stretch| sum.saturating_add(own.bytes);

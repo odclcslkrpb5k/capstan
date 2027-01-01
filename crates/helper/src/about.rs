@@ -740,6 +740,8 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"av01" => "AV1",
         b"vp09" | b"vp90" => "VP9",
         b"vp08" | b"vp80" => "VP8",
+        b"svq1" => "Sorenson Video 1",
+        b"svq3" => "Sorenson Video 3",
         b"avc1" | b"avc3" => "H.264, AVC",
         b"hvc1" | b"hev1" => "H.265, HEVC",
         b"dvh1" | b"dvhe" => "Dolby Vision on HEVC",

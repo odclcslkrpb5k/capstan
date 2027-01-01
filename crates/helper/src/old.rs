@@ -42,7 +42,7 @@ impl Old {
         match &track.codec {
             b"FSV1" => screen(paranoid_oldvideo::Codec::Screen),
             b"FSV2" => screen(paranoid_oldvideo::Codec::Screen2),
-            _ => Self::of(&setup(track, 0)?, limits),
+            _ => Self::of(&setup(track, track.form)?, limits),
         }
     }
 
