@@ -788,6 +788,77 @@ fn sound_of_flash_is_where_the_film_has_it() {
     }
 }
 
+/// Intel Music Coder and Indeo Audio in films of Windows: a second of the tone, on both sides the same and as loud as it was made.
+#[test]
+fn sound_of_intel_is_as_high_and_as_loud_as_it_was() {
+    for (name, film, rate) in [
+        ("music.avi", include_str!("../films/tone-imc.avi.z.hex"), 11_025),
+        ("indeo.avi", include_str!("../films/tone-indeo-audio.avi.z.hex"), 22_050),
+    ] {
+        let film = Film::new(name, &paranoid_inflate::zlib(&bytes(film), 1 << 20).data);
+        let mut listener = film.listen();
+        assert_eq!(listener.track().map(|own| own.rate.get()), Ok(rate), "{name}");
+        let all = all(&mut listener);
+        let tenth = usize::try_from(rate / 10).unwrap();
+        for own in [0, 1] {
+            let tone = &side(&all, own)[tenth * 2..tenth * 7];
+            let ups = tone.windows(2).filter(|own| own[0] < 0.0 && own[1] >= 0.0).count();
+            assert!((499..=501).contains(&ups), "{name}: {ups}");
+            let most = loudest(tone);
+            assert!((most / 0.25 - 1.0).abs() < 0.1, "{name}: {most}");
+        }
+    }
+}
+
+/// An AVI of Indeo Audio with blocks by lot, for one ear, each in a chunk of its own, of which only each `apart`th tells its levels by itself.
+fn by_lot(blocks: usize, apart: usize) -> Vec<u8> {
+    const RATE: u32 = 22_050;
+    let chunk = |name: &[u8], own: &[u8]| {
+        [name, &u32::try_from(own.len()).unwrap().to_le_bytes(), own].concat()
+    };
+    let mut lot = 1u32;
+    let mut all = b"movi".to_vec();
+    for at in 0..blocks {
+        // Two bits of nothing, one for two channels, 34 in six, and whether the levels are its own. Three more choose tables, and the rest is by lot.
+        let head: u16 = 34 << 7 | u16::from(at % apart == 0) << 6;
+        let mut block = head.to_le_bytes().to_vec();
+        for _ in 2..64 {
+            // (The numbers of Numerical Recipes, of which the upper bits are good enough.)
+            lot = lot.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            block.push(lot.to_be_bytes()[0]);
+        }
+        all.extend(chunk(b"00wb", &block));
+    }
+    // What the stream is: 256 samples in a unit of 64 bytes, and so many of them in a second.
+    let mut stream = b"auds".to_vec();
+    for own in [0, 0, 0, 0, 256, RATE, 0, u32::try_from(blocks).unwrap(), 64, 0, 64, 0, 0] {
+        stream.extend(own.to_le_bytes());
+    }
+    let mut format = Vec::new();
+    format.extend([0x0402u16, 1].iter().flat_map(|own| own.to_le_bytes()));
+    format.extend([RATE, RATE / 4].iter().flat_map(|own| own.to_le_bytes()));
+    format.extend([64u16, 2, 4, 2, 0].iter().flat_map(|own| own.to_le_bytes()));
+    let stream = [b"strl".to_vec(), chunk(b"strh", &stream), chunk(b"strf", &format)].concat();
+    let heads = [b"hdrl".to_vec(), chunk(b"avih", &[0; 56]), chunk(b"LIST", &stream)].concat();
+    let own = [b"AVI ".to_vec(), chunk(b"LIST", &heads), chunk(b"LIST", &all)].concat();
+    chunk(b"RIFF", &own)
+}
+
+/// Most blocks of Intel's only tell how their levels differ from those before. Whoever jumps hears the same as whoever came there, also where the last one that
+/// tells its own is as far back as in the worst of the real films.
+#[test]
+fn sound_of_intel_is_the_same_from_anywhere() {
+    for apart in [52, 346] {
+        let film = Film::new(&format!("lot-{apart}.avi"), &by_lot(1000, apart));
+        let all = all(&mut film.listen());
+        for at in [apart / 2, apart - 1, apart, apart + 1].map(|own| own * 256 + 7) {
+            let own = film.listen().block(u64::try_from(at).unwrap()).unwrap();
+            assert!(own[..] == all[at * 2..at * 2 + own.len()], "{apart} from {at}");
+            assert!(loudest(&own) > 0.0, "{apart} from {at}");
+        }
+    }
+}
+
 /// A film of Flash says nothing of its Speex, which is wide and for one ear. The tone is there for a fifth of a second, and then not.
 #[test]
 fn a_voice_of_flash_is_where_the_film_has_it() {

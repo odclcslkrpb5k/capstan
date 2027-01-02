@@ -203,6 +203,18 @@ fn old_films_have_their_names() {
     }
 }
 
+#[test]
+fn old_sound_of_films_has_its_name() {
+    for (film, name) in [
+        (include_str!("../films/tone-imc.avi.z.hex"), "Intel Music Coder"),
+        (include_str!("../films/tone-indeo-audio.avi.z.hex"), "Indeo Audio"),
+    ] {
+        let film = paranoid_inflate::zlib(&bytes(film), 1 << 20).data;
+        let text = told("film.avi", &film).unwrap();
+        assert!(text.contains(name), "{text}");
+    }
+}
+
 /// Its pictures say which of its kinds it is.
 #[test]
 fn a_film_of_dnxhr_says_which_kind_it_is() {

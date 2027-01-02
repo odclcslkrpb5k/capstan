@@ -430,3 +430,6 @@ plant_still_of_another_codec_not_passed_over() { sed -i 's/^        let wanted =
 plant_sorenson_in_the_middle_numbers() { sed -i '/^const fn of_sorenson(/,/^}$/s/^        full: true,$/        full: false,/' crates/helper/src/codec.rs; }
 plant_still_before_the_film() { sed -i 's/film.is_whole() \&\& film.count(at) == 1;/film.is_whole() \&\& film.count(at) == 0;/' crates/helper/src/film.rs; }
 plant_indeo_with_all_numbers() { sed -i '/^const fn of_indeo(/,/^}$/s/full: false,/full: true,/' crates/helper/src/codec.rs; }
+plant_intel_looked_for_too_near() { sed -i 's/^const BACK_OF_INTEL: usize = 512;$/const BACK_OF_INTEL: usize = 64;/' crates/helper/src/voice.rs; }
+plant_indeo_audio_as_the_other() { sed -i 's/intel(track, paranoid_imc::Kind::Indeo)/intel(track, paranoid_imc::Kind::Music)/' crates/helper/src/voice.rs; }
+plant_films_of_cameras_on_four_threads() { sed -i 's/matches!(self, Self::ProRes | Self::Dnx | Self::CineForm | Self::Apv)/matches!(self, Self::Dnx | Self::CineForm | Self::Apv)/' crates/helper/src/codec.rs; }

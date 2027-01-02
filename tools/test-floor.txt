@@ -6,11 +6,11 @@ capstan-confine 3
 capstan-confine-proof::bin/capstan-confine-proof 0
 capstan-confine-proof::matrix 38
 capstan-graph 12
-capstan-helper::about 12
-capstan-helper::bin/capstan-helper 61
+capstan-helper::about 13
+capstan-helper::bin/capstan-helper 62
 capstan-helper::drawn 7
 capstan-helper::helper 72
-capstan-helper::sound 47
+capstan-helper::sound 49
 capstan-helper::texts 11
 capstan-keeper 0
 capstan-keeper-proof::about 1

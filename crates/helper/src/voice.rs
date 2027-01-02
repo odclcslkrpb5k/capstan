@@ -108,6 +108,8 @@ pub(crate) enum Voice {
     /// The voices of Flash, for one ear, at a rate.
     Nellymoser(Box<paranoid_nellymoser::Decoder>, u32),
     Speex(Box<paranoid_speex::Decoder>),
+    /// Intel Music Coder and Indeo Audio, of films of Windows: for speakers at these places, at a rate.
+    Intel(Box<paranoid_imc::Decoder>, &'static [Place], u32),
     /// The sound of Sony's discs and Walkmans: of so many channels, at a rate.
     Atrac(Box<paranoid_atrac::Decoder>, Vec<Place>, u32),
     /// `QDesign` Music, of old `QuickTime` films, whose samples have several packets each.
@@ -199,6 +201,8 @@ impl Voice {
             b"ms\x00\x0A" | b"ms\x01\x60" | b"ms\x01\x61" | b"ms\x01\x62" | b"ms\x01\x63" => {
                 Some(Self::Wma(Box::new(Wma::new(track)?)))
             }
+            b"ms\x04\x01" => intel(track, paranoid_imc::Kind::Music),
+            b"ms\x04\x02" => intel(track, paranoid_imc::Kind::Indeo),
             b"DSD " | b"DST " => one_bit(track),
             b"cook" | b"28_8" | b"14_4" | b"sipr" => real(track),
             b"spex" => {
@@ -260,6 +264,7 @@ impl Voice {
             },
             Self::Nellymoser(..) => LEAD_OF_NELLYMOSER,
             Self::Gsm(..) => LEAD_OF_GSM,
+            Self::Intel(..) => LEAD_OF_INTEL,
             Self::Speex(_) => LEAD_OF_SPEEX,
             Self::Atrac(..) => paranoid_atrac::Decoder::LEAD,
             Self::Qdesign(..) => paranoid_qdm::Decoder::LEAD,
@@ -292,6 +297,7 @@ impl Voice {
             Self::Adpcm(own, _) => own.reset(),
             Self::Gsm(own, _) => own.reset(),
             Self::Speex(own) => own.reset(),
+            Self::Intel(own, ..) => own.reset(),
             Self::Atrac(own, ..) => own.reset(),
             Self::Qdesign(own, ..) => own.reset(),
             Self::Dsd(own, ..) => own.reset(),
@@ -344,9 +350,14 @@ impl Voice {
         }
     }
 
-    /// Whether decoding can begin with a packet: with all but those of Windows' lossless sound and of xHE-AAC, of which it can with one in some.
+    /// Whether decoding can begin with a packet: with all but those of Windows' lossless sound, of Intel's and of xHE-AAC, of which it can with one in some.
     pub(crate) fn begins(&self, packet: &[u8]) -> bool {
         match self {
+            // (One of an AVI may have seconds, in hundreds of blocks: it is silent up to the first that tells its own levels, and by the next one all is there.)
+            Self::Intel(own, places, _) => {
+                let long = paranoid_imc::BLOCK.saturating_mul(places.len()).max(1);
+                packet.chunks(long).any(|blocks| own.starts(blocks))
+            }
             #[cfg(feature = "wma")]
             Self::Wma(own) => own.own.begins(packet),
             #[cfg(feature = "aac")]
@@ -355,9 +366,10 @@ impl Voice {
         }
     }
 
-    /// Whether this is xHE-AAC, of which decoding can only begin with some packets.
+    /// Whether this is xHE-AAC or Intel's, of which decoding can only begin with some packets.
     pub(crate) fn begins_seldom(&self) -> bool {
         match self {
+            Self::Intel(..) => true,
             // (The first bit says it, and only of that kind.)
             #[cfg(feature = "aac")]
             Self::Aac(own) => !own.begins(&[0]),
@@ -370,6 +382,7 @@ impl Voice {
         match self {
             #[cfg(feature = "aac")]
             Self::Aac(_) => BACK_OF_AAC,
+            Self::Intel(..) => BACK_OF_INTEL,
             _ => BACK,
         }
     }
@@ -420,20 +433,7 @@ impl Voice {
                     heard.push(Heard { rate, all, at: None });
                 }
             }
-            Self::Flac(own) => {
-                let mut rest = bytes;
-                while !rest.is_empty() {
-                    let frame = own.frame(rest).map_err(|_error| Reason::TooMuch)?;
-                    let places: Vec<_> = frame.places.iter().map(|own| of_flac(*own)).collect();
-                    let samples = parts(frame.samples, frame.depth)?;
-                    let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
-                    heard.push(Heard { rate: frame.rate, all, at: None });
-                    rest = match rest.get(frame.bytes..) {
-                        Some(own) if frame.bytes > 0 => own,
-                        _ => break,
-                    };
-                }
-            }
+            Self::Flac(own) => return flac(own, bytes),
             Self::Alac(own) => heard.push(alac(own, bytes)?),
             Self::Tta(own) => heard.push(tta(own, bytes)?),
             // (Their frames are not decoded at once: see [`Pieces`].)
@@ -444,6 +444,10 @@ impl Voice {
                 heard.push(small(frame.samples, frame.channels, *rate)?);
             }
             Self::Speex(own) => heard.push(speex(own, bytes)?),
+            Self::Intel(own, places, rate) => {
+                let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
+                heard.push(laid(places, frame.samples, *rate)?);
+            }
             Self::Real(own, places, rate) => {
                 let frame = own.frame(bytes).map_err(|_error| Reason::TooMuch)?;
                 heard.push(laid(places, frame.samples, *rate)?);
@@ -623,6 +627,21 @@ const BACK: usize = 64;
 #[cfg(feature = "aac")]
 const BACK_OF_AAC: usize = 4096;
 
+/// The same of Intel Music Coder and Indeo Audio. In 27 real files one in 52 packets or more has levels of its own, and in one file only one in 346: this is the next
+/// power of two.
+const BACK_OF_INTEL: usize = 512;
+
+/// How many packets of Intel's: each is heard together with the one before.
+const LEAD_OF_INTEL: usize = 1;
+
+/// The decoder of Intel's two, which have one channel or two.
+fn intel(track: &Track, kind: paranoid_imc::Kind) -> Option<Voice> {
+    let said = track.sound?;
+    let channels = u16::try_from(said.channels).ok()?;
+    let own = paranoid_imc::Decoder::new(kind, said.rate, channels).ok()?;
+    Some(Voice::Intel(Box::new(own), one_or_two(channels.into()), said.rate))
+}
+
 /// How loud the centre and the sides are in two channels, where the film does not say: the root of a half, which
 /// is what ITU-R BS.775 has for it.
 pub(crate) const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -663,6 +682,24 @@ const LEAD_OF_GSM: usize = 25;
 const LEAD_OF_AMR: usize = 8;
 #[cfg(feature = "amr")]
 const _: () = assert!(paranoid_amr::LEAD == 8, "it needs so many");
+
+/// The frames of a packet of FLAC, which has one of them in most files.
+fn flac(own: &mut paranoid_flac::Decoder, bytes: &[u8]) -> Result<Vec<Heard>, Reason> {
+    let mut heard = Vec::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let frame = own.frame(rest).map_err(|_error| Reason::TooMuch)?;
+        let places: Vec<_> = frame.places.iter().map(|own| of_flac(*own)).collect();
+        let samples = parts(frame.samples, frame.depth)?;
+        let all = Share::new(&places, SIDE, SIDE, false).mix_all(&samples)?;
+        heard.push(Heard { rate: frame.rate, all, at: None });
+        rest = match rest.get(frame.bytes..) {
+            Some(own) if frame.bytes > 0 => own,
+            _ => break,
+        };
+    }
+    Ok(heard)
+}
 
 /// A frame of Apple's lossless sound.
 fn alac(own: &mut paranoid_alac::Decoder, bytes: &[u8]) -> Result<Heard, Reason> {

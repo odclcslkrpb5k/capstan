@@ -49,7 +49,7 @@ const STEPS: u32 = 48;
 const BEFORE: i64 = 1;
 
 /// The same of xHE-AAC, which begins at one of some 50 frames: with the 13 that is 2.7 seconds at 48,000 samples a second, and twice that at 24,000. Others are not
-/// to pay for it: a second of a film can be megabytes.
+/// to pay for it: a second of a film can be megabytes. Of Intel's sound, 346 packets were the most in a real film, which are two seconds at 44,100.
 const BEFORE_FAR: i64 = 6;
 
 /// So many packets are decoded to learn how many samples a second there are. That an HE-AAC film has twice as many as

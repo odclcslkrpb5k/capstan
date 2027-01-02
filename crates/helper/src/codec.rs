@@ -177,6 +177,11 @@ impl Codec {
         matches!(self, Self::Jpeg | Self::Huff)
     }
 
+    /// Whether each picture stands alone and has parts that are made at once: then it gains by as many threads as there are, and a drag does too (`docs/trials.md`).
+    pub(crate) fn is_in_parts(self) -> bool {
+        matches!(self, Self::ProRes | Self::Dnx | Self::CineForm | Self::Apv)
+    }
+
     /// Whether samples are asked themselves if decoding can begin there, whatever the file says. With old codecs it says so of samples that need others; and with
     /// Windows Media Video 8 of some that their decoder does not know, after which what was seen before them is nearer than nothing. And of old films of
     /// `CineForm` every other sample has nothing, as its picture came with the one before it.

@@ -985,3 +985,29 @@ seek takes 94 to 152, and it plays at 12 to 17 pictures a second in four runs: t
 
 And on 2027-01-02, by turns with paranoid-codecs at `322af5f` and at `207bff7`, whose APV takes fewer instructions, on the same machine with a load of about 4 from other work, the same film, 124 pictures each time: 13.9 and 13.6 pictures
 a second before, and 16.9, 21.1 and 15.8 after. (A third run before, with 5.0, was disturbed and is not counted.) The median picture took 71 ms before and 45 to 61 after, and p95 was 92 to 102 and 65 to 83. Still too few for a film of 24.
+
+Later that day, with nothing else at work on the machine (load 2.5 to 5.6, most of it the trial's own), the same film, by turns, 124 pictures each time, paranoid-codecs at `6f7f988` if nothing else is said; pictures a second:
+
+| | round 1 | round 2 | round 3 |
+|---|---|---|---|
+| `322af5f` | 18.3 | 18.5 | |
+| `207bff7` | 21.4 | 21.5 | |
+| `6f7f988` | 21.6 | 22.2 | |
+| the same, the helper for newer processors (x86-64-v3) | 25.0 | 24.7 | 25.2 |
+| that one, and eight threads instead of four | 29.8 | 29.2 | 29.1 |
+
+So 2160p at 24 is in reach of this desktop (i7-6700T) if it has nothing else to do. Painting such a picture (`speed 30`, 2160p in PQ to 1920x1080, four threads) takes 9.0 ms (p95 9.3), after the decoding and not beside it. On eight threads a drag over all of the film
+shows 257 to 258 new pictures instead of 211 to 216, and is 76 to 77 ms from the pointer and not 88 to 94 (median; p95 153 to 158 and 173 to 176).
+
+Is that so for others whose pictures stand alone and have parts? By turns on four threads and on eight, the helper for newer processors, pictures a second; the first round of the DNx and CineForm films read them from the disk, and is left out:
+
+| | four | eight |
+|---|---|---|
+| ProRes 422 HQ, 2160p (three rounds) | 36.5, 37.0, 35.8 | 42.5, 42.8, 43.5 |
+| ProRes 422 HQ, 1080p (three rounds) | 70.1, 85.0, 85.6 | 95.2, 94.5, 94.4 |
+| DNxHR, 2160p (two films, a round each) | 35.0, 35.9 | 42.5, 42.3 |
+| DNxHD, 1080p (one round) | 77.2 | 89.7 |
+| CineForm, 2160p (two films) | 35.4, 13.6 | 36.5, 14.2 |
+| CineForm, 1080p (two films) | 87.3, 43.8 | 87.4, 44.9 |
+
+**Answer: yes, or it costs nothing.** In a drag none was clearly behind: the median distance from the pointer was up to 8 ms more with DNxHR at 2160p (22 and 29), with a p95 of 7 to 9 ms less. So these four formats get all threads, always.

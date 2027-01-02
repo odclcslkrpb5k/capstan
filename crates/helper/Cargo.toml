@@ -72,6 +72,7 @@ paranoid-qdm.workspace = true
 paranoid-musepack.workspace = true
 paranoid-nellymoser.workspace = true
 paranoid-dsd.workspace = true
+paranoid-imc.workspace = true
 paranoid-realaudio.workspace = true
 paranoid-shorten.workspace = true
 paranoid-speex.workspace = true

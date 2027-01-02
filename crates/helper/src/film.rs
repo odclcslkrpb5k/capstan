@@ -63,7 +63,7 @@ const AT_A_TIME: usize = 4;
 /// frames are small, and each costs a little to look through.
 const STRETCHES: usize = 64;
 
-/// More threads than this gain nothing for what is made while one drags or plays, and a drag gets worse: `docs/trials.md`.
+/// More threads than this gain nothing for what is made while one drags or plays, and a drag gets worse: `docs/trials.md`. Not so with [`Codec::is_in_parts`].
 const USUAL_THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
 /// While a film plays, so many pictures after the wanted one are begun with it: as many as there are threads besides the one that makes it.
@@ -677,7 +677,7 @@ impl<'a> Film<'a> {
 
     /// So many threads for what nobody waits for.
     fn usual(&self) -> NonZeroUsize {
-        self.threads.min(USUAL_THREADS)
+        if self.codec.is_in_parts() { self.threads } else { self.threads.min(USUAL_THREADS) }
     }
 
     /// The sample itself, or if it has no picture that can be had, the last one before it that has one: as long as nothing new can be seen, the old is. That is
@@ -1570,6 +1570,23 @@ mod tests {
         }
         let few = Film::read(&own, length, many(2)).unwrap();
         assert_eq!((few.threads_for(Which::Exact), few.usual()), (many(2), many(2)));
+    }
+
+    /// Of cameras' and editors' films each picture stands alone and has parts for many threads: all of them are made on as many as there are.
+    #[test]
+    fn films_of_cameras_have_all_threads() {
+        let (own, length) = file(include_str!("../films/prores.mov.hex"));
+        let many = NonZeroUsize::new(8).unwrap();
+        let mut film = Film::read(&own, length, many).unwrap();
+        for (plays, which) in [
+            (false, Which::Exact),
+            (false, Which::Near),
+            (false, Which::Soon),
+            (true, Which::Exact),
+        ] {
+            film.plays(plays);
+            assert_eq!(film.threads_for(which), many, "{plays} {which:?}");
+        }
     }
 
     /// Of FFV1 a sample with nothing in it shows the picture before it, and one that has none before it shows nothing.

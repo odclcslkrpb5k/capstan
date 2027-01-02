@@ -793,6 +793,8 @@ fn codec(own: [u8; 4]) -> &'static str {
         // The numbers that Windows has for them.
         b"ms\x01\x60" | b"ms\x01\x61" => "Windows Media Audio",
         b"ms\x00\x0A" => "Windows Media Audio Voice",
+        b"ms\x04\x01" => "Intel Music Coder",
+        b"ms\x04\x02" => "Indeo Audio",
         b"samr" => "AMR, narrow",
         b"sawb" => "AMR, wide",
         b"ms\x01\x62" => "Windows Media Audio Professional",

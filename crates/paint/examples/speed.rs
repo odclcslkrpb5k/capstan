@@ -22,6 +22,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let narrow = large.each_ref().map(|own| Samples::Narrow(own));
     time(narrow, (Fields::One, 1), (3840, 2160), rounds)?;
     let (light, blue, red) = (samples(1920 * 1080), samples(960 * 540), samples(960 * 540));
+    println!("2160p from 16 bits, in PQ");
+    let wide = large.each_ref().map(|own| own.iter().copied().map(u16::from).collect::<Vec<_>>());
+    let wide = wide.each_ref().map(|own| Samples::Wide(own));
+    time(wide, (Fields::One, 16), (3840, 2160), rounds)?;
     println!("from 8 bits");
     let narrow = [&light, &blue, &red].map(|own| Samples::Narrow(own));
     time(narrow, (Fields::One, 1), (1920, 1080), rounds)?;
