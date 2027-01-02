@@ -193,6 +193,8 @@ fn films_of_studios_have_their_names() {
 fn old_films_have_their_names() {
     for (film, name) in [
         (include_str!("../films/indeo3.avi.z.hex"), "Indeo 3.2 (IV32)"),
+        (include_str!("../films/indeo4.avi.z.hex"), "Indeo 4 (IV41)"),
+        (include_str!("../films/indeo5.avi.z.hex"), "Indeo 5 (IV50)"),
         (include_str!("../films/svq3.mov.z.hex"), "Sorenson Video 3 (SVQ3)"),
         (include_str!("../films/svq1-after-a-still.mov.z.hex"), "Sorenson Video 1 (SVQ1)"),
     ] {

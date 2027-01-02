@@ -47,8 +47,9 @@ pub(crate) enum Codec {
     /// On2's, of later films of Flash and older ones in AVI.
     Vp6,
     Vp8,
-    /// Intel's, of films of Windows from 1992 on.
+    /// Intel's, of films of Windows from 1992 on: the third, and the fourth and fifth, whose samples tell which.
     Indeo3,
+    Indeo5,
     /// `QuickTime`'s before H.264: Sorenson Video 1, and 3.
     Svq1,
     Svq3,
@@ -99,6 +100,7 @@ impl Codec {
             // As Matroska has them, or MP4; and as IVF does.
             b"vp08" | b"vp80" => Some(Self::Vp8),
             b"iv31" | b"iv32" => Some(Self::Indeo3),
+            b"iv41" | b"iv50" => Some(Self::Indeo5),
             b"svq1" => Some(Self::Svq1),
             b"svq3" => Some(Self::Svq3),
             b"vp09" | b"vp90" => Some(Self::Vp9),
@@ -152,6 +154,7 @@ impl Codec {
             | Self::Vp6
             | Self::Vp8
             | Self::Indeo3
+            | Self::Indeo5
             | Self::Svq1
             | Self::Vp9
             | Self::ProRes
@@ -182,7 +185,7 @@ impl Codec {
         if matches!(self, Self::BeforeVc1(_)) {
             return true;
         }
-        matches!(self, Self::Old | Self::Indeo3 | Self::CineForm)
+        matches!(self, Self::Old | Self::Indeo3 | Self::Indeo5 | Self::CineForm)
     }
 
     /// How many frames are needed at once at the most: those that one can be made of, and that one.
@@ -197,7 +200,7 @@ impl Codec {
             | Self::Vp6
             | Self::Svq3 => 3,
             Self::Vp8 | Self::Vp9 => 4,
-            Self::Ffv1 | Self::Indeo3 | Self::Svq1 => 2,
+            Self::Ffv1 | Self::Indeo3 | Self::Indeo5 | Self::Svq1 => 2,
             // Flash's second may need the last whole one too.
             Self::Old => 3,
             Self::ProRes
@@ -270,11 +273,8 @@ impl Codec {
                 // It has no use for more than one thread.
                 Ok(Run::Vp8(Box::new(paranoid_vp8::Run::new(limits))))
             }
-            Self::Indeo3 => {
-                let limits =
-                    paranoid_indeo3::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
-                Ok(Run::Indeo3(Box::new(paranoid_indeo3::Run::new(limits))))
-            }
+            Self::Indeo3 => Ok(indeo3(max_pixels)),
+            Self::Indeo5 => Ok(indeo5(max_pixels)),
             Self::Svq1 => {
                 let limits =
                     paranoid_svq1::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
@@ -356,6 +356,16 @@ fn mpeg4(track: &Track, max_pixels: u64) -> Run {
     Run::Mpeg4(Box::new(run))
 }
 
+fn indeo3(max_pixels: u64) -> Run {
+    let limits = paranoid_indeo3::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+    Run::Indeo3(Box::new(paranoid_indeo3::Run::new(limits)))
+}
+
+fn indeo5(max_pixels: u64) -> Run {
+    let limits = paranoid_indeo5::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
+    Run::Indeo5(Box::new(paranoid_indeo5::Run::new(limits)))
+}
+
 /// What is not in its pictures, the file has for all of them. Some have nothing.
 fn svq3(track: &Track, max_pixels: u64) -> Result<Run, Reason> {
     let limits = paranoid_svq3::Limits { max_side: LONGEST_SIDE, max_pixels, max_work: WORK };
@@ -395,6 +405,7 @@ why!(paranoid_theora::Error);
 why!(paranoid_vp6::Error);
 why!(paranoid_vp8::Error);
 why!(paranoid_indeo3::Error);
+why!(paranoid_indeo5::Error);
 why!(paranoid_svq1::Error);
 why!(paranoid_svq3::Error);
 why!(paranoid_vp9::Error);
@@ -492,6 +503,7 @@ pub(crate) enum Run {
     Vp6(Box<vp6::Film>),
     Vp8(Box<paranoid_vp8::Run>),
     Indeo3(Box<paranoid_indeo3::Run>),
+    Indeo5(Box<paranoid_indeo5::Run>),
     Svq1(Box<paranoid_svq1::Run>),
     Svq3(Box<paranoid_svq3::Run>),
     Vp9(Box<paranoid_vp9::Run>),
@@ -526,6 +538,7 @@ macro_rules! each {
             Self::Vp6($run) => $does,
             Self::Vp8($run) => $does,
             Self::Indeo3($run) => $does,
+            Self::Indeo5($run) => $does,
             Self::Svq1($run) => $does,
             Self::Svq3($run) => $does,
             Self::Vp9($run) => $does,
@@ -607,6 +620,7 @@ impl Run {
             | Self::Vp6(_)
             | Self::Vp8(_)
             | Self::Indeo3(_)
+            | Self::Indeo5(_)
             | Self::Svq1(_)
             | Self::Svq3(_)
             | Self::Ffv1(_)
@@ -648,6 +662,7 @@ impl Run {
             | Self::Vp6(_)
             | Self::Vp8(_)
             | Self::Indeo3(_)
+            | Self::Indeo5(_)
             | Self::Svq1(_)
             | Self::Vp9(_)
             | Self::Alone(_)
@@ -733,6 +748,10 @@ impl Run {
             Self::Indeo3(run) => run
                 .picture_told(sample, data, stop, worth, each)
                 .map(|own| own.map(Picture::Indeo3))
+                .map_err(Why::why),
+            Self::Indeo5(run) => run
+                .picture_told(sample, data, stop, worth, each)
+                .map(|own| own.map(Picture::Indeo5))
                 .map_err(Why::why),
             Self::Svq1(run) => run
                 .picture_told(sample, data, stop, worth, each)
@@ -836,6 +855,7 @@ pub(crate) enum Picture {
     Vp6(paranoid_vp6::Picture),
     Vp8(paranoid_vp8::Picture),
     Indeo3(paranoid_indeo3::Picture),
+    Indeo5(paranoid_indeo5::Picture),
     Svq1(paranoid_svq1::Picture),
     Svq3(paranoid_svq3::Picture),
     Vp9(paranoid_vp9::Picture),
@@ -935,11 +955,13 @@ impl Picture {
             Self::Theora(own) => of_theora(own, colour),
             Self::Vp6(own) => of_vp6(own, colour),
             Self::Vp8(own) => of_vp8(own, colour),
-            // (Black is 16 in its films, and white 235: that was measured. Where the colours lie is a guess.)
             Self::Indeo3(own) => {
                 let planes = parts(&own.planes, |own| plane((own.width, own.height), &own.samples));
-                let like = of_sorenson(planes?, Place::Fours, older(&colour));
-                Ok(capstan_paint::Picture { full: false, ..like })
+                Ok(of_indeo(planes?, older(&colour)))
+            }
+            Self::Indeo5(own) => {
+                let planes = parts(&own.planes, |own| plane((own.width, own.height), &own.samples));
+                Ok(of_indeo(planes?, older(&colour)))
             }
             Self::Svq1(own) => {
                 let planes = parts(&own.planes, |own| plane((own.width, own.height), &own.samples));
@@ -1162,6 +1184,12 @@ fn of_vp8(
 
 const fn plane((width, height): (usize, usize), samples: &[u8]) -> Plane<'_> {
     Plane { width, height, samples: Samples::Narrow(samples) }
+}
+
+/// [`Picture::to_paint`] for a picture of Indeo 3, 4 or 5. Nothing is told of its colours. Black is 16 in its films, and white 235:
+/// that was measured. Where the colours lie is a guess.
+const fn of_indeo(planes: Parts<'_>, colour: Colour) -> capstan_paint::Picture<'_> {
+    capstan_paint::Picture { full: false, ..of_sorenson(planes, Place::Fours, colour) }
 }
 
 /// [`Picture::to_paint`] for a picture of Sorenson Video. It says nothing of colours. Films use all numbers,

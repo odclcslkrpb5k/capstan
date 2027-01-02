@@ -1514,6 +1514,36 @@ fn films_of_indeo_3_are_as_exact() {
     }
 }
 
+/// And Indeo 4 and 5, of which half of the pictures here are each made of the one before.
+#[test]
+fn films_of_indeo_4_and_5_are_as_exact() {
+    let folder = Folder::new("indeo5");
+    for (name, film, seen) in [
+        (
+            "indeo4.avi",
+            include_str!("../films/indeo4.avi.z.hex"),
+            [108, 118, 147, 176, 133, 78, 128, 141, 161, 25],
+        ),
+        (
+            "indeo5.avi",
+            include_str!("../films/indeo5.avi.z.hex"),
+            [108, 118, 125, 132, 133, 121, 128, 141, 146, 116],
+        ),
+    ] {
+        let player = Player::new(&folder.film(name, &unpacked(film)));
+        let Event::Film { size, length, .. } = player.hear() else { panic!("{name}: no film") };
+        assert_eq!(size, Size::new(64, 48).unwrap(), "{name}");
+        let each = length.nanos() / 10;
+        for (number, picture) in (1..).zip([3, 9, 0, 5].into_iter().chain((0..10).rev())) {
+            player.want(number, picture * each, Which::Exact, (64, 48));
+            let (pixels, from, _) = player.picture(number, (64, 48));
+            assert_eq!(from, picture * each, "{name}");
+            let light = seen[usize::try_from(picture).unwrap()];
+            is_near(&pixels, 24 * 64 + 32, [on_screen(light); 3]);
+        }
+    }
+}
+
 /// It has one sample of each colour for 4 by 4 pixels.
 #[test]
 fn colours_of_sorenson_1_are_in_their_places() {

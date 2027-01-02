@@ -742,6 +742,8 @@ fn codec(own: [u8; 4]) -> &'static str {
         b"vp08" | b"vp80" => "VP8",
         b"iv31" => "Indeo 3.1",
         b"iv32" => "Indeo 3.2",
+        b"iv41" => "Indeo 4",
+        b"iv50" => "Indeo 5",
         b"svq1" => "Sorenson Video 1",
         b"svq3" => "Sorenson Video 3",
         b"avc1" | b"avc3" => "H.264, AVC",
