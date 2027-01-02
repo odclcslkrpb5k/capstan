@@ -982,3 +982,6 @@ Films of DNxHR gained nothing that could be told from the noise of a machine tha
 
 APV, the same day, paranoid-codecs at `7168eac`, eight threads, a machine with a load of 5 to 6 from other work: 2160p of 10 bits, in PQ, 8 MB a picture (1.6 Gbit/s at 25), painted at 1920x1080. It opens after 87 to 106 ms, an exact
 seek takes 94 to 152, and it plays at 12 to 17 pictures a second in four runs: too few for a film of 24. No film of a phone was at hand.
+
+And on 2027-01-02, by turns with paranoid-codecs at `322af5f` and at `207bff7`, whose APV takes fewer instructions, on the same machine with a load of about 4 from other work, the same film, 124 pictures each time: 13.9 and 13.6 pictures
+a second before, and 16.9, 21.1 and 15.8 after. (A third run before, with 5.0, was disturbed and is not counted.) The median picture took 71 ms before and 45 to 61 after, and p95 was 92 to 102 and 65 to 83. Still too few for a film of 24.
