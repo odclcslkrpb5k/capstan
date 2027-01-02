@@ -1297,13 +1297,17 @@ fn halfway(first: Offset, second: Offset) -> Offset {
 }
 
 /// The track to be shown: one that is meant to be before others, of those that can be. Files that a server chose from for each viewer still name
-/// tracks for all speeds of lines, of which most have nothing: one that has pictures is before any that has none.
+/// tracks for all speeds of lines, of which most have nothing: one that has pictures is before any that has none. And some trailers of `QuickTime` have stills
+/// of a title in tracks of their own before the film's: one with a single picture is after those with more, once the file has told of all.
 fn chosen(film: &paranoid_film::Film) -> Result<(usize, Codec, &Track), Reason> {
     let pictures = || film.tracks().iter().enumerate().filter(|(_, own)| own.kind == Kind::Picture);
     let known = || pictures().filter_map(|(at, own)| Some((at, Codec::of(own.codec)?, own)));
     let nothing = if pictures().next().is_some() { Reason::Unsupported } else { Reason::NoFilm };
     let full = || known().filter(|own| film.count(own.0) > 0);
-    let meant = full().find(|(_, _, own)| own.is_default);
+    let is_still = |at| film.is_whole() && film.count(at) == 1;
+    let moving = || full().filter(|own| !is_still(own.0));
+    let meant = moving().find(|(_, _, own)| own.is_default).or_else(|| moving().next());
+    let meant = meant.or_else(|| full().find(|(_, _, own)| own.is_default));
     meant.or_else(|| full().next()).or_else(|| known().next()).ok_or(nothing)
 }
 

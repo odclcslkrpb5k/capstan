@@ -428,3 +428,5 @@ plant_kept_again_counts_twice() { sed -i 's/^        self.held = self.held.satur
 plant_fours_of_colours_as_twos() { sed -i 's/^        let halved = if self.place == Place::Fours { 4 } else { 2 };$/        let halved = if self.place == Place::Fours { 3 } else { 2 };/' crates/paint/src/lib.rs; }
 plant_still_of_another_codec_not_passed_over() { sed -i 's/^        let wanted = self.of_its_kind(wanted);$/        let wanted = self.of_its_kind(wanted).min(wanted);/' crates/helper/src/film.rs; }
 plant_sorenson_in_the_middle_numbers() { sed -i '/^const fn of_sorenson(/,/^}$/s/^        full: true,$/        full: false,/' crates/helper/src/codec.rs; }
+plant_indeo_with_all_numbers() { sed -i 's/^                Ok(capstan_paint::Picture { full: false, ..like })$/                Ok(capstan_paint::Picture { full: true, ..like })/' crates/helper/src/codec.rs; }
+plant_still_before_the_film() { sed -i 's/film.is_whole() \&\& film.count(at) == 1;/film.is_whole() \&\& film.count(at) == 0;/' crates/helper/src/film.rs; }

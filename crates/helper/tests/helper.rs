@@ -1472,6 +1472,48 @@ fn films_of_sorenson_are_as_exact() {
     }
 }
 
+/// And some trailers have stills of a title in tracks of their own, before that of the film.
+#[test]
+fn a_film_is_shown_before_a_still_in_another_track() {
+    let folder = Folder::new("still-track");
+    let film = unpacked(include_str!("../films/still-in-its-own-track.mov.z.hex"));
+    let player = Player::new(&folder.film("still.mov", &film));
+    assert!(matches!(player.hear(), Event::Film { .. }));
+    player.want(1, 280_000_000, Which::Exact, (64, 48));
+    let (pixels, from, _) = player.picture(1, (64, 48));
+    assert_eq!(from, 280_000_000);
+    is_near(&pixels, 24 * 64 + 32, [152; 3]);
+}
+
+/// Indeo 3, of films of Windows from 1992 on. Its films keep black at 16 and white at 235, and a picture has one colour here.
+#[test]
+fn films_of_indeo_3_are_as_exact() {
+    let folder = Folder::new("indeo3");
+    let film = unpacked(include_str!("../films/indeo3.avi.z.hex"));
+    let player = Player::new(&folder.film("indeo3.avi", &film));
+    let Event::Film { size, .. } = player.hear() else { panic!("no film") };
+    assert_eq!(size, Size::new(16, 16).unwrap());
+    // By BT.601, of what the samples were made with: 128, 12, 236, 2, 254, 54 and 194 of light, and then three with colours.
+    let seen = [
+        [130; 3],
+        [0; 3],
+        [255; 3],
+        [0; 3],
+        [255; 3],
+        [44; 3],
+        [207; 3],
+        [211, 147, 67],
+        [50, 114, 194],
+        [186, 126, 255],
+    ];
+    for (number, picture) in (1..).zip([7, 1, 9, 0, 8, 5, 2, 6, 3, 4]) {
+        player.want(number, picture * 40_000_000, Which::Exact, (16, 16));
+        let (pixels, from, _) = player.picture(number, (16, 16));
+        assert_eq!(from, picture * 40_000_000);
+        is_near(&pixels, 8 * 16 + 8, seen[usize::try_from(picture).unwrap()]);
+    }
+}
+
 /// It has one sample of each colour for 4 by 4 pixels.
 #[test]
 fn colours_of_sorenson_1_are_in_their_places() {
